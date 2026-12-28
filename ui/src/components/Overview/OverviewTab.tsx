@@ -128,11 +128,12 @@ export function OverviewTab({
   }, [selectedTaskId, dependencies]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {/* Goal Card */}
-      <section class={styles.card}>
+      <section class={styles.summary}>
         <div class={styles.goalHeader}>
           <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+            <div class={styles.eyebrow}>Swarm overview</div>
             <h2 class={styles.goalTitle}>{swarm.title}</h2>
             <p class={styles.goalText}>{swarm.goal || 'No goal description provided.'}</p>
             <div class={styles.goalMeta}>
@@ -142,6 +143,20 @@ export function OverviewTab({
               <span>workspace: {swarm.default_workspace_mode}</span>
               <span title={swarm.updated_at}>updated {formatRelativeTime(swarm.updated_at)}</span>
             </div>
+          </div>
+          <div class={styles.flight} aria-hidden="true">
+            <svg viewBox="0 0 300 110" fill="none" width="100%" height="100%">
+              <defs>
+                <pattern id="comb" width="54" height="31.18" patternUnits="userSpaceOnUse">
+                  <path d="M9 0h18l9 15.59-9 15.59H9L0 15.59ZM36 15.59h18" stroke="#ffce69" opacity=".25"/>
+                </pattern>
+              </defs>
+              <rect width="300" height="110" fill="url(#comb)"/>
+              <path d="M2 79Q50 120 117 56T189 31C216 75 156 84 162 52S243 27 286 80" stroke="#ffd477" strokeWidth="1.6" strokeDasharray="4 5"/>
+            </svg>
+            <span><BeeAvatar name="worker" role="worker" size={43} showTile={false}/></span>
+            <span><BeeAvatar name="coordinator" role="coordinator" size={76} showTile={false}/></span>
+            <span><BeeAvatar name="verifier" role="verifier" size={46} showTile={false}/></span>
           </div>
         </div>
 
@@ -153,24 +168,8 @@ export function OverviewTab({
                 {counts.done}/{totalTasks} done ({donePct}%)
               </span>
             </div>
-            <div class={styles.progressTrack} aria-label="Task progress">
-              {totalTasks > 0 &&
-                (['done', 'in_review', 'in_progress', 'blocked', 'cancelled', 'pending'] as TaskStatus[]).map(
-                  (st) => {
-                    const n = counts[st];
-                    if (n === 0) return null;
-                    return (
-                      <div
-                        key={st}
-                        style={{
-                          width: `${(n / totalTasks) * 100}%`,
-                          background: taskStatusColorVar(st),
-                        }}
-                        title={`${st}: ${n}`}
-                      />
-                    );
-                  },
-                )}
+            <div class={styles.progressTrack} role="progressbar" aria-label="Task progress" aria-valuenow={donePct}>
+              <div style={{width: donePct + '%', background: '#ffca60'}} />
             </div>
             <div class={styles.progressLegend}>
               <span>done: {counts.done}</span>
@@ -305,7 +304,7 @@ export function OverviewTab({
                 <div class={styles.taskRowActions} onClick={(e) => e.stopPropagation()}>
                   {owner && (
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                      <BeeAvatar name={owner.name} role={owner.role} state={owner.state} size={18} />
+                      <BeeAvatar name={owner.name} role={owner.role} state={owner.state} size={30} />
                       <button
                         type="button"
                         class={styles.mentionChip}
@@ -323,7 +322,7 @@ export function OverviewTab({
                       onClick={() => onFocusMemberOnGraph(reviewer.name)}
                       title="Focus reviewer on Graph"
                     >
-                      v:@{reviewer.name}
+                      Review &middot; @{reviewer.name}
                     </button>
                   )}
                   <span
@@ -418,7 +417,7 @@ export function OverviewTab({
                           </span>
                         )}
                         {reviewer && (
-                          <span class={styles.taskId}>v:@{reviewer.name}</span>
+                          <span class={styles.taskId}>Review &middot; @{reviewer.name}</span>
                         )}
                         <button
                           type="button"

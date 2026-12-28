@@ -209,7 +209,7 @@ export function SwarmGraphCanvas({
     const rect = svgEl.getBoundingClientRect();
     const cx = rect.width > 0 ? rect.width / 2 : 340;
     const cy = rect.height > 0 ? rect.height / 2 : 200;
-    select(svgEl).call(behavior.transform, zoomIdentity.translate(cx, cy));
+    select(svgEl).call(behavior.transform, zoomIdentity.translate(cx, cy).scale(Math.min(1.32, Math.max(0.65, rect.width / 680), Math.max(0.65, rect.height / 370))));
 
     return () => {
       select(svgEl).on('.zoom', null);
@@ -726,7 +726,7 @@ export function SwarmGraphCanvas({
                 <BeeSvgGlyph
                   x={-hw + 17}
                   y={0}
-                  size={18}
+                  size={23}
                   name={member.name}
                   role={member.role}
                   state={member.state}

@@ -23,6 +23,9 @@ importers:
       d3-zoom:
         specifier: ^3.0.0
         version: 3.0.1
+      lucide-preact:
+        specifier: ^1.96.0
+        version: 1.96.0(preact@10.29.8)
       preact:
         specifier: ^10.26.4
         version: 10.29.8
@@ -812,6 +815,11 @@ packages:
 
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
+
+  lucide-preact@1.96.0:
+    resolution: {integrity: sha512-imi+4dIALIjOKhW0BEIU1J77ZZnz6l2HQbr5YHY0Tik1dyHXOjAa7u1OfPDuUcZlCr7Xq3loIx4SIDQDGobvNg==}
+    peerDependencies:
+      preact: ^10.27.2 || ^11.0.0-0
 
   lz-string@1.5.0:
     resolution: {integrity: sha512-h5bgJWpxJNswbU7qCrV0tIKQCaS3blPDrqKWx+QxzuzL1zGUzij9XCWLrSLsJPu5t+eWA/ycetzYAO5IOMcWAQ==}
@@ -1715,6 +1723,10 @@ snapshots:
   lru-cache@5.1.1:
     dependencies:
       yallist: 3.1.1
+
+  lucide-preact@1.96.0(preact@10.29.8):
+    dependencies:
+      preact: 10.29.8
 
   lz-string@1.5.0: {}
 

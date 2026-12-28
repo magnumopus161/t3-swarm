@@ -1,3 +1,4 @@
+import { LayoutDashboard, MessagesSquare, Users, Network } from 'lucide-preact';
 import { useEffect, useRef } from 'preact/hooks';
 import {
   activeStats,
@@ -118,6 +119,10 @@ export function App() {
               activeTab.value = t.key;
             }}
           >
+            {(() => {
+              const Icon = {overview: LayoutDashboard, board: MessagesSquare, members: Users, graph: Network}[t.key];
+              return <Icon size={16} aria-hidden="true" />;
+            })()}
             <span>{t.label}</span>
             {t.badge !== undefined && (
               <span class={`${styles.tabCount} ${t.unread ? styles.tabCountUnread : ''}`}>

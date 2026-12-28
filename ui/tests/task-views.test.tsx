@@ -274,8 +274,9 @@ describe('OverviewTab task views', () => {
     // Goal card progress meters & legend
     expect(screen.getByText('1/6 done (17%)')).toBeTruthy();
     expect(screen.getByText('2/6 alerts')).toBeTruthy();
-    const progressTrack = screen.getByLabelText('Task progress');
-    expect(progressTrack.children.length).toBe(6);
+    const progressTrack = screen.getByRole('progressbar', { name: 'Task progress' });
+    expect(progressTrack.getAttribute('aria-valuenow')).toBe('17');
+    expect((progressTrack.firstElementChild as HTMLElement).style.width).toBe('17%');
     expect(screen.getByText('done: 1')).toBeTruthy();
     expect(screen.getByText('review: 1')).toBeTruthy();
     expect(screen.getByText('in progress: 1')).toBeTruthy();
@@ -320,7 +321,7 @@ describe('OverviewTab task views', () => {
     // Switch back to all and test reviewer chip
     fireEvent.change(statusFilter, { target: { value: 'all' } });
     expect(screen.getByText('Auth middleware')).toBeTruthy();
-    const reviewerChips = screen.getAllByText('v:@verifier');
+    const reviewerChips = screen.getAllByText('Review · @verifier');
     expect(reviewerChips.length).toBeGreaterThanOrEqual(1);
     fireEvent.click(reviewerChips[0]);
     expect(onFocusMemberOnGraph).toHaveBeenLastCalledWith('verifier');

@@ -1508,3 +1508,65 @@
     border-bottom-right-radius: 0;
   }
 }
+
+/* Dashboard hierarchy */
+.shell { container-type: inline-size; }
+.header, .tabBar { padding-inline: clamp(12px, 3cqw, 36px); }
+.header { min-height: 60px; }
+.tabBar { gap: 24px; min-height: 47px; }
+.tabBtn { font-size: 14px; height: 46px; gap: 8px; }
+.tabBtnActive { border-bottom-color: #e49b22; }
+.main:not(.mainFlush) { padding: clamp(12px, 3cqw, 34px); background: color-mix(in srgb,var(--muted) 65%,var(--background)); }
+.summary {
+  color: #fffaf1; padding: 26px 30px; border-radius: 18px;
+  background: radial-gradient(ellipse at 85% 15%,#4a3720,transparent 40%),linear-gradient(120deg,#191b23,#25242a);
+  box-shadow: 0 6px 16px #10121914;
+}
+.summary .goalHeader { align-items: center; flex-wrap: nowrap; }
+.eyebrow { color:#ffcf75; text-transform: uppercase; letter-spacing: .16em; font-size: 11px; font-weight: 700; }
+.summary .goalTitle { font-size: clamp(22px, 3cqw, 30px); color: inherit; letter-spacing: -.035em; margin: 6px 0; line-height:1.2; overflow-wrap:anywhere; }
+.summary .goalText { color:#e2e1e7; font-size:14px; line-height:1.55; }
+.summary .goalMeta { color:#bcbcc8; margin-top:10px; gap:12px; font-size:11px; }
+.flight { width:30%; max-width:300px; position:relative; aspect-ratio:300/110; }
+.flight > span { position:absolute; transform:translate(-50%,-50%); left:18%; top:73%; filter:drop-shadow(0 5px 6px #0005); }
+.flight > span:nth-of-type(2) { left:48%; top:38%; }
+.flight > span:last-child { left:84%; top:64%; }
+.summary .meterGrid { margin-top:20px; padding-top:18px; border-top:1px solid #ffffff24; gap:28px; }
+.summary .meterLabel { color:#faf8f3; font-size:14px; margin-bottom:9px; }
+.summary .meterLabel span:last-child { color:#ffd078 !important; font-size:12px; }
+.summary .progressLegend { color:#c3c3ce; font-size:12px; margin-top:8px; }
+.summary .progressTrack { background:#ffffff24; height:7px; }
+.segmented { padding:4px; border:1px solid var(--border); }
+.segBtn, .select { font-size:13px; padding:7px 13px; }
+.taskList { gap:0; border-radius:14px; border:1px solid var(--border); overflow:clip; background:var(--background); }
+.taskList .taskRow { background:transparent; border:0; border-radius:0; padding:19px 20px; }
+.taskList .taskRow + .taskRow { border-top:1px solid var(--border); }
+.taskList .taskRow:hover, .taskList .taskRowSelected { background:var(--muted); }
+.taskRowTitle { font-size:15px; gap:10px; }
+.taskRowActions { gap:10px; }
+.taskRowActions .mentionChip { background:transparent; color:var(--foreground); font: 600 13px var(--font-sans); }
+.taskRowActions .badge, .taskRowActions .btn { font-size:12px; padding:5px 8px; }
+@container (max-width: 780px) {
+  .summary { padding:20px; }
+  .flight { width:112px; height:86px; }
+  .flight > span:not(:nth-of-type(2)) { display:none; }
+  .flight > span:nth-of-type(2) { top:50%; }
+  .summary .meterGrid { grid-template-columns:1fr; gap:16px; }
+  .taskRowActions { flex-wrap:wrap; gap:6px; }
+  .tabBar { gap:14px; }
+  .tabBtn { gap:4px; font-size:13px; }
+}
+@container (max-width: 540px) {
+  .tabBtn svg, .tabCount { display:none; }
+  .summary { padding:16px; }
+  .flight { width:62px; }
+  .flight > span:nth-of-type(2) { transform:translate(-50%,-50%) scale(.75); }
+  .taskList .taskRow { padding:14px; }
+  .segBtn { padding:6px 8px; }
+  .header { flex-wrap:wrap; }
+}
+.segBtn, .select { min-height:34px; height:auto; line-height:1.35; }
+.graphCanvasPane {
+  background: radial-gradient(circle, color-mix(in srgb,var(--foreground) 12%, transparent) 1px, transparent 1.2px) center / 21px 21px,
+    radial-gradient(ellipse at center, color-mix(in srgb,var(--primary) 6%,var(--background)),var(--background) 72%);
+}

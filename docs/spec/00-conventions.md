@@ -1,15 +1,15 @@
 # `t3-swarm` — Master Conventions & Shared Contract (`00-conventions.md`)
 
-> Tài liệu này là **nguồn sự thật duy nhất (single source of truth)** cho toàn bộ bộ đặc tả kỹ thuật `t3-swarm`. Mọi tài liệu từ `01` đến `04` bắt buộc tuân thủ chính xác tên crate, đường dẫn, schema ID, enum, tên MCP tool, event type, và route HTTP/WebSocket định nghĩa tại đây.
+> This document is the **single source of truth** for the entire `t3-swarm` technical specification suite. Every document from `01` through `04` must strictly conform to the exact crate names, paths, schema IDs, enums, MCP tool names, event types, and HTTP/WebSocket routes defined here.
 
 ---
 
 ## 1. Project Identity & Workspace Layout
 
-- **Tên dự án / binary:** `t3-swarm` (`t3-swarm.exe` trên Windows)
-- **Phiên bản spec:** `1.0.0`
-- **Ngôn ngữ & Toolchain:** Rust Edition `2024` (tối thiểu `rustc 1.99+`), Node.js `24+` + `pnpm` cho bước build frontend tĩnh.
-- **Triết lý đóng gói:** 1 binary duy nhất (`t3-swarm` / `t3-swarm.exe`) nhúng sẵn UI bundle qua `rust-embed`, kèm file `skill/SKILL.md` để tích hợp vào T3 Code mà không cần fork hay sửa core.
+- **Project / binary name:** `t3-swarm` (`t3-swarm.exe` on Windows)
+- **Spec version:** `1.0.0`
+- **Language & Toolchain:** Rust Edition `2024` (minimum `rustc 1.99+`), Node.js `24+` + `pnpm` for building the static frontend bundle.
+- **Packaging philosophy:** A single binary (`t3-swarm` / `t3-swarm.exe`) embedding the pre-built UI bundle via `rust-embed`, accompanied by `skill/SKILL.md` for integrating into T3 Code without forking or modifying core.
 
 ```text
 t3-swarm/
@@ -27,19 +27,19 @@ t3-swarm/
 │   ├── vite.config.ts
 │   └── src/
 ├── skill/
-│   └── SKILL.md                       # Giao thức /swarm cho Coordinator, Worker, @verifier, @monitor
+│   └── SKILL.md                       # /swarm protocol for Coordinator, Worker, @verifier, @monitor
 └── docs/
     └── spec/
         ├── README.md
-        ├── 00-conventions.md          # Master contract (file này)
+        ├── 00-conventions.md          # Master contract (this file)
         ├── 01-architecture-and-schema.md
         ├── 02-mcp-tools-and-api.md
         ├── 03-t3-integration-and-skill.md
         └── 04-ui-and-graph-spec.md
 ```
 
-### Trách nhiệm 3 crates
-| Crate | Trách nhiệm | Phụ thuộc chính |
+### Responsibilities of the 3 Crates
+| Crate | Responsibilities | Key Dependencies |
 | --- | --- | --- |
 | `t3-swarm-core` | Domain types, ID generators, state transitions, `@mention` parser, Kahn/DFS cycle detection, bounce budget guard, SQLite migrations & repository | `rusqlite` (`bundled`), `serde`, `serde_json`, `uuid`/`ulid`, `regex`, `thiserror`, `chrono` |
 | `t3-swarm-server` | `rmcp` MCP Server (Streamable HTTP + `ui://` MCP App + `swarm://` resources), `axum` REST/WS server, `@monitor` watchdog (`tokio`), wake bridge, `rust-embed` UI | `t3-swarm-core`, `rmcp`, `axum`, `tokio`, `schemars`, `rust-embed`, `reqwest`, `tracing` |
@@ -49,15 +49,15 @@ t3-swarm/
 
 ## 2. Runtime Paths, Daemon Discovery & Network Endpoints
 
-### Đường dẫn runtime (`T3_SWARM_HOME`)
+### Runtime Paths (`T3_SWARM_HOME`)
 - **Env override:** `T3_SWARM_HOME`
 - **Windows default:** `%LOCALAPPDATA%\t3-swarm\`
-- **macOS / Linux default:** `$XDG_DATA_HOME/t3-swarm/` hoặc `~/.local/share/t3-swarm/`
+- **macOS / Linux default:** `$XDG_DATA_HOME/t3-swarm/` or `~/.local/share/t3-swarm/`
 
-Các file trong `T3_SWARM_HOME`:
-- `swarm.db` (cùng `swarm.db-wal`, `swarm.db-shm`): SQLite database (`journal_mode = WAL`, `synchronous = NORMAL`, `busy_timeout = 5000`, `foreign_keys = ON`)
-- `daemon.lock`: OS advisory lock đảm bảo chỉ có đúng 1 daemon đang chạy trên mỗi `T3_SWARM_HOME`
-- `daemon.json`: file discovery ghi atomic (write temp + rename), schema:
+Files inside `T3_SWARM_HOME`:
+- `swarm.db` (plus `swarm.db-wal`, `swarm.db-shm`): SQLite database (`journal_mode = WAL`, `synchronous = NORMAL`, `busy_timeout = 5000`, `foreign_keys = ON`)
+- `daemon.lock`: OS advisory lock ensuring exactly one daemon runs per `T3_SWARM_HOME`
+- `daemon.json`: discovery file written atomically (write temp + rename), schema:
   ```json
   {
     "pid": 12345,
@@ -69,43 +69,43 @@ Các file trong `T3_SWARM_HOME`:
   ```
 
 ### Network Binding & Loopback Security
-- **Bind host:** `127.0.0.1` (mặc định, chỉ loopback — không bind `0.0.0.0` trừ khi cấu hình tường minh)
-- **Port mặc định:** `4731` (override qua `T3_SWARM_PORT`; nếu port bận bởi ứng dụng khác thì fallback sang ephemeral port `0` và ghi port thực tế vào `daemon.json`)
-- **Token auth:** Daemon sinh bearer token ngẫu nhiên cho các mutation/MCP request nội bộ từ proxy `t3-swarm mcp` và các endpoint kiểm soát; cơ chế chi tiết cho Preview Panel / Browser UI được đặc tả tại `01` và `02`.
+- **Bind host:** `127.0.0.1` (default, loopback-only — never bind `0.0.0.0` unless explicitly configured)
+- **Default port:** `4731` (override via `T3_SWARM_PORT`; if occupied by another application, fall back to ephemeral port `0` and write the actual port into `daemon.json`)
+- **Token auth:** The daemon generates a random bearer token for internal mutation/MCP requests from the `t3-swarm mcp` proxy and control endpoints; detailed mechanisms for the Preview Panel / Browser UI are specified in `01` and `02`.
 
 ### Canonical HTTP / WebSocket Routes
-| Method / Protocol | Path | Mục đích |
+| Method / Protocol | Path | Purpose |
 | --- | --- | --- |
 | `POST / GET / DELETE` | `/mcp` | Streamable HTTP MCP endpoint (`rmcp`) |
-| `GET` | `/` | Embedded Dashboard UI (danh sách swarms / auto-chọn swarm gần nhất) |
-| `GET` | `/swarm/:swarm_id` | Embedded Dashboard UI cho một swarm cụ thể (T3 Preview Panel & browser) |
-| `GET` | `/healthz` | Health & version check của daemon |
-| `GET` | `/api/v1/swarms` | Liệt kê danh sách swarms |
-| `GET` | `/api/v1/swarms/:id/snapshot` | Snapshot đầy đủ (swarm, members, posts, tasks, dependencies, latest `event_seq`) |
-| `GET` | `/api/v1/swarms/:id/events?since_seq=<n>` | Incremental event log phục vụ catch-up & deterministic replay |
-| `POST` | `/api/v1/swarms/:id/control` | Lệnh điều khiển từ UI/người dùng (pause/resume/close/user post/kill/switch model) |
-| `GET` | `/api/v1/swarms/:id/inline-html` | Static self-contained HTML snapshot tương thích `html_render` của T3 Code |
-| `WS` | `/api/v1/swarms/:id/ws?since_seq=<n>` | WebSocket realtime stream (gửi bù từ `since_seq` rồi stream event live) |
+| `GET` | `/` | Embedded Dashboard UI (swarm list / auto-select most recent swarm) |
+| `GET` | `/swarm/:swarm_id` | Embedded Dashboard UI for a specific swarm (T3 Preview Panel & browser) |
+| `GET` | `/healthz` | Daemon health & version check |
+| `GET` | `/api/v1/swarms` | List swarms |
+| `GET` | `/api/v1/swarms/:id/snapshot` | Full snapshot (swarm, members, posts, tasks, dependencies, latest `event_seq`) |
+| `GET` | `/api/v1/swarms/:id/events?since_seq=<n>` | Incremental event log for catch-up & deterministic replay |
+| `POST` | `/api/v1/swarms/:id/control` | Control commands from UI/user (pause/resume/close/user post/kill/switch model) |
+| `GET` | `/api/v1/swarms/:id/inline-html` | Static self-contained HTML snapshot compatible with T3 Code's `html_render` |
+| `WS` | `/api/v1/swarms/:id/ws?since_seq=<n>` | WebSocket realtime stream (replays events from `since_seq`, then streams live events) |
 
 ### Canonical MCP App & Resource URIs
-| URI | MIME Type | Ghi chú |
+| URI | MIME Type | Notes |
 | --- | --- | --- |
-| `ui://t3-swarm/dashboard` | `text/html;profile=mcp-app` | SEP-1865 (`io.modelcontextprotocol/ui`) interactive dashboard nhúng trong `McpAppFrame` |
-| `swarm://list` | `application/json` | Danh sách swarms hiện có |
-| `swarm://<swarm_id>/snapshot` | `application/json` | Snapshot JSON đầy đủ của một swarm |
+| `ui://t3-swarm/dashboard` | `text/html;profile=mcp-app` | SEP-1865 (`io.modelcontextprotocol/ui`) interactive dashboard embedded in `McpAppFrame` |
+| `swarm://list` | `application/json` | List of existing swarms |
+| `swarm://<swarm_id>/snapshot` | `application/json` | Full JSON snapshot of a single swarm |
 
 ---
 
 ## 3. Canonical IDs, Naming Rules & Monotonic Clocks
 
-| Thực thể | Format | Ràng buộc |
+| Entity | Format | Constraints |
 | --- | --- | --- |
-| `swarm_id` | `swm_<12-char-lowercase-alnum>` | UUIDv7/ULID-backed (sắp xếp được theo thời gian), lowercase `[a-z0-9]` |
-| `member_id` | `mem_<12-char-lowercase-alnum>` | Khóa chính toàn cục; cặp `(swarm_id, name)` là `UNIQUE` |
-| `member.name` | `^[a-z0-9][a-z0-9_-]{0,23}$` | Reserved: `all`, `system` (cấm dùng làm tên member). `coordinator` dành riêng cho role `coordinator`. Pool đánh số dùng `<base>-1`..`<base>-k` (vẫn phải ≤ 24 ký tự). |
-| `task_id` | `tsk_<short>` | Ví dụ `tsk_01`, `tsk_02` hoặc `tsk_<8-char-lowercase-alnum>`; `UNIQUE` trong phạm vi `(swarm_id, task_id)` |
-| `post_seq` | `i64` đơn điệu tăng per swarm | `1, 2, 3, ...` (không tái sử dụng, không nhảy lùi) |
-| `event_seq` | `i64` đơn điệu tăng per swarm | `1, 2, 3, ...` — **đồng hồ chuẩn (authoritative clock)** cho deterministic Graph Replay và WebSocket resume (`since_seq`) |
+| `swarm_id` | `swm_<12-char-lowercase-alnum>` | UUIDv7/ULID-backed (time-sortable), lowercase `[a-z0-9]` |
+| `member_id` | `mem_<12-char-lowercase-alnum>` | Global primary key; pair `(swarm_id, name)` is `UNIQUE` |
+| `member.name` | `^[a-z0-9][a-z0-9_-]{0,23}$` | Reserved: `all`, `system` (forbidden as member names). `coordinator` is reserved for role `coordinator`. Numbered pools use `<base>-1`..`<base>-k` (still must be <= 24 characters). |
+| `task_id` | `tsk_<short>` | E.g., `tsk_01`, `tsk_02`, or `tsk_<8-char-lowercase-alnum>`; `UNIQUE` within `(swarm_id, task_id)` |
+| `post_seq` | `i64` monotonically increasing per swarm | `1, 2, 3, ...` (never reused, never decreases) |
+| `event_seq` | `i64` monotonically increasing per swarm | `1, 2, 3, ...` — **authoritative clock** for deterministic Graph Replay and WebSocket resume (`since_seq`) |
 
 ---
 
@@ -129,7 +129,7 @@ Các file trong `T3_SWARM_HOME`:
 ### `TaskStatus`
 `pending` | `in_progress` | `in_review` | `blocked` | `done` | `cancelled`
 
-### `EventType` (đúng 17 event types chuẩn)
+### `EventType` (exactly 17 canonical event types)
 1. `swarm.created`
 2. `swarm.updated`
 3. `swarm.paused`
@@ -148,31 +148,31 @@ Các file trong `T3_SWARM_HOME`:
 16. `monitor.nudged`
 17. `budget.exceeded`
 
-*(Ghi chú: Tổng cộng 17 chuỗi sự kiện liệt kê ở trên — lưu ý khi định nghĩa `enum EventType` và bảng payload trong spec `01`, `02`, `04` phải hỗ trợ đầy đủ cả 17 giá trị này.)*
+*(Note: There are exactly 17 event strings listed above — when defining `enum EventType` and payload tables in specs `01`, `02`, and `04`, all 17 values must be supported.)*
 
 ---
 
 ## 5. Canonical 17 MCP Tools
 
-| Nhóm | Số lượng | Tên tool chính xác |
+| Group | Count | Exact Tool Names |
 | --- | --- | --- |
 | Lifecycle | 5 | `swarm_init`, `swarm_update`, `swarm_get`, `swarm_list`, `swarm_control` |
 | Members | 4 | `swarm_add_member`, `swarm_update_member`, `swarm_kill_member`, `swarm_status` |
 | Shared Board | 2 | `swarm_post`, `swarm_board_read` |
 | Task List & DAG | 5 | `swarm_task_create`, `swarm_task_update`, `swarm_task_list`, `swarm_task_dep`, `swarm_task_ready` |
-| UI / MCP App | 1 | `swarm_open_ui` (gắn `_meta.ui.resourceUri = "ui://t3-swarm/dashboard"`) |
+| UI / MCP App | 1 | `swarm_open_ui` (attaches `_meta.ui.resourceUri = "ui://t3-swarm/dashboard"`) |
 
-Tổng cộng: **17 MCP tools**. Không tự ý đổi tên hoặc thêm alias ngoài danh sách này nếu không cập nhật `00-conventions.md` trước.
+Total: **17 MCP tools**. Do not rename tools or add aliases outside this list without updating `00-conventions.md` first.
 
 ---
 
 ## 6. File Ownership Table
 
-| File | Chủ sở hữu | Phạm vi |
+| File | Owner | Scope |
 | --- | --- | --- |
 | `docs/spec/00-conventions.md` | Coordinator | Master contract, naming, IDs, enums, routes, tool list |
 | `docs/spec/01-architecture-and-schema.md` | Thread 1 | Cargo workspace, Auto-Daemon + stdio proxy, SQLite DDL & WAL, Rust core domain & invariants, concurrency/recovery |
-| `docs/spec/02-mcp-tools-and-api.md` | Thread 2 | Chi tiết 17 MCP tools, JSON Schemas, SEP-1865 MCP App & resources, REST/WS API, payload schema cho tất cả `EventType` |
-| `docs/spec/03-t3-integration-and-skill.md` | Thread 3 | Cài đặt trên T3 Code, multi-provider delegation, Wake Mode A & B, Worktree + `@verifier`, `@monitor`, quota-pause/model-switch, `skill/SKILL.md` hoàn chỉnh |
-| `docs/spec/04-ui-and-graph-spec.md` | Thread 4 | Stack UI (`ui/`), dual-surface transport adapter, Header & 4 tabs, Graph Visualize + deterministic Replay engine, testing strategy |
-| `docs/spec/README.md` | Coordinator | Index tổng hợp, kết quả kiểm tra tính nhất quán, roadmap triển khai |
+| `docs/spec/02-mcp-tools-and-api.md` | Thread 2 | Details of 17 MCP tools, JSON Schemas, SEP-1865 MCP App & resources, REST/WS API, payload schema for all `EventType` values |
+| `docs/spec/03-t3-integration-and-skill.md` | Thread 3 | T3 Code installation, multi-provider delegation, Wake Mode A & B, Worktree + `@verifier`, `@monitor`, quota-pause/model-switch, complete `skill/SKILL.md` |
+| `docs/spec/04-ui-and-graph-spec.md` | Thread 4 | UI stack (`ui/`), dual-surface transport adapter, Header & 4 tabs, Graph Visualize + deterministic Replay engine, testing strategy |
+| `docs/spec/README.md` | Coordinator | Summary index, consistency audit results, implementation roadmap |

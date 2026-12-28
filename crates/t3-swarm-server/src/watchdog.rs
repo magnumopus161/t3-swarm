@@ -1,8 +1,13 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use t3_swarm_core::{repo, MemberRole, MemberState, SwarmSnapshot, SwarmStatus, TaskStatus};
+use serde_json::json;
+use t3_swarm_core::{
+    repo::{self, PostBoardRequest},
+    v2_repo, MemberRole, MemberState, PostKind, Swarm, SwarmSnapshot, SwarmStatus,
+    SwarmTelemetry, TaskStatus,
+};
 
 use crate::state::AppState;
 
@@ -143,16 +148,159 @@ fn evaluate_nudge_backoff(
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct BudgetAlertCandidate {
+    pub reason: &'static str,
+    pub metric: &'static str,
+    pub utilization_pct: f64,
+    pub message: String,
+}
+
+pub fn detect_budget_alerts(
+    swarm: &Swarm,
+    telemetry: &SwarmTelemetry,
+) -> Vec<BudgetAlertCandidate> {
+    if swarm.status != SwarmStatus::Active {
+        return Vec::new();
+    }
+
+    let mut alerts = Vec::new();
+    if let Some(limit) = swarm.cost_budget_usd.filter(|b| *b > 0.0) {
+        let pct = (telemetry.total_cost_usd * 100.0) / limit;
+        if pct >= 100.0 {
+            alerts.push(BudgetAlertCandidate {
+                reason: "cost_budget_100pct",
+                metric: "cost_usd",
+                utilization_pct: pct,
+                message: format!(
+                    "@coordinator [budget alert] USD cost budget reached/exceeded: ${:.4} / ${:.4} ({:.1}%). Pause non-critical workers or raise cost_budget_usd.",
+                    telemetry.total_cost_usd, limit, pct
+                ),
+            });
+        } else if pct >= 90.0 {
+            alerts.push(BudgetAlertCandidate {
+                reason: "cost_budget_90pct",
+                metric: "cost_usd",
+                utilization_pct: pct,
+                message: format!(
+                    "@coordinator [budget alert] USD cost budget crossed 90%: ${:.4} / ${:.4} ({:.1}%). Shift routine work to lower-cost models.",
+                    telemetry.total_cost_usd, limit, pct
+                ),
+            });
+        }
+    }
+
+    if let Some(limit) = swarm.token_budget.filter(|b| *b > 0) {
+        let pct = (telemetry.total_tokens as f64 * 100.0) / (limit as f64);
+        if telemetry.total_tokens >= limit {
+            alerts.push(BudgetAlertCandidate {
+                reason: "token_budget_100pct",
+                metric: "tokens",
+                utilization_pct: pct,
+                message: format!(
+                    "@coordinator [budget alert] Token budget reached/exceeded: {} / {} tokens ({:.1}%). Save checkpoints and pause non-critical workers.",
+                    telemetry.total_tokens, limit, pct
+                ),
+            });
+        } else if telemetry.total_tokens.saturating_mul(10) >= limit.saturating_mul(9) {
+            alerts.push(BudgetAlertCandidate {
+                reason: "token_budget_90pct",
+                metric: "tokens",
+                utilization_pct: pct,
+                message: format!(
+                    "@coordinator [budget alert] Token budget crossed 90%: {} / {} tokens ({:.1}%). Prefer compact checkpoints and delta reads.",
+                    telemetry.total_tokens, limit, pct
+                ),
+            });
+        }
+    }
+
+    alerts
+}
+
+fn check_budgets(state: &AppState, sent_alerts: &mut HashSet<(String, &'static str)>) {
+    let Ok(summaries) = repo::list_swarms(&state.db, Some(SwarmStatus::Active)) else {
+        return;
+    };
+
+    for summary in summaries {
+        let swarm = &summary.swarm;
+        if swarm.cost_budget_usd.is_none() && swarm.token_budget.is_none() {
+            continue;
+        }
+        let Ok(telemetry) = v2_repo::get_swarm_telemetry(&state.db, &swarm.swarm_id) else {
+            continue;
+        };
+
+        let alerts = detect_budget_alerts(swarm, &telemetry);
+        let sid = swarm.swarm_id.clone();
+
+        if !alerts.iter().any(|a| a.metric == "cost_usd") {
+            sent_alerts.remove(&(sid.clone(), "cost_budget_90pct"));
+            sent_alerts.remove(&(sid.clone(), "cost_budget_100pct"));
+        }
+        if !alerts.iter().any(|a| a.metric == "tokens") {
+            sent_alerts.remove(&(sid.clone(), "token_budget_90pct"));
+            sent_alerts.remove(&(sid.clone(), "token_budget_100pct"));
+        }
+
+        for alert in alerts {
+            let key = (sid.clone(), alert.reason);
+            if !sent_alerts.insert(key.clone()) {
+                continue;
+            }
+            match repo::post_board(
+                &state.db,
+                &PostBoardRequest {
+                    swarm_id: sid.clone(),
+                    author: Some("monitor".to_string()),
+                    kind: PostKind::Alert,
+                    body: alert.message,
+                    task_id: None,
+                    reply_to_seq: None,
+                    metadata: Some(json!({
+                        "source": "watchdog_budget",
+                        "reason": alert.reason,
+                        "metric": alert.metric,
+                        "utilization_pct": alert.utilization_pct,
+                        "total_tokens": telemetry.total_tokens,
+                        "token_budget": swarm.token_budget,
+                        "total_cost_usd": telemetry.total_cost_usd,
+                        "cost_budget_usd": swarm.cost_budget_usd,
+                    })),
+                    client_request_id: None,
+                },
+            ) {
+                Ok(outcome) => {
+                    state.publish_events(&outcome.events);
+                    state.wake_dispatcher.enqueue_from_post(
+                        &state.db,
+                        Some(&state.event_hub),
+                        &outcome.data.post,
+                        &outcome.data.wake_targets,
+                    );
+                }
+                Err(err) => {
+                    sent_alerts.remove(&key);
+                    tracing::warn!(error = %err, "watchdog failed to emit budget alert");
+                }
+            }
+        }
+    }
+}
+
 pub fn spawn_watchdog(state: AppState) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(TICK_SECS));
         let mut nudges: HashMap<StallKey, NudgeRecord> = HashMap::new();
+        let mut budget_alerts: HashSet<(String, &'static str)> = HashSet::new();
 
         loop {
             tokio::select! {
                 _ = state.shutdown_token.cancelled() => break,
                 _ = interval.tick() => {
                     check_stalls(&state, &mut nudges);
+                    check_budgets(&state, &mut budget_alerts);
                     check_idle_exit(&state);
                 }
             }
@@ -867,5 +1015,196 @@ mod tests {
         assert_eq!(recorded2.len(), 1);
         assert_eq!(recorded2[0].member_name, "coordinator");
         assert_eq!(recorded2[0].mode, WakeSendMode::Auto);
+    }
+
+    #[test]
+    fn detects_budget_alerts_at_90_and_100_percent() {
+        let (snap, _) = base_snapshot();
+        let mut swarm = snap.swarm;
+        swarm.cost_budget_usd = Some(10.0);
+        swarm.token_budget = Some(10_000);
+
+        let make_telemetry = |total_tokens: i64, total_cost_usd: f64| SwarmTelemetry {
+            swarm_id: swarm.swarm_id.clone(),
+            turns: 1,
+            input_tokens: total_tokens,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            output_tokens: 0,
+            reasoning_tokens: 0,
+            total_tokens,
+            cache_hit_pct: 0.0,
+            total_cost_usd,
+            cost_budget_usd: swarm.cost_budget_usd,
+            cost_budget_pct: None,
+            token_budget: swarm.token_budget,
+            token_budget_pct: None,
+            by_member: vec![],
+            optimization_hints: vec![],
+        };
+
+        // Below 90% -> no alerts
+        assert!(detect_budget_alerts(&swarm, &make_telemetry(8_999, 8.99)).is_empty());
+
+        // At 90% -> warn alerts for both metrics
+        let alerts_90 = detect_budget_alerts(&swarm, &make_telemetry(9_000, 9.0));
+        let reasons_90: Vec<&str> = alerts_90.iter().map(|a| a.reason).collect();
+        assert_eq!(reasons_90, vec!["cost_budget_90pct", "token_budget_90pct"]);
+
+        // At 100%+ -> reached/exceeded alerts for both metrics
+        let alerts_100 = detect_budget_alerts(&swarm, &make_telemetry(10_000, 10.5));
+        let reasons_100: Vec<&str> = alerts_100.iter().map(|a| a.reason).collect();
+        assert_eq!(reasons_100, vec!["cost_budget_100pct", "token_budget_100pct"]);
+
+        // Paused swarm -> suppressed
+        swarm.status = SwarmStatus::Paused;
+        assert!(detect_budget_alerts(&swarm, &make_telemetry(12_000, 15.0)).is_empty());
+    }
+
+    #[tokio::test]
+    async fn check_budgets_emits_alert_once_and_wakes_coordinator() {
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::sync::{Arc, Mutex};
+        use tokio_util::sync::CancellationToken;
+        use crate::wake_bridge::{WakeBridge, WakeDispatcher, WakeGuardConfig, WakeMode, WakeRequest};
+
+        #[derive(Clone, Default)]
+        struct RecordingBridge {
+            calls: Arc<Mutex<Vec<WakeRequest>>>,
+        }
+
+        impl WakeBridge for RecordingBridge {
+            fn send_wake<'a>(
+                &'a self,
+                req: &'a WakeRequest,
+            ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+                let calls = self.calls.clone();
+                let cloned = req.clone();
+                Box::pin(async move {
+                    calls.lock().unwrap().push(cloned);
+                    Ok(())
+                })
+            }
+        }
+
+        let db = SwarmDb::open_in_memory().unwrap();
+        let sw = repo::init_swarm(
+            &db,
+            &InitSwarmRequest {
+                title: "Budget Guard Swarm".into(),
+                token_budget: Some(10_000),
+                cost_budget_usd: Some(1.00),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data;
+        repo::add_members(
+            &db,
+            &AddMemberRequest {
+                swarm_id: sw.swarm_id.clone(),
+                name: "coordinator".into(),
+                role: MemberRole::Coordinator,
+                group_name: None,
+                count: None,
+                tasks: None,
+                workspace_mode: Some(WorkspaceMode::Shared),
+                worktree_path: None,
+                worktree_branch: None,
+                provider: Some("anthropic".into()),
+                model: Some("claude-sonnet-4".into()),
+                model_options: None,
+                t3_thread_id: Some("thr_coord_budget".into()),
+                t3_task_id: None,
+                brief: String::new(),
+                post_brief: Some(false),
+                metadata: None,
+                client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
+            },
+        )
+        .unwrap();
+
+        let bridge = RecordingBridge::default();
+        let mut state = AppState::new(db, "tok".into(), 0, CancellationToken::new());
+        state.wake_dispatcher = WakeDispatcher::with_bridge(
+            WakeMode::Bridge,
+            WakeGuardConfig {
+                debounce: Duration::from_millis(20),
+                ..Default::default()
+            },
+            Arc::new(bridge.clone()),
+        );
+        let mut sent_alerts = HashSet::new();
+
+        // Usage below 90% -> no alert emitted
+        v2_repo::record_usage(
+            &state.db,
+            &v2_repo::RecordUsageRequest {
+                swarm_id: sw.swarm_id.clone(),
+                member: Some("coordinator".into()),
+                task_id: None,
+                provider: Some("anthropic".into()),
+                model: Some("claude-sonnet-4".into()),
+                source: Some("manual".into()),
+                turn_ref: Some("turn-1".into()),
+                input_tokens: 5_000,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                output_tokens: 0,
+                reasoning_tokens: 0,
+                cost_usd: Some(0.50),
+            },
+        )
+        .unwrap();
+        check_budgets(&state, &mut sent_alerts);
+        let (posts_before, _) = repo::read_board(&state.db, &sw.swarm_id, Some(0), Some(50), Some(PostKind::Alert), None, None, false).unwrap();
+        assert!(posts_before.is_empty());
+
+        // Push both tokens and USD cost above 90% -> alerts posted and coordinator woken
+        v2_repo::record_usage(
+            &state.db,
+            &v2_repo::RecordUsageRequest {
+                swarm_id: sw.swarm_id.clone(),
+                member: Some("coordinator".into()),
+                task_id: None,
+                provider: Some("anthropic".into()),
+                model: Some("claude-sonnet-4".into()),
+                source: Some("manual".into()),
+                turn_ref: Some("turn-2".into()),
+                input_tokens: 4_100,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                output_tokens: 0,
+                reasoning_tokens: 0,
+                cost_usd: Some(0.41),
+            },
+        )
+        .unwrap();
+        check_budgets(&state, &mut sent_alerts);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let (posts_after, _) = repo::read_board(&state.db, &sw.swarm_id, Some(0), Some(50), Some(PostKind::Alert), None, None, false).unwrap();
+        assert_eq!(posts_after.len(), 2);
+        let reasons: HashSet<&str> = posts_after
+            .iter()
+            .filter_map(|p| p.metadata.get("reason").and_then(|v| v.as_str()))
+            .collect();
+        assert!(reasons.contains("cost_budget_90pct"));
+        assert!(reasons.contains("token_budget_90pct"));
+        let recorded = bridge.calls.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].member_name, "coordinator");
+
+        // Second check without threshold change must not duplicate alerts
+        check_budgets(&state, &mut sent_alerts);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let (posts_repeat, _) = repo::read_board(&state.db, &sw.swarm_id, Some(0), Some(50), Some(PostKind::Alert), None, None, false).unwrap();
+        assert_eq!(posts_repeat.len(), 2);
+        assert_eq!(bridge.calls.lock().unwrap().len(), 1);
     }
 }

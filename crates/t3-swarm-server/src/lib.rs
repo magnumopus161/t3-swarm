@@ -37,6 +37,11 @@ where
         Err(e) => return Err(e),
     };
 
+    match t3_swarm_core::v2_repo::seed_builtin_profiles(&db) {
+        Ok(count) => tracing::info!(profiles = count, "seeded built-in specialist profiles"),
+        Err(err) => tracing::warn!(error = %err, "failed to seed built-in specialist profiles"),
+    }
+
     let actual_port = listener.local_addr()?.port();
     let state = AppState::new(db, auth_token, idle_timeout_secs, shutdown_token.clone());
     state.set_bound_port(actual_port);

@@ -18,8 +18,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use t3_swarm_core::{
     repo::{self, *},
-    ControlAction, CoreError, MemberRole, MemberState, PostKind, SwarmStatus, TaskStatus,
-    WorkspaceMode,
+    v2_repo::{self, *},
+    ArtifactKind, ControlAction, CoreError, CritiqueSeverity, CritiqueStance, CritiqueStatus,
+    CustomStageSpec, MemberRole, MemberState, MemoryTier, PostKind, QuotaRouteTarget,
+    QuotaStatus, SkillSourceType, StageGateStatus, SwarmStatus, TaskStatus, WorkspaceMode,
 };
 
 use crate::mcp::resources::{
@@ -52,8 +54,15 @@ where
     }
 }
 
+fn normalize_quota_policy(raw: Option<Value>) -> Option<Value> {
+    raw.map(|v| match v {
+        Value::Array(arr) => json!({ "default": arr }),
+        other => other,
+    })
+}
+
 // ============================================================================
-// Tool Input DTOs (all 17 canonical MCP tools)
+// Tool Input DTOs (all 29 canonical MCP tools)
 // ============================================================================
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -70,6 +79,16 @@ pub struct SwarmInitParams {
     pub default_workspace_mode: Option<WorkspaceMode>,
     pub metadata: Option<Value>,
     pub client_request_id: Option<String>,
+    pub max_spawn_depth: Option<u32>,
+    #[serde(alias = "max_active_workers")]
+    pub max_active_members: Option<u32>,
+    #[serde(alias = "budget_usd")]
+    pub cost_budget_usd: Option<f64>,
+    #[serde(alias = "budget_tokens")]
+    pub token_budget: Option<i64>,
+    #[serde(alias = "fallback_models")]
+    pub quota_policy: Option<Value>,
+    pub pipeline_template: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -86,6 +105,16 @@ pub struct SwarmUpdateParams {
     pub default_workspace_mode: Option<WorkspaceMode>,
     pub metadata: Option<Value>,
     pub client_request_id: Option<String>,
+    pub max_spawn_depth: Option<u32>,
+    #[serde(alias = "max_active_workers")]
+    pub max_active_members: Option<u32>,
+    #[serde(alias = "budget_usd")]
+    pub cost_budget_usd: Option<f64>,
+    #[serde(alias = "budget_tokens")]
+    pub token_budget: Option<i64>,
+    #[serde(alias = "fallback_models")]
+    pub quota_policy: Option<Value>,
+    pub pipeline_template: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -126,6 +155,11 @@ pub struct SwarmAddMemberParams {
     pub post_brief: Option<bool>,
     pub metadata: Option<Value>,
     pub client_request_id: Option<String>,
+    pub parent_member: Option<String>,
+    pub can_spawn_helpers: Option<bool>,
+    pub profile_id: Option<String>,
+    #[serde(alias = "forked_from")]
+    pub forked_from_member: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -160,6 +194,7 @@ pub struct SwarmKillMemberParams {
     #[serde(default)]
     pub force: bool,
     pub client_request_id: Option<String>,
+    pub actor_member: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -205,6 +240,11 @@ pub struct SwarmTaskCreateParams {
     pub depends_on: Vec<String>,
     pub metadata: Option<Value>,
     pub client_request_id: Option<String>,
+    pub stage: Option<String>,
+    pub merge_status: Option<String>,
+    pub branch_name: Option<String>,
+    pub head_sha: Option<String>,
+    pub pr_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -225,6 +265,11 @@ pub struct SwarmTaskUpdateParams {
     pub result_summary: Option<String>,
     pub metadata: Option<Value>,
     pub client_request_id: Option<String>,
+    pub stage: Option<String>,
+    pub merge_status: Option<String>,
+    pub branch_name: Option<String>,
+    pub head_sha: Option<String>,
+    pub pr_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -255,6 +300,166 @@ pub struct SwarmOpenUiParams {
 
 fn default_tab() -> String {
     "graph".to_string()
+}
+
+fn default_memory_limit() -> usize {
+    10
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmArtifactAddParams {
+    pub swarm_id: String,
+    pub task_id: Option<String>,
+    pub member: Option<String>,
+    pub kind: ArtifactKind,
+    pub title: String,
+    pub path_or_url: String,
+    pub mime_type: Option<String>,
+    pub caption: Option<String>,
+    pub metadata: Option<Value>,
+    pub event_seq: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmUsageReportParams {
+    pub swarm_id: String,
+    pub member: Option<String>,
+    pub task_id: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub source: Option<String>,
+    pub turn_ref: Option<String>,
+    #[serde(default)]
+    pub input_tokens: i64,
+    #[serde(default)]
+    pub cache_read_tokens: i64,
+    #[serde(default)]
+    pub cache_write_tokens: i64,
+    #[serde(default)]
+    pub output_tokens: i64,
+    #[serde(default)]
+    pub reasoning_tokens: i64,
+    pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmCritiqueParams {
+    pub swarm_id: String,
+    /// Action to perform: "post" (default) or "list".
+    pub action: Option<String>,
+    pub task_id: Option<String>,
+    pub author: Option<String>,
+    pub target: Option<String>,
+    pub stance: Option<CritiqueStance>,
+    pub severity: Option<CritiqueSeverity>,
+    pub evidence_ref: Option<String>,
+    pub claim: Option<String>,
+    pub repro_or_fix: Option<String>,
+    pub round: Option<u32>,
+    pub parent_critique_id: Option<String>,
+    pub resolution_status: Option<CritiqueStatus>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmCheckpointParams {
+    pub swarm_id: String,
+    /// Action to perform: "save" (default) or "list".
+    pub action: Option<String>,
+    pub member: Option<String>,
+    pub task_id: Option<String>,
+    pub reason: Option<String>,
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub touched_files: Vec<String>,
+    #[serde(default)]
+    pub verified_cmds: Vec<String>,
+    #[serde(default)]
+    pub next_steps: Vec<String>,
+    pub git_branch: Option<String>,
+    pub git_head_sha: Option<String>,
+    pub est_context_tokens: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmMemoryPutParams {
+    pub repo_scope: Option<String>,
+    pub tier: MemoryTier,
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub touched_paths: Vec<String>,
+    pub verified_commit: Option<String>,
+    pub confidence: Option<f64>,
+    pub source_swarm_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmMemorySearchParams {
+    #[serde(default)]
+    pub query: String,
+    pub repo_scope: Option<String>,
+    pub tier: Option<MemoryTier>,
+    #[serde(default = "default_memory_limit")]
+    pub limit: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmSkillSearchParams {
+    pub query: Option<String>,
+    pub domain: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmSkillUpsertParams {
+    pub skill_id: String,
+    pub domain: String,
+    pub title: String,
+    pub source_type: SkillSourceType,
+    pub source_uri: Option<String>,
+    pub content_md: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub recommended_role: Option<String>,
+    pub recommended_model_tier: Option<String>,
+    pub installed_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmQuotaRouteParams {
+    /// Action to perform: "route" (default), "report", or "list".
+    pub action: Option<String>,
+    pub swarm_id: Option<String>,
+    pub role_or_profile: Option<String>,
+    #[serde(default)]
+    pub fallback_candidates: Vec<QuotaRouteTarget>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub status: Option<QuotaStatus>,
+    pub reason: Option<String>,
+    pub reset_at: Option<String>,
+    pub scheduled_resume_task_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmFactoryInitParams {
+    pub swarm_id: String,
+    pub template: Option<String>,
+    pub custom_stages: Option<Vec<CustomStageSpec>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmFactoryGateParams {
+    pub swarm_id: String,
+    /// Action to perform: "update" (default) or "list".
+    pub action: Option<String>,
+    #[serde(alias = "gate_id", alias = "stage_or_id")]
+    pub stage: Option<String>,
+    pub status: Option<StageGateStatus>,
+    pub evidence_artifact_id: Option<String>,
+    pub member: Option<String>,
+    pub notes: Option<String>,
 }
 
 // ============================================================================
@@ -292,12 +497,12 @@ impl SwarmMcpServer {
             default_workspace_mode: p.default_workspace_mode,
             metadata: p.metadata,
             client_request_id: p.client_request_id,
-            max_spawn_depth: None,
-            max_active_members: None,
-            cost_budget_usd: None,
-            token_budget: None,
-            quota_policy: None,
-            pipeline_template: None,
+            max_spawn_depth: p.max_spawn_depth,
+            max_active_members: p.max_active_members,
+            cost_budget_usd: p.cost_budget_usd,
+            token_budget: p.token_budget,
+            quota_policy: normalize_quota_policy(p.quota_policy),
+            pipeline_template: p.pipeline_template,
         };
         match repo::init_swarm(&self.state.db, &req) {
             Ok(out) => {
@@ -326,12 +531,12 @@ impl SwarmMcpServer {
             default_workspace_mode: p.default_workspace_mode,
             metadata: p.metadata,
             client_request_id: p.client_request_id,
-            max_spawn_depth: None,
-            max_active_members: None,
-            cost_budget_usd: None,
-            token_budget: None,
-            quota_policy: None,
-            pipeline_template: None,
+            max_spawn_depth: p.max_spawn_depth,
+            max_active_members: p.max_active_members,
+            cost_budget_usd: p.cost_budget_usd,
+            token_budget: p.token_budget,
+            quota_policy: normalize_quota_policy(p.quota_policy),
+            pipeline_template: p.pipeline_template,
         };
         match repo::update_swarm(&self.state.db, &req) {
             Ok(out) => {
@@ -435,10 +640,10 @@ impl SwarmMcpServer {
             post_brief: p.post_brief,
             metadata: p.metadata,
             client_request_id: p.client_request_id,
-            parent_member: None,
-            can_spawn_helpers: None,
-            profile_id: None,
-            forked_from_member: None,
+            parent_member: p.parent_member,
+            can_spawn_helpers: p.can_spawn_helpers,
+            profile_id: p.profile_id,
+            forked_from_member: p.forked_from_member,
         };
         match repo::add_members(&self.state.db, &req) {
             Ok(out) => {
@@ -496,7 +701,7 @@ impl SwarmMcpServer {
             worktree_landed: p.worktree_landed,
             force: p.force,
             client_request_id: p.client_request_id,
-            actor_member: None,
+            actor_member: p.actor_member,
         };
         match repo::kill_member(&self.state.db, &req) {
             Ok(out) => {
@@ -533,6 +738,11 @@ impl SwarmMcpServer {
                             "has_unlanded_changes": m.has_unlanded_changes,
                             "pending_approval_count": m.pending_approval_count,
                             "unread_count": (latest_post - m.last_read_post_seq).max(0),
+                            "parent_member_id": m.parent_member_id,
+                            "spawn_depth": m.spawn_depth,
+                            "can_spawn_helpers": m.can_spawn_helpers,
+                            "profile_id": m.profile_id,
+                            "forked_from_member_id": m.forked_from_member_id,
                         })
                     })
                     .collect();
@@ -646,11 +856,11 @@ impl SwarmMcpServer {
             depends_on: p.depends_on,
             metadata: p.metadata,
             client_request_id: p.client_request_id,
-            stage: None,
-            merge_status: None,
-            branch_name: None,
-            head_sha: None,
-            pr_url: None,
+            stage: p.stage,
+            merge_status: p.merge_status,
+            branch_name: p.branch_name,
+            head_sha: p.head_sha,
+            pr_url: p.pr_url,
         };
         match repo::create_task(&self.state.db, &req) {
             Ok(out) => {
@@ -683,11 +893,11 @@ impl SwarmMcpServer {
             result_summary: p.result_summary,
             metadata: p.metadata,
             client_request_id: p.client_request_id,
-            stage: None,
-            merge_status: None,
-            branch_name: None,
-            head_sha: None,
-            pr_url: None,
+            stage: p.stage,
+            merge_status: p.merge_status,
+            branch_name: p.branch_name,
+            head_sha: p.head_sha,
+            pr_url: p.pr_url,
         };
         match repo::update_task(&self.state.db, &req) {
             Ok(out) => {
@@ -802,6 +1012,410 @@ impl SwarmMcpServer {
             }),
         )
     }
+
+    // --- v2 Factory, Telemetry, Memory, Skills, Quotas & Stage Gates (12) ---
+
+    #[tool(name = "swarm_artifact_add", description = "Register a swarm artifact (screenshot, diff, spec, test_report, proof_report, benchmark, pr, log, or other).")]
+    async fn swarm_artifact_add(&self, Parameters(p): Parameters<SwarmArtifactAddParams>) -> Result<CallToolResult, McpError> {
+        let req = AddArtifactRequest {
+            swarm_id: p.swarm_id,
+            task_id: p.task_id,
+            member: p.member,
+            kind: p.kind,
+            title: p.title,
+            path_or_url: p.path_or_url,
+            mime_type: p.mime_type,
+            caption: p.caption,
+            metadata: p.metadata,
+            event_seq: p.event_seq,
+        };
+        match v2_repo::add_artifact(&self.state.db, &req) {
+            Ok(art) => ok_result(
+                format!("Added artifact `{}` ({}) for swarm `{}`.", art.artifact_id, art.kind.as_str(), art.swarm_id),
+                json!({ "artifact": art }),
+            ),
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[tool(name = "swarm_usage_report", description = "Record token and USD cost usage telemetry for a swarm member or task (deduplicated by turn_ref).")]
+    async fn swarm_usage_report(&self, Parameters(p): Parameters<SwarmUsageReportParams>) -> Result<CallToolResult, McpError> {
+        let req = RecordUsageRequest {
+            swarm_id: p.swarm_id,
+            member: p.member,
+            task_id: p.task_id,
+            provider: p.provider,
+            model: p.model,
+            source: p.source,
+            turn_ref: p.turn_ref,
+            input_tokens: p.input_tokens,
+            cache_read_tokens: p.cache_read_tokens,
+            cache_write_tokens: p.cache_write_tokens,
+            output_tokens: p.output_tokens,
+            reasoning_tokens: p.reasoning_tokens,
+            cost_usd: p.cost_usd,
+        };
+        match v2_repo::record_usage(&self.state.db, &req) {
+            Ok(entry) => ok_result(
+                format!("Recorded usage entry `{}` (${:.6}) for swarm `{}`.", entry.usage_id, entry.cost_usd, entry.swarm_id),
+                json!({ "usage": entry }),
+            ),
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[tool(name = "swarm_telemetry", description = "Get aggregated token, cache-hit, cost, budget utilization, and optimization hints for a swarm.")]
+    async fn swarm_telemetry(&self, Parameters(p): Parameters<SwarmIdParams>) -> Result<CallToolResult, McpError> {
+        match v2_repo::get_swarm_telemetry(&self.state.db, &p.swarm_id) {
+            Ok(tel) => ok_result(
+                format!(
+                    "Telemetry `{}`: {} turns, {} tokens, {:.1}% cache hit, ${:.4} spent, {} hint(s).",
+                    tel.swarm_id,
+                    tel.turns,
+                    tel.total_tokens,
+                    tel.cache_hit_pct,
+                    tel.total_cost_usd,
+                    tel.optimization_hints.len()
+                ),
+                serde_json::to_value(tel).unwrap(),
+            ),
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[tool(name = "swarm_critique", description = "Post an evidence-backed adversarial critique, rebuttal, or ruling (and wake targets), or list critiques for a swarm.")]
+    async fn swarm_critique(&self, Parameters(p): Parameters<SwarmCritiqueParams>) -> Result<CallToolResult, McpError> {
+        let action = p.action.as_deref().unwrap_or("post").trim().to_ascii_lowercase();
+        match action.as_str() {
+            "list" => match v2_repo::list_critiques(&self.state.db, &p.swarm_id) {
+                Ok(critiques) => ok_result(
+                    format!("Found {} critique(s) for swarm `{}`.", critiques.len(), p.swarm_id),
+                    json!({ "critiques": critiques }),
+                ),
+                Err(e) => err_result(e),
+            },
+            "post" => {
+                let stance = match p.stance {
+                    Some(v) => v,
+                    None => return err_result(CoreError::InvalidArgument("missing required field 'stance' for critique post".into())),
+                };
+                let severity = match p.severity {
+                    Some(v) => v,
+                    None => return err_result(CoreError::InvalidArgument("missing required field 'severity' for critique post".into())),
+                };
+                let evidence_ref = match p.evidence_ref {
+                    Some(v) => v,
+                    None => return err_result(CoreError::InvalidArgument("missing required field 'evidence_ref' for critique post".into())),
+                };
+                let claim = match p.claim {
+                    Some(v) => v,
+                    None => return err_result(CoreError::InvalidArgument("missing required field 'claim' for critique post".into())),
+                };
+                let req = PostCritiqueRequest {
+                    swarm_id: p.swarm_id,
+                    task_id: p.task_id,
+                    author: p.author,
+                    target: p.target,
+                    stance,
+                    severity,
+                    evidence_ref,
+                    claim,
+                    repro_or_fix: p.repro_or_fix,
+                    round: p.round,
+                    parent_critique_id: p.parent_critique_id,
+                    resolution_status: p.resolution_status,
+                };
+                match v2_repo::post_critique(&self.state.db, &req) {
+                    Ok((critique, board_res, events)) => {
+                        self.state.publish_events(&events);
+                        self.state.wake_dispatcher.enqueue_from_post(
+                            &self.state.db,
+                            Some(&self.state.event_hub),
+                            &board_res.post,
+                            &board_res.wake_targets,
+                        );
+                        ok_result(
+                            format!(
+                                "Posted critique `{}` ({} / {}) at board #{}.",
+                                critique.critique_id,
+                                critique.stance.as_str(),
+                                critique.severity.as_str(),
+                                board_res.post.post_seq
+                            ),
+                            json!({
+                                "critique": critique,
+                                "post": board_res.post,
+                                "wake_targets": board_res.wake_targets,
+                                "bounce_exceeded": board_res.bounce_exceeded,
+                            }),
+                        )
+                    }
+                    Err(e) => err_result(e),
+                }
+            }
+            other => err_result(CoreError::InvalidArgument(format!("invalid swarm_critique action '{other}'; expected 'post' or 'list'"))),
+        }
+    }
+
+    #[tool(name = "swarm_checkpoint", description = "Save a compact handoff checkpoint with a rehydration prompt, or list recent checkpoints for a swarm.")]
+    async fn swarm_checkpoint(&self, Parameters(p): Parameters<SwarmCheckpointParams>) -> Result<CallToolResult, McpError> {
+        let action = p.action.as_deref().unwrap_or("save").trim().to_ascii_lowercase();
+        match action.as_str() {
+            "list" => match v2_repo::list_checkpoints(&self.state.db, &p.swarm_id) {
+                Ok(checkpoints) => ok_result(
+                    format!("Found {} checkpoint(s) for swarm `{}`.", checkpoints.len(), p.swarm_id),
+                    json!({ "checkpoints": checkpoints }),
+                ),
+                Err(e) => err_result(e),
+            },
+            "save" => {
+                let summary = match p.summary {
+                    Some(v) => v,
+                    None => return err_result(CoreError::InvalidArgument("missing required field 'summary' for checkpoint save".into())),
+                };
+                let req = SaveCheckpointRequest {
+                    swarm_id: p.swarm_id,
+                    member: p.member,
+                    task_id: p.task_id,
+                    reason: p.reason,
+                    summary,
+                    touched_files: p.touched_files,
+                    verified_cmds: p.verified_cmds,
+                    next_steps: p.next_steps,
+                    git_branch: p.git_branch,
+                    git_head_sha: p.git_head_sha,
+                    est_context_tokens: p.est_context_tokens,
+                };
+                match v2_repo::save_checkpoint(&self.state.db, &req) {
+                    Ok(ck) => ok_result(
+                        format!("Saved checkpoint `{}` for swarm `{}`.", ck.checkpoint_id, ck.swarm_id),
+                        json!({
+                            "checkpoint": ck,
+                            "rehydration_prompt": ck.rehydration_prompt,
+                        }),
+                    ),
+                    Err(e) => err_result(e),
+                }
+            }
+            other => err_result(CoreError::InvalidArgument(format!("invalid swarm_checkpoint action '{other}'; expected 'save' or 'list'"))),
+        }
+    }
+
+    #[tool(name = "swarm_memory_put", description = "Store a persistent memory entry (semantic, episodic, lesson, or decision) indexed by FTS5.")]
+    async fn swarm_memory_put(&self, Parameters(p): Parameters<SwarmMemoryPutParams>) -> Result<CallToolResult, McpError> {
+        let req = MemoryPutRequest {
+            repo_scope: p.repo_scope,
+            tier: p.tier,
+            title: p.title,
+            content: p.content,
+            tags: p.tags,
+            touched_paths: p.touched_paths,
+            verified_commit: p.verified_commit,
+            confidence: p.confidence,
+            source_swarm_id: p.source_swarm_id,
+        };
+        match v2_repo::memory_put(&self.state.db, &req) {
+            Ok(entry) => ok_result(
+                format!("Stored memory `{}` ({}) in scope `{}`.", entry.memory_id, entry.tier.as_str(), entry.repo_scope),
+                json!({ "memory": entry }),
+            ),
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[tool(name = "swarm_memory_search", description = "Search persistent memories using FTS5 full-text matching with safe fallback.")]
+    async fn swarm_memory_search(&self, Parameters(p): Parameters<SwarmMemorySearchParams>) -> Result<CallToolResult, McpError> {
+        match v2_repo::memory_search(&self.state.db, &p.query, p.repo_scope.as_deref(), p.tier, p.limit) {
+            Ok(memories) => ok_result(
+                format!("Found {} memory entr{}.", memories.len(), if memories.len() == 1 { "y" } else { "ies" }),
+                json!({ "memories": memories }),
+            ),
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[tool(name = "swarm_skill_search", description = "Search built-in specialist profiles and cataloged skills by query or domain.")]
+    async fn swarm_skill_search(&self, Parameters(p): Parameters<SwarmSkillSearchParams>) -> Result<CallToolResult, McpError> {
+        match v2_repo::skill_search(&self.state.db, p.query.as_deref(), p.domain.as_deref()) {
+            Ok(skills) => ok_result(
+                format!("Found {} skill/profile entr{}.", skills.len(), if skills.len() == 1 { "y" } else { "ies" }),
+                json!({ "skills": skills }),
+            ),
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[tool(name = "swarm_skill_upsert", description = "Insert or update a skill or specialist profile entry in the skills catalog.")]
+    async fn swarm_skill_upsert(&self, Parameters(p): Parameters<SwarmSkillUpsertParams>) -> Result<CallToolResult, McpError> {
+        let req = UpsertSkillRequest {
+            skill_id: p.skill_id,
+            domain: p.domain,
+            title: p.title,
+            source_type: p.source_type,
+            source_uri: p.source_uri,
+            content_md: p.content_md,
+            tags: p.tags,
+            recommended_role: p.recommended_role,
+            recommended_model_tier: p.recommended_model_tier,
+            installed_path: p.installed_path,
+        };
+        match v2_repo::skill_upsert(&self.state.db, &req) {
+            Ok(entry) => ok_result(
+                format!("Upserted skill `{}` ({}).", entry.skill_id, entry.domain),
+                json!({ "skill": entry }),
+            ),
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[tool(name = "swarm_quota_route", description = "Report provider/model quota state, list active quotas, or compute the next failover/pause-and-schedule route.")]
+    async fn swarm_quota_route(&self, Parameters(p): Parameters<SwarmQuotaRouteParams>) -> Result<CallToolResult, McpError> {
+        let explicit_action = p.action.as_deref().map(|s| s.trim().to_ascii_lowercase());
+        let report_quota = |provider: String, model: String| {
+            if provider.trim().is_empty() || model.trim().is_empty() {
+                return Err(CoreError::InvalidArgument("provider and model must be non-empty".into()));
+            }
+            v2_repo::quota_report(
+                &self.state.db,
+                &QuotaReportRequest {
+                    provider,
+                    model,
+                    status: p.status.unwrap_or(QuotaStatus::Exhausted),
+                    reason: p.reason.clone(),
+                    reset_at: p.reset_at.clone(),
+                    scheduled_resume_task_id: p.scheduled_resume_task_id.clone(),
+                },
+            )
+        };
+
+        match explicit_action.as_deref() {
+            Some("list") => match v2_repo::quota_list(&self.state.db) {
+                Ok(quotas) => ok_result(
+                    format!("Found {} tracked quota entr{}.", quotas.len(), if quotas.len() == 1 { "y" } else { "ies" }),
+                    json!({ "quotas": quotas }),
+                ),
+                Err(e) => err_result(e),
+            },
+            Some("report") => {
+                let (Some(provider), Some(model)) = (p.provider.clone(), p.model.clone()) else {
+                    return err_result(CoreError::InvalidArgument("quota report requires 'provider' and 'model'".into()));
+                };
+                match report_quota(provider, model) {
+                    Ok(q) => ok_result(
+                        format!("Reported quota for `{}/{}` as `{}`.", q.provider, q.model, q.status.as_str()),
+                        json!({ "quota": q }),
+                    ),
+                    Err(e) => err_result(e),
+                }
+            }
+            Some("route") | None => {
+                if explicit_action.is_none() && p.swarm_id.is_none() {
+                    if let (Some(provider), Some(model)) = (p.provider.clone(), p.model.clone()) {
+                        return match report_quota(provider, model) {
+                            Ok(q) => ok_result(
+                                format!("Reported quota for `{}/{}` as `{}`.", q.provider, q.model, q.status.as_str()),
+                                json!({ "quota": q }),
+                            ),
+                            Err(e) => err_result(e),
+                        };
+                    }
+                    return match v2_repo::quota_list(&self.state.db) {
+                        Ok(quotas) => ok_result(
+                            format!("Found {} tracked quota entr{}.", quotas.len(), if quotas.len() == 1 { "y" } else { "ies" }),
+                            json!({ "quotas": quotas }),
+                        ),
+                        Err(e) => err_result(e),
+                    };
+                }
+
+                let Some(swarm_id) = p.swarm_id.as_deref() else {
+                    return err_result(CoreError::InvalidArgument("quota route requires 'swarm_id'".into()));
+                };
+                let reported = match (p.provider.clone(), p.model.clone()) {
+                    (Some(provider), Some(model)) => match report_quota(provider, model) {
+                        Ok(q) => Some(q),
+                        Err(e) => return err_result(e),
+                    },
+                    (None, None) => None,
+                    _ => {
+                        return err_result(CoreError::InvalidArgument(
+                            "both 'provider' and 'model' must be provided when reporting quota".into(),
+                        ));
+                    }
+                };
+                let role = p.role_or_profile.as_deref().unwrap_or("default");
+                match v2_repo::quota_next_route(&self.state.db, swarm_id, role, &p.fallback_candidates) {
+                    Ok(decision) => ok_result(
+                        format!("Computed quota route decision for swarm `{swarm_id}` (role `{role}`)."),
+                        json!({
+                            "route": decision,
+                            "reported_quota": reported,
+                        }),
+                    ),
+                    Err(e) => err_result(e),
+                }
+            }
+            Some(other) => err_result(CoreError::InvalidArgument(format!("invalid swarm_quota_route action '{other}'; expected 'route', 'report', or 'list'"))),
+        }
+    }
+
+    #[tool(name = "swarm_factory_init", description = "Initialize a stage-gate pipeline for a swarm (software_factory, trading_quant, content_automation, math_research, or custom_stages).")]
+    async fn swarm_factory_init(&self, Parameters(p): Parameters<SwarmFactoryInitParams>) -> Result<CallToolResult, McpError> {
+        match v2_repo::init_factory_pipeline(
+            &self.state.db,
+            &p.swarm_id,
+            p.template.as_deref(),
+            p.custom_stages.as_deref(),
+        ) {
+            Ok(gates) => ok_result(
+                format!("Initialized {} stage gate(s) for swarm `{}`.", gates.len(), p.swarm_id),
+                json!({ "stage_gates": gates }),
+            ),
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[tool(name = "swarm_factory_gate", description = "Update or list stage gates for a swarm. Always enforces human_approved=false so agents cannot self-approve human approval gates.")]
+    async fn swarm_factory_gate(&self, Parameters(p): Parameters<SwarmFactoryGateParams>) -> Result<CallToolResult, McpError> {
+        let action = p.action.as_deref().unwrap_or("update").trim().to_ascii_lowercase();
+        match action.as_str() {
+            "list" => match v2_repo::list_stage_gates(&self.state.db, &p.swarm_id) {
+                Ok(gates) => ok_result(
+                    format!("Found {} stage gate(s) for swarm `{}`.", gates.len(), p.swarm_id),
+                    json!({ "stage_gates": gates }),
+                ),
+                Err(e) => err_result(e),
+            },
+            "update" => {
+                let stage = match p.stage.as_deref().filter(|s| !s.trim().is_empty()) {
+                    Some(s) => s,
+                    None => return err_result(CoreError::InvalidArgument("missing required field 'stage' for gate update".into())),
+                };
+                let status = match p.status {
+                    Some(s) => s,
+                    None => return err_result(CoreError::InvalidArgument("missing required field 'status' for gate update".into())),
+                };
+                // SECURITY INVARIANT: MCP callers are agents and must never self-approve human gates.
+                match v2_repo::update_stage_gate(
+                    &self.state.db,
+                    &p.swarm_id,
+                    stage,
+                    status,
+                    p.evidence_artifact_id.as_deref(),
+                    p.member.as_deref(),
+                    p.notes.as_deref(),
+                    false,
+                ) {
+                    Ok(gate) => ok_result(
+                        format!("Updated stage gate `{}` to `{}`.", gate.stage, gate.status.as_str()),
+                        json!({ "stage_gate": gate }),
+                    ),
+                    Err(e) => err_result(e),
+                }
+            }
+            other => err_result(CoreError::InvalidArgument(format!("invalid swarm_factory_gate action '{other}'; expected 'update' or 'list'"))),
+        }
+    }
 }
 
 impl ServerHandler for SwarmMcpServer {
@@ -814,7 +1428,7 @@ impl ServerHandler for SwarmMcpServer {
             .build();
         info.server_info = Implementation::new("t3-swarm", env!("CARGO_PKG_VERSION"));
         info.instructions = Some(
-            "Use swarm_* tools to coordinate multi-agent swarms on a shared board with Task DAG and deterministic event replay. Call swarm_open_ui to display the interactive dashboard."
+            "Use swarm_* tools to coordinate multi-agent swarms with a shared board, Task DAG, deterministic event replay, telemetry, critiques, checkpoints, memory, skills, quota routing, and factory stage gates. Call swarm_open_ui to display the interactive dashboard."
                 .to_string(),
         );
         info

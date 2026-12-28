@@ -76,7 +76,7 @@ async fn server_rest_mcp_and_ui_end_to_end() {
         .unwrap();
     assert_eq!(unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
 
-    // 3. MCP initialize -> notifications/initialized -> tools/list (17 tools + _meta.ui.resourceUri)
+    // 3. MCP initialize -> notifications/initialized -> tools/list (29 tools + _meta.ui.resourceUri)
     let init_resp = client
         .post(format!("{base}/mcp"))
         .header("Authorization", format!("Bearer {token}"))
@@ -138,7 +138,30 @@ async fn server_rest_mcp_and_ui_end_to_end() {
     let list_body = list_resp.text().await.unwrap();
     let list_json = parse_sse_or_json(&list_ct, &list_body);
     let tools = list_json["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 17, "expected 17 MCP tools, got {}", tools.len());
+    assert_eq!(tools.len(), 29, "expected 29 MCP tools, got {}", tools.len());
+    let tool_names: Vec<&str> = tools
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    for expected_name in [
+        "swarm_artifact_add",
+        "swarm_usage_report",
+        "swarm_telemetry",
+        "swarm_critique",
+        "swarm_checkpoint",
+        "swarm_memory_put",
+        "swarm_memory_search",
+        "swarm_skill_search",
+        "swarm_skill_upsert",
+        "swarm_quota_route",
+        "swarm_factory_init",
+        "swarm_factory_gate",
+    ] {
+        assert!(
+            tool_names.contains(&expected_name),
+            "expected MCP tool '{expected_name}' to be listed"
+        );
+    }
     let open_ui_tool = tools.iter().find(|t| t["name"] == "swarm_open_ui").expect("swarm_open_ui present");
     assert_eq!(
         open_ui_tool["_meta"]["ui"]["resourceUri"],
@@ -414,6 +437,488 @@ async fn websocket_catchup_and_live_stream_ordered_and_deduplicated() {
     assert!(dup.is_none(), "unexpected duplicate WS event: {dup:?}");
 
     let _ = ws_stream.close(None).await;
+    shutdown.cancel();
+    handle.await.unwrap();
+}
+
+async fn mcp_call_tool(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    session_id: Option<&str>,
+    id: u64,
+    name: &str,
+    arguments: Value,
+) -> Value {
+    let mut req = client
+        .post(format!("{base}/mcp"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .body(
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": {
+                    "name": name,
+                    "arguments": arguments
+                }
+            })
+            .to_string(),
+        );
+    if let Some(sid) = session_id {
+        req = req.header("Mcp-Session-Id", sid);
+    }
+    let resp = req.send().await.unwrap();
+    let ct = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let body = resp.text().await.unwrap();
+    parse_sse_or_json(&ct, &body)
+}
+
+#[tokio::test]
+async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
+    let db = SwarmDb::open_in_memory().unwrap();
+    let token = "test-v2-token-0123456789abcdef0123456789abcdef".to_string();
+    let shutdown = CancellationToken::new();
+    let (port_tx, port_rx) = oneshot::channel::<u16>();
+
+    let srv_shutdown = shutdown.clone();
+    let srv_token = token.clone();
+    let handle = tokio::spawn(async move {
+        run_server(db, 0, srv_token, 0, srv_shutdown, move |actual_port| {
+            let _ = port_tx.send(actual_port);
+        })
+        .await
+        .unwrap();
+    });
+
+    let port = port_rx.await.unwrap();
+    let base = format!("http://127.0.0.1:{port}");
+    let client = reqwest::Client::new();
+
+    // Initialize MCP session
+    let init_resp = client
+        .post(format!("{base}/mcp"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .body(
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": { "name": "test-v2-client", "version": "1.0.0" }
+                }
+            })
+            .to_string(),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert!(init_resp.status().is_success());
+    let session_id = init_resp
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let _ = init_resp.text().await.unwrap();
+    let sid_opt = session_id.as_deref();
+
+    let mut notif_req = client
+        .post(format!("{base}/mcp"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .body(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string());
+    if let Some(sid) = sid_opt {
+        notif_req = notif_req.header("Mcp-Session-Id", sid);
+    }
+    let _ = notif_req.send().await.unwrap();
+
+    // 1. Built-in profiles seeded automatically at startup
+    let all_skills = mcp_call_tool(&client, &base, &token, sid_opt, 2, "swarm_skill_search", json!({})).await;
+    let skill_list = all_skills["result"]["structuredContent"]["skills"]
+        .as_array()
+        .expect("skills array");
+    assert!(skill_list.len() >= 16, "expected >=16 seeded profiles, got {}", skill_list.len());
+
+    let prover_res = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        3,
+        "swarm_skill_search",
+        json!({ "query": "prover" }),
+    )
+    .await;
+    assert!(prover_res["result"]["structuredContent"]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["skill_id"] == "profile-prover"));
+
+    let quant_res = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        4,
+        "swarm_skill_search",
+        json!({ "query": "quant-analyst" }),
+    )
+    .await;
+    assert!(quant_res["result"]["structuredContent"]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["skill_id"] == "profile-quant-analyst"));
+
+    // 2. swarm_init with v2 options & trading_quant pipeline
+    let init_sw = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        5,
+        "swarm_init",
+        json!({
+            "title": "Quant Trading Swarm",
+            "goal": "Verify v2 MCP tools and human gate",
+            "max_spawn_depth": 3,
+            "max_active_members": 6,
+            "cost_budget_usd": 25.0,
+            "token_budget": 100000,
+            "pipeline_template": "trading_quant"
+        }),
+    )
+    .await;
+    let sw = &init_sw["result"]["structuredContent"]["swarm"];
+    let swarm_id = sw["swarm_id"].as_str().expect("swarm_id").to_string();
+    assert_eq!(sw["max_spawn_depth"], 3);
+    assert_eq!(sw["max_active_members"], 6);
+    assert_eq!(sw["token_budget"], 100000);
+    assert_eq!(sw["pipeline_template"], "trading_quant");
+
+    // 3. swarm_factory_init for trading_quant creates 7 gates incl. human_approval_gate
+    let finit = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        6,
+        "swarm_factory_init",
+        json!({ "swarm_id": swarm_id, "template": "trading_quant" }),
+    )
+    .await;
+    let gates = finit["result"]["structuredContent"]["stage_gates"]
+        .as_array()
+        .expect("stage_gates array");
+    assert_eq!(gates.len(), 7);
+    let human_gate = gates
+        .iter()
+        .find(|g| g["stage"] == "human_approval_gate")
+        .expect("human_approval_gate present");
+    assert_eq!(human_gate["requires_human_approval"], true);
+    assert_eq!(human_gate["approved_by_human"], false);
+
+    // 4. Normal stage gate can be passed by agent
+    let pass_market = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        7,
+        "swarm_factory_gate",
+        json!({
+            "swarm_id": swarm_id,
+            "stage": "market_data",
+            "status": "passed",
+            "notes": "Ingested historical candles"
+        }),
+    )
+    .await;
+    assert_ne!(pass_market["result"]["isError"], true);
+    assert_eq!(pass_market["result"]["structuredContent"]["stage_gate"]["status"], "passed");
+
+    // 5. Attempting to approve requires_human_approval gate via MCP is BLOCKED (human_approved=false)
+    let self_approve = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        8,
+        "swarm_factory_gate",
+        json!({
+            "swarm_id": swarm_id,
+            "stage": "human_approval_gate",
+            "status": "passed",
+            "notes": "Attempting agent self-approval",
+            "human_approved": true
+        }),
+    )
+    .await;
+    assert_eq!(self_approve["result"]["isError"], true, "expected self-approval to fail: {self_approve}");
+    assert_eq!(
+        self_approve["result"]["structuredContent"]["error"]["code"],
+        "CONFLICT"
+    );
+    let err_msg = self_approve["result"]["structuredContent"]["error"]["message"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        err_msg.to_ascii_lowercase().contains("human approval"),
+        "expected human approval error message, got: {err_msg}"
+    );
+
+    let list_gates = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        9,
+        "swarm_factory_gate",
+        json!({ "swarm_id": swarm_id, "action": "list" }),
+    )
+    .await;
+    let listed_human_gate = list_gates["result"]["structuredContent"]["stage_gates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["stage"] == "human_approval_gate")
+        .unwrap();
+    assert_eq!(listed_human_gate["status"], "pending");
+    assert_eq!(listed_human_gate["approved_by_human"], false);
+
+    // 6. Smoke-test remaining v2 MCP tools
+    let member_res = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        10,
+        "swarm_add_member",
+        json!({
+            "swarm_id": swarm_id,
+            "name": "coordinator",
+            "role": "coordinator",
+            "profile_id": "profile-quant-analyst",
+            "can_spawn_helpers": true,
+            "post_brief": false
+        }),
+    )
+    .await;
+    assert_ne!(member_res["result"]["isError"], true);
+    assert_eq!(
+        member_res["result"]["structuredContent"]["members"][0]["profile_id"],
+        "profile-quant-analyst"
+    );
+
+    let art_res = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        11,
+        "swarm_artifact_add",
+        json!({
+            "swarm_id": swarm_id,
+            "member": "coordinator",
+            "kind": "proof_report",
+            "title": "Backtest Invariant Report",
+            "path_or_url": "reports/backtest.md"
+        }),
+    )
+    .await;
+    assert_ne!(art_res["result"]["isError"], true);
+    assert_eq!(art_res["result"]["structuredContent"]["artifact"]["kind"], "proof_report");
+
+    let usage_res = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        12,
+        "swarm_usage_report",
+        json!({
+            "swarm_id": swarm_id,
+            "member": "coordinator",
+            "provider": "anthropic",
+            "model": "claude-sonnet-4",
+            "turn_ref": "v2-t1",
+            "input_tokens": 2000,
+            "output_tokens": 500,
+            "cost_usd": 0.25
+        }),
+    )
+    .await;
+    assert_ne!(usage_res["result"]["isError"], true);
+
+    let tel_res = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        13,
+        "swarm_telemetry",
+        json!({ "swarm_id": swarm_id }),
+    )
+    .await;
+    assert_ne!(tel_res["result"]["isError"], true);
+    assert_eq!(tel_res["result"]["structuredContent"]["total_tokens"], 2500);
+
+    let crit_post = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        14,
+        "swarm_critique",
+        json!({
+            "swarm_id": swarm_id,
+            "author": "coordinator",
+            "stance": "critique",
+            "severity": "major",
+            "evidence_ref": "reports/backtest.md:12",
+            "claim": "Slippage estimate omitted"
+        }),
+    )
+    .await;
+    assert_ne!(crit_post["result"]["isError"], true);
+    let crit_list = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        15,
+        "swarm_critique",
+        json!({ "swarm_id": swarm_id, "action": "list" }),
+    )
+    .await;
+    assert_eq!(crit_list["result"]["structuredContent"]["critiques"].as_array().unwrap().len(), 1);
+
+    let ck_save = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        16,
+        "swarm_checkpoint",
+        json!({
+            "swarm_id": swarm_id,
+            "member": "coordinator",
+            "summary": "Completed initial market data ingestion"
+        }),
+    )
+    .await;
+    assert_ne!(ck_save["result"]["isError"], true);
+    let ck_list = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        17,
+        "swarm_checkpoint",
+        json!({ "swarm_id": swarm_id, "action": "list" }),
+    )
+    .await;
+    assert_eq!(ck_list["result"]["structuredContent"]["checkpoints"].as_array().unwrap().len(), 1);
+
+    let mem_put = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        18,
+        "swarm_memory_put",
+        json!({
+            "repo_scope": "quant-lab",
+            "tier": "lesson",
+            "title": "Slippage modeling rule",
+            "content": "Include basis-point slippage in paper simulations."
+        }),
+    )
+    .await;
+    assert_ne!(mem_put["result"]["isError"], true);
+    let mem_search = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        19,
+        "swarm_memory_search",
+        json!({ "query": "slippage", "repo_scope": "quant-lab" }),
+    )
+    .await;
+    assert_eq!(mem_search["result"]["structuredContent"]["memories"].as_array().unwrap().len(), 1);
+
+    let skill_upsert = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        20,
+        "swarm_skill_upsert",
+        json!({
+            "skill_id": "custom-risk-check",
+            "domain": "finance",
+            "title": "Custom Risk Checklist",
+            "source_type": "local_skill",
+            "content_md": "# Custom Risk Checklist\n- Verify drawdown cap."
+        }),
+    )
+    .await;
+    assert_ne!(skill_upsert["result"]["isError"], true);
+    assert_eq!(skill_upsert["result"]["structuredContent"]["skill"]["skill_id"], "custom-risk-check");
+
+    let quota_rep = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        21,
+        "swarm_quota_route",
+        json!({
+            "action": "report",
+            "provider": "openai",
+            "model": "gpt-5",
+            "status": "exhausted",
+            "reason": "429"
+        }),
+    )
+    .await;
+    assert_ne!(quota_rep["result"]["isError"], true);
+    let quota_rt = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        22,
+        "swarm_quota_route",
+        json!({
+            "action": "route",
+            "swarm_id": swarm_id,
+            "role_or_profile": "worker",
+            "fallback_candidates": [
+                { "provider": "openai", "model": "gpt-5", "options": {} },
+                { "provider": "anthropic", "model": "claude-sonnet-4", "options": {} }
+            ]
+        }),
+    )
+    .await;
+    assert_ne!(quota_rt["result"]["isError"], true);
+    assert_eq!(quota_rt["result"]["structuredContent"]["route"]["decision"], "failover");
+    assert_eq!(quota_rt["result"]["structuredContent"]["route"]["provider"], "anthropic");
+
     shutdown.cancel();
     handle.await.unwrap();
 }

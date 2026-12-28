@@ -598,39 +598,44 @@ impl WakeDispatcher {
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_default();
 
-        let (mode, bridge): (WakeMode, Arc<dyn WakeBridge>) = match raw_mode.as_str() {
-            "" | "coordinator" => (WakeMode::Coordinator, Arc::new(NoopWakeBridge)),
-            "bridge" => {
-                if let Some(rpc_url) = non_empty("T3_SWARM_WAKE_RPC_URL") {
-                    let token = non_empty("T3_SWARM_WAKE_RPC_TOKEN");
-                    match LocalRpcWakeBridge::new(rpc_url, token) {
-                        Ok(rpc) => (WakeMode::Bridge, Arc::new(rpc)),
-                        Err(err) => {
-                            tracing::warn!(error = %err, "invalid T3_SWARM_WAKE_RPC_URL; falling back to coordinator mode");
-                            (WakeMode::Coordinator, Arc::new(NoopWakeBridge))
-                        }
-                    }
-                } else {
-                    let win_bin = non_empty("T3_ACP_MCP_CALL");
-                    let node_bin = non_empty("T3_ACP_MCP_NODE");
-                    if win_bin.is_some() || node_bin.is_some() {
-                        let entrypoint = non_empty("T3_ACP_MCP_ENTRYPOINT");
-                        (
-                            WakeMode::Bridge,
-                            Arc::new(T3AcpCliWakeBridge {
-                                win_mcp_call_bin: win_bin,
-                                node_bin,
-                                entrypoint,
-                            }),
-                        )
-                    } else {
-                        tracing::warn!(
-                            "T3_SWARM_WAKE_MODE=bridge set without T3_SWARM_WAKE_RPC_URL, T3_ACP_MCP_CALL, or T3_ACP_MCP_NODE; falling back to coordinator mode"
-                        );
+        let resolve_bridge = |warn_if_missing: bool| -> (WakeMode, Arc<dyn WakeBridge>) {
+            if let Some(rpc_url) = non_empty("T3_SWARM_WAKE_RPC_URL") {
+                let token = non_empty("T3_SWARM_WAKE_RPC_TOKEN");
+                match LocalRpcWakeBridge::new(rpc_url, token) {
+                    Ok(rpc) => (WakeMode::Bridge, Arc::new(rpc)),
+                    Err(err) => {
+                        tracing::warn!(error = %err, "invalid T3_SWARM_WAKE_RPC_URL; falling back to coordinator mode");
                         (WakeMode::Coordinator, Arc::new(NoopWakeBridge))
                     }
                 }
+            } else {
+                let win_bin = non_empty("T3_ACP_MCP_CALL");
+                let node_bin = non_empty("T3_ACP_MCP_NODE");
+                if win_bin.is_some() || node_bin.is_some() {
+                    let entrypoint = non_empty("T3_ACP_MCP_ENTRYPOINT");
+                    (
+                        WakeMode::Bridge,
+                        Arc::new(T3AcpCliWakeBridge {
+                            win_mcp_call_bin: win_bin,
+                            node_bin,
+                            entrypoint,
+                        }),
+                    )
+                } else {
+                    if warn_if_missing {
+                        tracing::warn!(
+                            "T3_SWARM_WAKE_MODE=bridge set without T3_SWARM_WAKE_RPC_URL, T3_ACP_MCP_CALL, or T3_ACP_MCP_NODE; falling back to coordinator mode"
+                        );
+                    }
+                    (WakeMode::Coordinator, Arc::new(NoopWakeBridge))
+                }
             }
+        };
+
+        let (mode, bridge): (WakeMode, Arc<dyn WakeBridge>) = match raw_mode.as_str() {
+            "" | "auto" => resolve_bridge(false),
+            "coordinator" => (WakeMode::Coordinator, Arc::new(NoopWakeBridge)),
+            "bridge" => resolve_bridge(true),
             other => {
                 tracing::warn!(
                     mode = other,
@@ -1309,9 +1314,9 @@ mod tests {
     }
 
     #[test]
-    fn to_ascii_safe_json_escapes_vietnamese_and_unicode() {
+    fn to_ascii_safe_json_escapes_non_ascii_unicode() {
         let payload = json!({
-            "message": "Kiểm tra tiến độ tiếng Việt — đã xong! 🚀",
+            "message": "Status check: caf\u{00e9} \u{2014} ready! \u{1f680}",
             "ok": true
         });
         let encoded = to_ascii_safe_json(&payload).unwrap();
@@ -1319,6 +1324,74 @@ mod tests {
         assert!(encoded.contains("\\u"));
         let decoded: serde_json::Value = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, payload);
+    }
+
+    #[test]
+    fn from_env_lookup_auto_mode_b_detection() {
+        let d_unset_empty = WakeDispatcher::from_env_lookup(|_| None);
+        assert_eq!(d_unset_empty.mode(), WakeMode::Coordinator);
+
+        let d_unset_acp_call = WakeDispatcher::from_env_lookup(|k| match k {
+            "T3_ACP_MCP_CALL" => Some("t3-acp-call.exe".to_string()),
+            _ => None,
+        });
+        assert_eq!(d_unset_acp_call.mode(), WakeMode::Bridge);
+
+        let d_unset_acp_node = WakeDispatcher::from_env_lookup(|k| match k {
+            "T3_ACP_MCP_NODE" => Some("node".to_string()),
+            _ => None,
+        });
+        assert_eq!(d_unset_acp_node.mode(), WakeMode::Bridge);
+
+        let d_unset_rpc = WakeDispatcher::from_env_lookup(|k| match k {
+            "T3_SWARM_WAKE_RPC_URL" => Some("http://127.0.0.1:9999/rpc".to_string()),
+            _ => None,
+        });
+        assert_eq!(d_unset_rpc.mode(), WakeMode::Bridge);
+
+        let d_unset_non_loopback = WakeDispatcher::from_env_lookup(|k| match k {
+            "T3_SWARM_WAKE_RPC_URL" => Some("https://example.com/rpc".to_string()),
+            _ => None,
+        });
+        assert_eq!(d_unset_non_loopback.mode(), WakeMode::Coordinator);
+
+        let d_empty_mode_acp_call = WakeDispatcher::from_env_lookup(|k| match k {
+            "T3_SWARM_WAKE_MODE" => Some("".to_string()),
+            "T3_ACP_MCP_CALL" => Some("t3-acp-call.exe".to_string()),
+            _ => None,
+        });
+        assert_eq!(d_empty_mode_acp_call.mode(), WakeMode::Bridge);
+
+        let d_auto_upper_acp_node = WakeDispatcher::from_env_lookup(|k| match k {
+            "T3_SWARM_WAKE_MODE" => Some("AUTO".to_string()),
+            "T3_ACP_MCP_NODE" => Some("node".to_string()),
+            _ => None,
+        });
+        assert_eq!(d_auto_upper_acp_node.mode(), WakeMode::Bridge);
+
+        let d_auto_no_transport = WakeDispatcher::from_env_lookup(|k| match k {
+            "T3_SWARM_WAKE_MODE" => Some("auto".to_string()),
+            _ => None,
+        });
+        assert_eq!(d_auto_no_transport.mode(), WakeMode::Coordinator);
+
+        let d_force_coord = WakeDispatcher::from_env_lookup(|k| match k {
+            "T3_SWARM_WAKE_MODE" => Some("coordinator".to_string()),
+            "T3_SWARM_WAKE_RPC_URL" => Some("http://127.0.0.1:9999/rpc".to_string()),
+            "T3_ACP_MCP_CALL" => Some("t3-acp-call.exe".to_string()),
+            "T3_ACP_MCP_NODE" => Some("node".to_string()),
+            _ => None,
+        });
+        assert_eq!(d_force_coord.mode(), WakeMode::Coordinator);
+
+        let d_force_coord_upper = WakeDispatcher::from_env_lookup(|k| match k {
+            "T3_SWARM_WAKE_MODE" => Some("COORDINATOR".to_string()),
+            "T3_SWARM_WAKE_RPC_URL" => Some("http://127.0.0.1:9999/rpc".to_string()),
+            "T3_ACP_MCP_CALL" => Some("t3-acp-call.exe".to_string()),
+            "T3_ACP_MCP_NODE" => Some("node".to_string()),
+            _ => None,
+        });
+        assert_eq!(d_force_coord_upper.mode(), WakeMode::Coordinator);
     }
 
     #[test]

@@ -53,6 +53,21 @@ export function GraphTab({
 }: GraphTabProps) {
   return (
     <div class={styles.graphTab}>
+      <ReplayScrubber
+        events={events}
+        latestEventSeq={latestEventSeq}
+        mode={mode}
+        replaySeq={replaySeq}
+        isPlaying={isPlaying}
+        playbackSpeed={playbackSpeed}
+        onTogglePlay={onTogglePlay}
+        onStepBack={onStepBack}
+        onStepForward={onStepForward}
+        onScrub={onScrub}
+        onSpeedChange={onSpeedChange}
+        onGoLive={onGoLive}
+      />
+
       <div class={styles.graphSplit}>
         <SwarmGraphCanvas
           replayState={replayState}
@@ -78,21 +93,6 @@ export function GraphTab({
           onOpenThreadLink={onOpenThreadLink}
         />
       </div>
-
-      <ReplayScrubber
-        events={events}
-        latestEventSeq={latestEventSeq}
-        mode={mode}
-        replaySeq={replaySeq}
-        isPlaying={isPlaying}
-        playbackSpeed={playbackSpeed}
-        onTogglePlay={onTogglePlay}
-        onStepBack={onStepBack}
-        onStepForward={onStepForward}
-        onScrub={onScrub}
-        onSpeedChange={onSpeedChange}
-        onGoLive={onGoLive}
-      />
     </div>
   );
 }

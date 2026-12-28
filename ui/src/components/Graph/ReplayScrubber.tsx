@@ -20,10 +20,10 @@ export interface ReplayScrubberProps {
 }
 
 function markerColor(type: EventType): string {
-  if (type === 'board.posted') return 'var(--chart-5)';
-  if (type === 'monitor.nudged' || type === 'budget.exceeded') return 'var(--warning)';
-  if (type.startsWith('member.')) return 'var(--chart-2)';
-  if (type.startsWith('task.')) return 'var(--chart-3)';
+  if (type === 'board.posted') return 'var(--primary)';
+  if (type === 'monitor.nudged' || type === 'budget.exceeded') return 'var(--destructive)';
+  if (type.startsWith('member.')) return 'var(--success)';
+  if (type.startsWith('task.')) return 'var(--info)';
   return 'var(--muted-foreground)';
 }
 
@@ -73,7 +73,7 @@ export function ReplayScrubber({
 
   const markers = useMemo(() => {
     if (maxSeq <= 1) return [];
-    const stride = events.length > 80 ? Math.ceil(events.length / 80) : 1;
+    const stride = events.length > 90 ? Math.ceil(events.length / 90) : 1;
     const out: Array<{ seq: number; pct: number; color: string; type: EventType }> = [];
     for (let i = 0; i < events.length; i += stride) {
       const ev = events[i];
@@ -92,6 +92,11 @@ export function ReplayScrubber({
     [events, currentSeq],
   );
 
+  const postCount = useMemo(
+    () => events.filter((e) => e.event_type === 'board.posted').length,
+    [events],
+  );
+
   return (
     <div class={styles.scrubber}>
       <div class={styles.scrubberRow}>
@@ -108,13 +113,18 @@ export function ReplayScrubber({
 
         <button
           type="button"
-          class={`${styles.btn} ${styles.btnSm} ${isPlaying ? styles.btnWarning : styles.btnPrimary}`}
+          class={`${styles.iconBtn}`}
+          style={
+            isPlaying
+              ? { color: 'var(--primary)', background: 'var(--accent)' }
+              : { color: 'var(--foreground)' }
+          }
           disabled={maxSeq === 0}
           onClick={onTogglePlay}
+          aria-label={isPlaying ? 'Pause' : 'Play'}
           title="Play / Pause replay (Space)"
         >
-          {isPlaying ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
-          {isPlaying ? 'Pause' : 'Play'}
+          {isPlaying ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
         </button>
 
         <button
@@ -127,20 +137,6 @@ export function ReplayScrubber({
         >
           <StepForwardIcon size={13} />
         </button>
-
-        <select
-          class={styles.select}
-          style={{ height: '26px', width: '58px' }}
-          aria-label="Replay speed"
-          value={String(playbackSpeed)}
-          onChange={(e) =>
-            onSpeedChange(Number((e.target as HTMLSelectElement).value) as PlaybackSpeed)
-          }
-        >
-          <option value="1">1x</option>
-          <option value="2">2x</option>
-          <option value="5">5x</option>
-        </select>
 
         <div class={styles.scrubberTrackWrap}>
           <input
@@ -167,48 +163,52 @@ export function ReplayScrubber({
           )}
         </div>
 
-        <span
-          style={{
-            fontFamily: 'var(--font-mono)',
-            fontSize: '11px',
-            color: mode === 'replay' ? 'var(--warning)' : 'var(--muted-foreground)',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          #{currentSeq} / #{maxSeq}
-        </span>
-
         <button
           type="button"
-          class={`${styles.btn} ${styles.btnSm} ${mode === 'live' ? styles.btnPrimary : styles.btnWarning}`}
+          class={`${styles.modePill} ${mode === 'live' ? styles.modeLive : styles.modeReplay}`}
           onClick={onGoLive}
-          disabled={mode === 'live' && !isPlaying}
+          title={mode === 'live' ? 'Following live events' : 'Return to Live'}
         >
-          {mode === 'live' ? 'Live' : 'Go Live'}
+          <span class={mode === 'live' ? styles.liveDot : undefined} />
+          Live
         </button>
       </div>
 
-      {activeEvent && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            fontSize: '11px',
-            color: 'var(--muted-foreground)',
-            fontFamily: 'var(--font-mono)',
-            overflow: 'hidden',
-            whiteSpace: 'nowrap',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          <span style={{ color: markerColor(activeEvent.event_type), fontWeight: 700 }}>
-            {activeEvent.event_type}
-          </span>
-          {activeEvent.entity_id && <span>entity:{activeEvent.entity_id}</span>}
-          <span>{activeEvent.created_at}</span>
+      <div class={styles.scrubberMetaRow}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <strong style={{ color: 'var(--foreground)', fontWeight: 600 }}>
+            {events.length} events
+          </strong>
+          <span>·</span>
+          <span>{postCount} posts</span>
+          {activeEvent && (
+            <>
+              <span>·</span>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10.5px' }}>
+                #{activeEvent.event_seq} {activeEvent.event_type}
+              </span>
+            </>
+          )}
         </div>
-      )}
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10.5px' }}>
+            #{currentSeq} / #{maxSeq}
+          </span>
+          <select
+            class={styles.selectCompact}
+            aria-label="Replay speed"
+            value={String(playbackSpeed)}
+            onChange={(e) =>
+              onSpeedChange(Number((e.target as HTMLSelectElement).value) as PlaybackSpeed)
+            }
+          >
+            <option value="1">1x</option>
+            <option value="2">2x</option>
+            <option value="5">5x</option>
+          </select>
+        </div>
+      </div>
     </div>
   );
 }

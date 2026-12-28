@@ -14,6 +14,7 @@ import {
 import type { TaskViewMode } from '../../state/store';
 import { computeDagLayout, DAG_NODE_HEIGHT, DAG_NODE_WIDTH } from '../../state/dag-layout';
 import { formatRelativeTime, taskStatusColorVar, truncatePath } from '../../utils/format';
+import { BeeAvatar } from '../Shared/BeeAvatar';
 import { TaskStatusBadge } from '../Shared/Badges';
 import { AlertIcon, CheckIcon } from '../Shared/Icons';
 import styles from '../../styles/app.module.css';
@@ -303,14 +304,17 @@ export function OverviewTab({
 
                 <div class={styles.taskRowActions} onClick={(e) => e.stopPropagation()}>
                   {owner && (
-                    <button
-                      type="button"
-                      class={styles.mentionChip}
-                      onClick={() => onFocusMemberOnGraph(owner.name)}
-                      title="Focus owner on Graph"
-                    >
-                      @{owner.name}
-                    </button>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <BeeAvatar name={owner.name} role={owner.role} state={owner.state} size={18} />
+                      <button
+                        type="button"
+                        class={styles.mentionChip}
+                        onClick={() => onFocusMemberOnGraph(owner.name)}
+                        title="Focus owner on Graph"
+                      >
+                        @{owner.name}
+                      </button>
+                    </span>
                   )}
                   {reviewer && (
                     <button
@@ -399,16 +403,19 @@ export function OverviewTab({
                       <div style={{ fontWeight: 600, fontSize: '12px' }}>{task.title}</div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
                         {owner && (
-                          <button
-                            type="button"
-                            class={styles.mentionChip}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onFocusMemberOnGraph(owner.name);
-                            }}
-                          >
-                            @{owner.name}
-                          </button>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <BeeAvatar name={owner.name} role={owner.role} state={owner.state} size={16} />
+                            <button
+                              type="button"
+                              class={styles.mentionChip}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onFocusMemberOnGraph(owner.name);
+                              }}
+                            >
+                              @{owner.name}
+                            </button>
+                          </span>
                         )}
                         {reviewer && (
                           <span class={styles.taskId}>v:@{reviewer.name}</span>

@@ -3,11 +3,11 @@ import type { ControlAction, SwarmSummary } from '../../types/api';
 import type { EventSeq, Swarm, SwarmId, SwarmStats } from '../../types/domain';
 import type { ConnectionState } from '../../transport/interface';
 import type { MemberFilterGroup } from '../../state/store';
+import { BeeAvatar } from '../Shared/BeeAvatar';
 import {
   AlertIcon,
   ChevronDownIcon,
   CloseIcon,
-  HexLogoIcon,
   MoreIcon,
   PauseIcon,
   PlayIcon,
@@ -115,7 +115,7 @@ export function GlobalHeader({
     <header class={styles.header}>
       <div class={styles.headerLeft}>
         <span class={styles.brandMark} title="t3-swarm">
-          <HexLogoIcon size={15} />
+          <BeeAvatar name="coordinator" role="coordinator" state="active" size={22} />
         </span>
 
         <div

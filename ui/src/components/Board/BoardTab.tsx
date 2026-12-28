@@ -18,6 +18,7 @@ import {
   splitBodyBlocks,
   tokenizeInlineBody,
 } from '../../utils/mentions';
+import { BeeAvatar } from '../Shared/BeeAvatar';
 import { KindPill, ProviderChip, RoleBadge } from '../Shared/Badges';
 import { MentionChip } from '../Shared/MentionChip';
 import { ArrowDownIcon, CopyIcon, SearchIcon, SendIcon } from '../Shared/Icons';
@@ -328,101 +329,105 @@ export function BoardTab({
 
   return (
     <div class={styles.boardShell}>
-      {/* Filter Bar */}
+      {/* Antigravity sleek Search & compact Filter Bar */}
       <div class={styles.filterBar}>
-        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '1 1 160px', minWidth: '120px' }}>
-          <span style={{ position: 'absolute', left: '8px', color: 'var(--muted-foreground)', display: 'inline-flex', pointerEvents: 'none' }}>
-            <SearchIcon size={13} />
-          </span>
-          <input
-            type="search"
-            class={`${styles.input} ${styles.searchInput}`}
-            style={{ paddingLeft: '26px' }}
-            placeholder="Search posts, tasks, mentions…"
-            value={searchDraft}
-            onInput={(e) => setSearchDraft((e.target as HTMLInputElement).value)}
-          />
+        <div class={styles.searchRow}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '1 1 180px', minWidth: '120px' }}>
+            <span style={{ position: 'absolute', left: '10px', color: 'var(--muted-foreground)', display: 'inline-flex', pointerEvents: 'none' }}>
+              <SearchIcon size={13} />
+            </span>
+            <input
+              type="search"
+              class={`${styles.input} ${styles.searchInput}`}
+              style={{ paddingLeft: '30px' }}
+              placeholder="Search posts, tasks, mentions…"
+              value={searchDraft}
+              onInput={(e) => setSearchDraft((e.target as HTMLInputElement).value)}
+            />
+          </div>
+
+          <button
+            type="button"
+            class={`${styles.btn} ${styles.btnSm} ${follow ? styles.btnPrimary : styles.btnGhost}`}
+            onClick={() => (follow ? onFollowChange(false) : scrollToLatest())}
+          >
+            Follow: {follow ? 'On' : 'Off'}
+          </button>
+
+          {hasActiveFilters && (
+            <button type="button" class={`${styles.btn} ${styles.btnSm} ${styles.btnGhost}`} onClick={onClearFilters}>
+              Clear
+            </button>
+          )}
         </div>
 
-        <select
-          class={styles.select}
-          aria-label="Filter by author"
-          value={filter.from ?? ''}
-          onChange={(e) =>
-            onFilterChange({ from: (e.target as HTMLSelectElement).value || null })
-          }
-        >
-          <option value="">From: all</option>
-          {authorOptions.map((a) => (
-            <option key={a} value={a}>
-              From: {a}
-            </option>
-          ))}
-        </select>
+        <div class={styles.filterSubRow}>
+          <select
+            class={styles.selectCompact}
+            aria-label="Filter by author"
+            value={filter.from ?? ''}
+            onChange={(e) =>
+              onFilterChange({ from: (e.target as HTMLSelectElement).value || null })
+            }
+          >
+            <option value="">From: all</option>
+            {authorOptions.map((a) => (
+              <option key={a} value={a}>
+                From: {a}
+              </option>
+            ))}
+          </select>
 
-        <select
-          class={styles.select}
-          aria-label="Filter by mention"
-          value={filter.to ?? ''}
-          onChange={(e) =>
-            onFilterChange({ to: (e.target as HTMLSelectElement).value || null })
-          }
-        >
-          <option value="">To: all</option>
-          <option value="all">@all</option>
-          {members.map((m) => (
-            <option key={m.member_id} value={m.name}>
-              @{m.name}
-            </option>
-          ))}
-        </select>
+          <select
+            class={styles.selectCompact}
+            aria-label="Filter by mention"
+            value={filter.to ?? ''}
+            onChange={(e) =>
+              onFilterChange({ to: (e.target as HTMLSelectElement).value || null })
+            }
+          >
+            <option value="">To: all</option>
+            <option value="all">@all</option>
+            {members.map((m) => (
+              <option key={m.member_id} value={m.name}>
+                @{m.name}
+              </option>
+            ))}
+          </select>
 
-        <select
-          class={styles.select}
-          aria-label="Filter by kind"
-          value={filter.kinds[0] ?? ''}
-          onChange={(e) => {
-            const v = (e.target as HTMLSelectElement).value as PostKind | '';
-            onFilterChange({ kinds: v ? [v] : [] });
-          }}
-        >
-          <option value="">Kind: all</option>
-          {POST_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {k}
-            </option>
-          ))}
-        </select>
+          <select
+            class={styles.selectCompact}
+            aria-label="Filter by kind"
+            value={filter.kinds[0] ?? ''}
+            onChange={(e) => {
+              const v = (e.target as HTMLSelectElement).value as PostKind | '';
+              onFilterChange({ kinds: v ? [v] : [] });
+            }}
+          >
+            <option value="">Kind: all</option>
+            {POST_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
 
-        <select
-          class={styles.select}
-          aria-label="Filter by task"
-          value={filter.taskId ?? ''}
-          onChange={(e) =>
-            onFilterChange({ taskId: (e.target as HTMLSelectElement).value || null })
-          }
-        >
-          <option value="">Task: all</option>
-          {tasks.map((t) => (
-            <option key={t.task_id} value={t.task_id}>
-              {t.task_id}
-            </option>
-          ))}
-        </select>
-
-        <button
-          type="button"
-          class={`${styles.btn} ${follow ? styles.btnPrimary : ''}`}
-          onClick={() => (follow ? onFollowChange(false) : scrollToLatest())}
-        >
-          Follow: {follow ? 'On' : 'Off'}
-        </button>
-
-        {hasActiveFilters && (
-          <button type="button" class={`${styles.btn} ${styles.btnGhost}`} onClick={onClearFilters}>
-            Clear
-          </button>
-        )}
+          <select
+            class={styles.selectCompact}
+            aria-label="Filter by task"
+            value={filter.taskId ?? ''}
+            onChange={(e) =>
+              onFilterChange({ taskId: (e.target as HTMLSelectElement).value || null })
+            }
+          >
+            <option value="">Task: all</option>
+            {tasks.map((t) => (
+              <option key={t.task_id} value={t.task_id}>
+                {t.task_id}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Feed */}
@@ -457,81 +462,114 @@ export function BoardTab({
                   data-post-seq={post.post_seq}
                   class={`${styles.postCard} ${isHighlighted ? styles.postCardHighlighted : ''}`}
                 >
-                  <div class={styles.postHead}>
-                    <span class={styles.postSeq}>#{post.post_seq}</span>
-                    <KindPill kind={post.kind} />
-                    <span class={styles.postAuthor}>
-                      {authorMember ? `@${authorName}` : authorName}
-                    </span>
-                    {authorMember && <RoleBadge role={authorMember.role} />}
-                    {authorMember && (
-                      <ProviderChip provider={authorMember.provider} model={authorMember.model} />
-                    )}
-                    {post.task_id && (
-                      <button
-                        type="button"
-                        class={`${styles.badge} ${styles.monoBadge}`}
-                        onClick={() => onFilterChange({ taskId: post.task_id })}
-                        title={`Filter board by ${post.task_id}`}
-                      >
-                        {post.task_id}
-                      </button>
-                    )}
-                    {post.bounce_exceeded && (
-                      <span
-                        class={styles.badge}
-                        style={{
-                          color: 'var(--destructive)',
-                          background: 'var(--destructive-surface)',
-                          borderColor: 'color-mix(in srgb, var(--destructive) 40%, transparent)',
-                        }}
-                      >
-                        bounce limit
-                      </span>
-                    )}
-                    <span class={styles.postTime} title={post.created_at}>
-                      {formatRelativeTime(post.created_at)}
-                    </span>
+                  <div class={styles.postAvatarCol}>
+                    <BeeAvatar
+                      name={authorName}
+                      role={
+                        authorMember
+                          ? authorMember.role
+                          : post.kind === 'user'
+                            ? 'user'
+                            : 'system'
+                      }
+                      state={authorMember?.state ?? 'active'}
+                      size={28}
+                    />
                   </div>
 
-                  <div class={styles.postBody}>
-                    {blocks.map((block, bIdx) => {
-                      if (block.type === 'code' || block.type === 'diff') {
-                        return (
-                          <CollapsibleCodeBlock
-                            key={bIdx}
-                            content={block.content}
-                            lang={block.lang}
-                            isDiff={block.type === 'diff'}
-                          />
-                        );
-                      }
-                      const segments = tokenizeInlineBody(block.content);
-                      return (
-                        <div key={bIdx}>
-                          {segments.map((seg, sIdx) => {
-                            if (seg.type === 'mention') {
-                              return (
-                                <MentionChip
-                                  key={sIdx}
-                                  name={seg.target}
-                                  onFilter={(name) => onFilterChange({ to: name })}
-                                  onFocusGraph={onFocusMemberOnGraph}
-                                />
-                              );
-                            }
-                            if (seg.type === 'code') {
-                              return (
-                                <code key={sIdx} class={styles.inlineCode}>
-                                  {seg.value}
-                                </code>
-                              );
-                            }
-                            return <span key={sIdx}>{seg.value}</span>;
+                  <div class={styles.postContentCol}>
+                    <div class={styles.postHead}>
+                      <span class={styles.postAuthor}>
+                        {authorMember ? `@${authorName}` : authorName}
+                      </span>
+                      {post.mentions.length > 0 && (
+                        <>
+                          <span class={styles.postArrow} aria-hidden="true">→</span>
+                          {post.mentions.slice(0, 4).map((m) => {
+                            const clean = m.replace(/^@/, '');
+                            return (
+                              <span key={clean} class={styles.recipientChip}>
+                                @{clean}
+                              </span>
+                            );
                           })}
-                        </div>
-                      );
-                    })}
+                        </>
+                      )}
+                      <KindPill kind={post.kind} />
+                      {authorMember && <RoleBadge role={authorMember.role} />}
+                      {authorMember && (
+                        <ProviderChip provider={authorMember.provider} model={authorMember.model} />
+                      )}
+                      {post.task_id && (
+                        <button
+                          type="button"
+                          class={`${styles.badge} ${styles.monoBadge}`}
+                          onClick={() => onFilterChange({ taskId: post.task_id })}
+                          title={`Filter board by ${post.task_id}`}
+                        >
+                          {post.task_id}
+                        </button>
+                      )}
+                      {post.bounce_exceeded && (
+                        <span
+                          class={styles.badge}
+                          style={{
+                            color: 'var(--destructive)',
+                            background: 'var(--destructive-surface)',
+                            borderColor: 'color-mix(in srgb, var(--destructive) 40%, transparent)',
+                          }}
+                        >
+                          bounce limit
+                        </span>
+                      )}
+                      <span class={styles.postMetaRight}>
+                        <span class={styles.postSeq}>#{post.post_seq}</span>
+                        <span>·</span>
+                        <span class={styles.postTime} title={post.created_at}>
+                          {formatRelativeTime(post.created_at)}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div class={styles.postBody}>
+                      {blocks.map((block, bIdx) => {
+                        if (block.type === 'code' || block.type === 'diff') {
+                          return (
+                            <CollapsibleCodeBlock
+                              key={bIdx}
+                              content={block.content}
+                              lang={block.lang}
+                              isDiff={block.type === 'diff'}
+                            />
+                          );
+                        }
+                        const segments = tokenizeInlineBody(block.content);
+                        return (
+                          <div key={bIdx}>
+                            {segments.map((seg, sIdx) => {
+                              if (seg.type === 'mention') {
+                                return (
+                                  <MentionChip
+                                    key={sIdx}
+                                    name={seg.target}
+                                    onFilter={(name) => onFilterChange({ to: name })}
+                                    onFocusGraph={onFocusMemberOnGraph}
+                                  />
+                                );
+                              }
+                              if (seg.type === 'code') {
+                                return (
+                                  <code key={sIdx} class={styles.inlineCode}>
+                                    {seg.value}
+                                  </code>
+                                );
+                              }
+                              return <span key={sIdx}>{seg.value}</span>;
+                            })}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 </article>
               </div>

@@ -46,7 +46,8 @@ import { OverviewTab } from './components/Overview/OverviewTab';
 import { BoardTab } from './components/Board/BoardTab';
 import { MembersTab } from './components/Members/MembersTab';
 import { GraphTab } from './components/Graph/GraphTab';
-import { HexLogoIcon, SunMoonIcon } from './components/Shared/Icons';
+import { BeeAvatar } from './components/Shared/BeeAvatar';
+import { SunMoonIcon } from './components/Shared/Icons';
 import styles from './styles/app.module.css';
 
 export function App() {
@@ -183,14 +184,14 @@ export function App() {
         {loading.value ? (
           <div style={{ padding: '16px' }}>
             <div class={styles.emptyState}>
-              <HexLogoIcon size={24} />
+              <BeeAvatar name="coordinator" role="coordinator" state="active" size={38} />
               <div class={styles.emptyTitle}>Loading swarm state…</div>
             </div>
           </div>
         ) : !swarm ? (
           <div style={{ padding: '16px' }}>
             <div class={styles.emptyState}>
-              <HexLogoIcon size={28} />
+              <BeeAvatar name="coordinator" role="coordinator" state="active" size={44} />
               <div class={styles.emptyTitle}>No active swarms yet</div>
               <div>
                 Start a swarm with <code>/swarm</code> or call <code>swarm_init</code> via MCP to

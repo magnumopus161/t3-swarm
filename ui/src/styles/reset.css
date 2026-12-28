@@ -100,8 +100,28 @@ kbd {
     opacity: 0.65;
   }
   100% {
-    transform: scale(4.2);
+    transform: scale(1.22);
     opacity: 0;
+  }
+}
+
+@keyframes beeWingFlutter {
+  0% {
+    transform: translateY(0px);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-0.75px);
+    opacity: 0.62;
+  }
+}
+
+@keyframes capsulePulse {
+  0%, 100% {
+    stroke-opacity: 0.28;
+  }
+  50% {
+    stroke-opacity: 0.72;
   }
 }
 

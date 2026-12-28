@@ -3,6 +3,7 @@ import type { ControlAction } from '../../types/api';
 import type { Member, MemberName, Task, TaskId } from '../../types/domain';
 import type { MemberFilterGroup } from '../../state/store';
 import { formatRelativeTime, truncatePath } from '../../utils/format';
+import { BeeAvatar } from '../Shared/BeeAvatar';
 import { ProviderChip, RoleBadge, StateBadge } from '../Shared/Badges';
 import { ConfirmModal } from '../Shared/ConfirmModal';
 import { AlertIcon, CopyIcon, ExternalLinkIcon, SwitchIcon, TrashIcon } from '../Shared/Icons';
@@ -212,6 +213,12 @@ export function MembersTab({
                         class={`${styles.memberCard} ${isKilled ? styles.memberCardKilled : ''}`}
                       >
                         <div class={styles.memberTop}>
+                          <BeeAvatar
+                            name={member.name}
+                            role={member.role}
+                            state={member.state}
+                            size={32}
+                          />
                           <span class={styles.memberName}>@{member.name}</span>
                           <RoleBadge role={member.role} />
                           <StateBadge state={member.state} />

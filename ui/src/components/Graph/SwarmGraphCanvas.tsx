@@ -14,13 +14,16 @@ import { select } from 'd3-selection';
 import { zoom, zoomIdentity, type ZoomBehavior } from 'd3-zoom';
 import type { MemberName, MemberRole } from '../../types/domain';
 import type { ActivePulse, GraphEdgeState, ReplayState } from '../../state/replay-engine';
-import { roleColorVar, stateColorVar } from '../../utils/format';
+import { stateColorVar } from '../../utils/format';
+import { BeeSvgGlyph, getMemberBeePalette } from '../Shared/BeeAvatar';
 import { FitIcon, ResetIcon } from '../Shared/Icons';
 import styles from '../../styles/app.module.css';
 
 interface SimNode extends SimulationNodeDatum {
   id: MemberName;
   role: MemberRole;
+  w: number;
+  h: number;
   x: number;
   y: number;
 }
@@ -38,35 +41,38 @@ export interface SwarmGraphCanvasProps {
   onSelectEdge(edgeId: string | null): void;
 }
 
-function roleRadius(role: MemberRole): number {
-  switch (role) {
-    case 'coordinator':
-      return 28;
-    case 'verifier':
-      return 26;
-    case 'worker':
-      return 24;
-    case 'monitor':
-      return 22;
-  }
-}
+const CAPSULE_H = 34;
 
-function regularPolygonPoints(sides: number, radius: number, rotOffsetRad = -Math.PI / 2): string {
-  const pts: string[] = [];
-  for (let i = 0; i < sides; i++) {
-    const a = rotOffsetRad + (i * Math.PI * 2) / sides;
-    pts.push(`${(Math.cos(a) * radius).toFixed(2)},${(Math.sin(a) * radius).toFixed(2)}`);
-  }
-  return pts.join(' ');
-}
-
-function diamondShieldPath(r: number): string {
-  // Crisp rounded diamond / shield silhouette
-  return `M 0 ${-r} L ${r * 0.88} ${-r * 0.12} L ${r * 0.56} ${r * 0.72} L 0 ${r} L ${-r * 0.56} ${r * 0.72} L ${-r * 0.88} ${-r * 0.12} Z`;
+function capsuleWidth(name: string): number {
+  return Math.max(106, Math.min(200, 56 + name.length * 7.6));
 }
 
 function edgeStrokeWidth(postCount: number): number {
-  return Math.min(6.5, Math.max(1.5, 1.5 + Math.log2(1 + postCount) * 1.35));
+  return Math.min(4.8, Math.max(1.3, 1.1 + Math.log2(1 + postCount) * 1.1));
+}
+
+/**
+ * Ray intersection distance from capsule center to its rounded-rectangle boundary,
+ * ensuring curved mention arrows always terminate crisply at the capsule edge.
+ */
+function capsuleAnchor(
+  center: { x: number; y: number },
+  target: { x: number; y: number },
+  w: number,
+  h: number,
+  extraPad: number,
+): { x: number; y: number } {
+  const dx = target.x - center.x;
+  const dy = target.y - center.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1) return center;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const rx = w / 2 + extraPad;
+  const ry = h / 2 + extraPad;
+  // Smooth ellipse approximation of a pill capsule feels natural on curved arrows
+  const t = 1 / Math.hypot(ux / rx, uy / ry);
+  return { x: center.x + ux * t, y: center.y + uy * t };
 }
 
 function hashSeed(str: string): number {
@@ -78,80 +84,48 @@ function hashSeed(str: string): number {
   return (h >>> 0) / 4294967295;
 }
 
-function renderRoleShape(
-  role: MemberRole,
-  r: number,
-  stroke: string,
-  fill: string,
-  strokeWidth: number,
-  dashArray?: string,
-) {
-  const common = {
-    fill,
-    stroke,
-    'stroke-width': strokeWidth,
-    'stroke-dasharray': dashArray,
-  };
-  switch (role) {
-    case 'coordinator':
-      return <polygon points={regularPolygonPoints(6, r, 0)} {...common} />;
-    case 'verifier':
-      return <path d={diamondShieldPath(r)} {...common} />;
-    case 'monitor':
-      return <polygon points={regularPolygonPoints(8, r, Math.PI / 8)} {...common} />;
-    case 'worker':
-    default:
-      return <circle r={r} {...common} />;
-  }
-}
-
 interface ComputedEdgeGeom {
   edge: GraphEdgeState;
   pathD: string;
   midX: number;
   midY: number;
+  isBroadcast: boolean;
 }
 
 function computeEdgeGeometry(
   edge: GraphEdgeState,
   fromPos: { x: number; y: number },
   toPos: { x: number; y: number },
-  fromRole: MemberRole,
-  toRole: MemberRole,
+  fromW: number,
+  toW: number,
   hasReverse: boolean,
+  isBroadcast: boolean,
 ): ComputedEdgeGeom | null {
   const dx = toPos.x - fromPos.x;
   const dy = toPos.y - fromPos.y;
   const dist = Math.hypot(dx, dy);
   if (dist < 1) return null;
 
-  const ux = dx / dist;
-  const uy = dy / dist;
-  const nx = -uy;
-  const ny = ux;
+  const start = capsuleAnchor(fromPos, toPos, fromW, CAPSULE_H, 4);
+  const end = capsuleAnchor(toPos, fromPos, toW, CAPSULE_H, 9);
 
-  const startPad = roleRadius(fromRole) + 4;
-  const endPad = roleRadius(toRole) + 9;
-  const sx = fromPos.x + ux * startPad;
-  const sy = fromPos.y + uy * startPad;
-  const tx = toPos.x - ux * endPad;
-  const ty = toPos.y - uy * endPad;
-
+  const nx = -dy / dist;
+  const ny = dx / dist;
   const offset = hasReverse
-    ? Math.max(24, Math.min(56, dist * 0.22))
-    : Math.max(14, Math.min(36, dist * 0.12));
+    ? Math.max(26, Math.min(58, dist * 0.22))
+    : Math.max(14, Math.min(34, dist * 0.13));
 
-  const cx = (sx + tx) / 2 + nx * offset;
-  const cy = (sy + ty) / 2 + ny * offset;
-
-  const midX = 0.25 * sx + 0.5 * cx + 0.25 * tx;
-  const midY = 0.25 * sy + 0.5 * cy + 0.25 * ty;
+  const cx = (start.x + end.x) / 2 + nx * offset;
+  const cy = (start.y + end.y) / 2 + ny * offset;
+  const midX = 0.25 * start.x + 0.5 * cx + 0.25 * end.x;
+  const midY = 0.25 * start.y + 0.5 * cy + 0.25 * end.y;
 
   return {
     edge,
-    pathD: `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)}`,
+    pathD: `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`,
     midX,
     midY,
+    isBroadcast,
   };
 }
 
@@ -170,19 +144,48 @@ export function SwarmGraphCanvas({
   const pathRefs = useRef<Map<string, SVGPathElement>>(new Map());
 
   const [positions, setPositions] = useState<Record<MemberName, { x: number; y: number }>>({});
-  const [showLabels, setShowLabels] = useState(true);
+  const [hideInactive, setHideInactive] = useState(false);
+  const [expandAll, setExpandAll] = useState(true);
   const [hoveredNode, setHoveredNode] = useState<MemberName | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
   const [pulseDots, setPulseDots] = useState<Array<{ key: string; x: number; y: number; color: string }>>([]);
   const [broadcastNode, setBroadcastNode] = useState<MemberName | null>(null);
 
-  const memberEntries = useMemo(
-    () => Object.values(replayState.members).sort((a, b) => a.member.name.localeCompare(b.member.name)),
-    [replayState.members],
+  const broadcastEdgeIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of replayState.posts) {
+      if (!p.mentions.some((m) => m.replace(/^@/, '').toLowerCase() === 'all')) continue;
+      const authorMember = p.author_member_id
+        ? Object.values(replayState.members).find((e) => e.member.member_id === p.author_member_id)?.member
+        : undefined;
+      const fromName = authorMember ? authorMember.name : p.author_label.replace(/^@/, '');
+      for (const m of Object.values(replayState.members)) {
+        if (m.member.name !== fromName) set.add(`${fromName}->${m.member.name}`);
+      }
+    }
+    return set;
+  }, [replayState.posts, replayState.members]);
+
+  const broadcastPostCount = useMemo(
+    () => replayState.posts.filter((p) => p.mentions.some((m) => m.replace(/^@/, '').toLowerCase() === 'all')).length,
+    [replayState.posts],
   );
+
+  const memberEntries = useMemo(() => {
+    const all = Object.values(replayState.members).sort((a, b) => a.member.name.localeCompare(b.member.name));
+    if (!hideInactive) return all;
+    return all.filter((e) => e.member.state !== 'killed' || e.member.role === 'coordinator');
+  }, [replayState.members, hideInactive]);
+
+  const visibleMemberNames = useMemo(() => new Set(memberEntries.map((m) => m.member.name)), [memberEntries]);
+
   const edgeList = useMemo(
-    () => Object.values(replayState.edges).sort((a, b) => a.id.localeCompare(b.id)),
-    [replayState.edges],
+    () =>
+      Object.values(replayState.edges)
+        .filter((e) => visibleMemberNames.has(e.from) && visibleMemberNames.has(e.to))
+        .filter((e) => expandAll || !broadcastEdgeIds.has(e.id))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+    [replayState.edges, visibleMemberNames, expandAll, broadcastEdgeIds],
   );
 
   const memberKey = memberEntries.map((m) => m.member.name).join(',');
@@ -195,7 +198,7 @@ export function SwarmGraphCanvas({
     if (!svgEl || !gEl) return;
 
     const behavior = zoom<SVGSVGElement, unknown>()
-      .scaleExtent([0.35, 3])
+      .scaleExtent([0.4, 2.8])
       .on('zoom', (event) => {
         select(gEl).attr('transform', event.transform.toString());
       });
@@ -203,10 +206,9 @@ export function SwarmGraphCanvas({
     zoomRef.current = behavior;
     select(svgEl).call(behavior);
 
-    // Center initially
     const rect = svgEl.getBoundingClientRect();
-    const cx = rect.width > 0 ? rect.width / 2 : 360;
-    const cy = rect.height > 0 ? rect.height / 2 : 240;
+    const cx = rect.width > 0 ? rect.width / 2 : 340;
+    const cy = rect.height > 0 ? rect.height / 2 : 200;
     select(svgEl).call(behavior.transform, zoomIdentity.translate(cx, cy));
 
     return () => {
@@ -214,7 +216,7 @@ export function SwarmGraphCanvas({
     };
   }, []);
 
-  // Run D3-force simulation deterministically when topology changes
+  // Deterministic D3-force layout with coordinator pinned gracefully at top-center
   useEffect(() => {
     if (memberEntries.length === 0) {
       setPositions({});
@@ -222,21 +224,26 @@ export function SwarmGraphCanvas({
     }
 
     const nodes: SimNode[] = memberEntries.map((entry, idx) => {
+      const w = capsuleWidth(entry.member.name);
       const existing = nodePosRef.current.get(entry.member.name);
       if (existing) {
         existing.role = entry.member.role;
+        existing.w = w;
         return existing;
       }
       const isCoord = entry.member.role === 'coordinator';
-      const angle = (hashSeed(entry.member.member_id) * 0.4 + idx / Math.max(1, memberEntries.length)) * Math.PI * 2;
-      const dist = isCoord ? 0 : 120 + (idx % 3) * 32;
+      const othersCount = Math.max(1, memberEntries.length - 1);
+      const arcAngle = ((idx - 0.5) / othersCount) * Math.PI * 0.85 + Math.PI * 0.08;
+      const jitter = (hashSeed(entry.member.member_id) - 0.5) * 0.25;
       const node: SimNode = {
         id: entry.member.name,
         role: entry.member.role,
-        x: Math.cos(angle) * dist,
-        y: Math.sin(angle) * dist,
+        w,
+        h: CAPSULE_H,
+        x: isCoord ? 0 : Math.cos(arcAngle + jitter) * 185,
+        y: isCoord ? -105 : Math.sin(arcAngle + jitter) * 115 + 15,
         fx: isCoord ? 0 : undefined,
-        fy: isCoord ? 0 : undefined,
+        fy: isCoord ? -105 : undefined,
       };
       nodePosRef.current.set(entry.member.name, node);
       return node;
@@ -245,36 +252,27 @@ export function SwarmGraphCanvas({
     const nodeIds = new Set(nodes.map((n) => n.id));
     const links: SimLink[] = edgeList
       .filter((e) => nodeIds.has(e.from) && nodeIds.has(e.to))
-      .map((e) => ({
-        id: e.id,
-        source: e.from,
-        target: e.to,
-        count: e.count,
-      }));
+      .map((e) => ({ id: e.id, source: e.from, target: e.to, count: e.count }));
 
-    if (simRef.current) {
-      simRef.current.stop();
-    }
+    if (simRef.current) simRef.current.stop();
 
     const sim = forceSimulation<SimNode>(nodes)
       .force(
         'link',
         forceLink<SimNode, SimLink>(links)
           .id((d) => d.id)
-          .distance(155)
-          .strength(0.45),
+          .distance(195)
+          .strength(0.32),
       )
-      .force('charge', forceManyBody<SimNode>().strength(-360))
-      .force('center', forceCenter<SimNode>(0, 0).strength(0.08))
-      .force('collide', forceCollide<SimNode>().radius((d) => roleRadius(d.role) + 26));
+      .force('charge', forceManyBody<SimNode>().strength(-520))
+      .force('center', forceCenter<SimNode>(0, -10).strength(0.05))
+      .force('collide', forceCollide<SimNode>().radius((d) => d.w * 0.52 + 24));
 
     simRef.current = sim;
 
     const flushPositions = () => {
       const next: Record<MemberName, { x: number; y: number }> = {};
-      for (const n of nodes) {
-        next[n.id] = { x: n.x, y: n.y };
-      }
+      for (const n of nodes) next[n.id] = { x: n.x, y: n.y };
       setPositions(next);
     };
 
@@ -286,7 +284,7 @@ export function SwarmGraphCanvas({
     };
   }, [memberKey, edgeKey]);
 
-  // Wire d3-drag onto rendered node groups
+  // Wire d3-drag onto rendered capsule groups
   useEffect(() => {
     const gEl = gRef.current;
     if (!gEl) return;
@@ -297,7 +295,7 @@ export function SwarmGraphCanvas({
         const name = this.getAttribute('data-node-name');
         const simNode = name ? nodePosRef.current.get(name) : undefined;
         if (!simNode || !simRef.current) return;
-        if (!event.active) simRef.current.alphaTarget(0.25).restart();
+        if (!event.active) simRef.current.alphaTarget(0.22).restart();
         simNode.fx = simNode.x;
         simNode.fy = simNode.y;
       })
@@ -327,7 +325,7 @@ export function SwarmGraphCanvas({
       .call(dragBehavior);
   }, [memberKey, Object.keys(positions).length]);
 
-  // Animate packet pulses along curved paths when board.posted occurs
+  // Animate golden pollen / bee spark pulses along curved edges on board.posted
   const pulseSignature = replayState.activePulses
     .map((p) => `${p.edgeId}:${p.post_seq}:${p.startedAtEventSeq}`)
     .join('|');
@@ -350,7 +348,7 @@ export function SwarmGraphCanvas({
       return;
     }
 
-    const durationMs = 650;
+    const durationMs = 700;
     const start = performance.now();
     let rafId = 0;
 
@@ -368,16 +366,13 @@ export function SwarmGraphCanvas({
           key: `${p.edgeId}-${p.post_seq}`,
           x: pt.x,
           y: pt.y,
-          color: p.kind === 'alert' ? 'var(--warning)' : 'var(--chart-5)',
+          color: p.kind === 'alert' ? 'var(--destructive)' : 'var(--primary)',
         });
       }
 
       setPulseDots(dots);
-      if (rawT < 1) {
-        rafId = requestAnimationFrame(tick);
-      } else {
-        setPulseDots([]);
-      }
+      if (rawT < 1) rafId = requestAnimationFrame(tick);
+      else setPulseDots([]);
     };
 
     rafId = requestAnimationFrame(tick);
@@ -391,15 +386,21 @@ export function SwarmGraphCanvas({
     for (const edge of edgeList) {
       const fp = positions[edge.from];
       const tp = positions[edge.to];
-      const fm = replayState.members[edge.from]?.member;
-      const tm = replayState.members[edge.to]?.member;
-      if (!fp || !tp || !fm || !tm) continue;
+      if (!fp || !tp) continue;
       const hasReverse = edgeSet.has(`${edge.to}->${edge.from}`);
-      const geom = computeEdgeGeometry(edge, fp, tp, fm.role, tm.role, hasReverse);
+      const geom = computeEdgeGeometry(
+        edge,
+        fp,
+        tp,
+        capsuleWidth(edge.from),
+        capsuleWidth(edge.to),
+        hasReverse,
+        broadcastEdgeIds.has(edge.id),
+      );
       if (geom) out.push(geom);
     }
     return out;
-  }, [edgeList, positions, replayState.members, edgeSet]);
+  }, [edgeList, positions, edgeSet, broadcastEdgeIds]);
 
   const handleFit = () => {
     const svgEl = svgRef.current;
@@ -407,8 +408,8 @@ export function SwarmGraphCanvas({
     if (!svgEl || !behavior) return;
     const rect = svgEl.getBoundingClientRect();
     const w = rect.width || 640;
-    const h = rect.height || 420;
-    const pts = Object.values(positions);
+    const h = rect.height || 380;
+    const pts = Object.entries(positions);
     if (pts.length === 0) {
       select(svgEl).call(behavior.transform, zoomIdentity.translate(w / 2, h / 2));
       return;
@@ -417,15 +418,16 @@ export function SwarmGraphCanvas({
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
-    for (const p of pts) {
-      minX = Math.min(minX, p.x - 50);
-      maxX = Math.max(maxX, p.x + 50);
-      minY = Math.min(minY, p.y - 50);
-      maxY = Math.max(maxY, p.y + 50);
+    for (const [name, p] of pts) {
+      const hw = capsuleWidth(name) / 2 + 24;
+      minX = Math.min(minX, p.x - hw);
+      maxX = Math.max(maxX, p.x + hw);
+      minY = Math.min(minY, p.y - 44);
+      maxY = Math.max(maxY, p.y + 44);
     }
-    const bw = Math.max(120, maxX - minX);
+    const bw = Math.max(160, maxX - minX);
     const bh = Math.max(120, maxY - minY);
-    const scale = Math.max(0.4, Math.min(1.6, Math.min(w / bw, h / bh) * 0.85));
+    const scale = Math.max(0.45, Math.min(1.4, Math.min(w / bw, h / bh) * 0.86));
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
     select(svgEl).call(
@@ -436,9 +438,7 @@ export function SwarmGraphCanvas({
 
   const handleReset = () => {
     nodePosRef.current.clear();
-    if (simRef.current) {
-      simRef.current.alpha(1).restart();
-    }
+    if (simRef.current) simRef.current.alpha(1).restart();
     setTimeout(handleFit, 120);
   };
 
@@ -447,10 +447,10 @@ export function SwarmGraphCanvas({
 
   if (memberEntries.length === 0) {
     return (
-      <div class={styles.graphCanvasPane} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
+      <div class={styles.graphCanvasPane} style={{ alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
         <div class={styles.emptyState}>
           <div class={styles.emptyTitle}>No graph nodes yet</div>
-          <div>Add members to visualize topology and @mention message flows.</div>
+          <div>Add members to visualize the hive topology and @mention flows.</div>
         </div>
       </div>
     );
@@ -458,22 +458,45 @@ export function SwarmGraphCanvas({
 
   return (
     <div class={styles.graphCanvasPane}>
-      <div class={styles.graphToolbar}>
-        <button type="button" class={`${styles.btn} ${styles.btnSm}`} onClick={handleFit}>
-          <FitIcon size={12} />
-          Fit
-        </button>
-        <button type="button" class={`${styles.btn} ${styles.btnSm}`} onClick={handleReset}>
-          <ResetIcon size={12} />
-          Reset
-        </button>
-        <button
-          type="button"
-          class={`${styles.btn} ${styles.btnSm} ${showLabels ? styles.btnPrimary : ''}`}
-          onClick={() => setShowLabels((v) => !v)}
-        >
-          Labels
-        </button>
+      {/* Antigravity slim toggle bar */}
+      <div class={styles.graphUtilityBar}>
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+          <button type="button" class={`${styles.btn} ${styles.btnSm} ${styles.btnGhost}`} onClick={handleFit}>
+            <FitIcon size={12} />
+            Fit
+          </button>
+          <button type="button" class={`${styles.btn} ${styles.btnSm} ${styles.btnGhost}`} onClick={handleReset}>
+            <ResetIcon size={12} />
+            Reset
+          </button>
+        </div>
+
+        <div class={styles.graphToggleGroup}>
+          <label class={styles.toggleLabel}>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hideInactive}
+              class={`${styles.toggleSwitch} ${hideInactive ? styles.toggleSwitchOn : ''}`}
+              onClick={() => setHideInactive((v) => !v)}
+            >
+              <span class={styles.toggleThumb} />
+            </button>
+            <span>Hide inactive</span>
+          </label>
+          <label class={styles.toggleLabel}>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={expandAll}
+              class={`${styles.toggleSwitch} ${expandAll ? styles.toggleSwitchOn : ''}`}
+              onClick={() => setExpandAll((v) => !v)}
+            >
+              <span class={styles.toggleThumb} />
+            </button>
+            <span>Expand @all</span>
+          </label>
+        </div>
       </div>
 
       <svg
@@ -496,7 +519,7 @@ export function SwarmGraphCanvas({
             markerHeight="5.5"
             orient="auto-start-reverse"
           >
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--chart-5)" />
+            <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="var(--edge-stroke)" />
           </marker>
           <marker
             id="swarm-arrow-active"
@@ -507,13 +530,20 @@ export function SwarmGraphCanvas({
             markerHeight="6"
             orient="auto-start-reverse"
           >
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--primary)" />
+            <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="var(--primary)" />
           </marker>
+          <filter id="pollen-glow" x="-80%" y="-80%" width="260%" height="260%">
+            <feGaussianBlur stdDeviation="2.5" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
 
         <g ref={gRef}>
-          {/* Directed @mention edges */}
-          {edgeGeoms.map(({ edge, pathD, midX, midY }) => {
+          {/* Curved Directed @mention Edges */}
+          {edgeGeoms.map(({ edge, pathD, midX, midY, isBroadcast }) => {
             const isSelected = edge.id === highlightedEdge;
             const isConnectedToNode =
               focusNode !== null && (edge.from === focusNode || edge.to === focusNode);
@@ -526,7 +556,7 @@ export function SwarmGraphCanvas({
             return (
               <g
                 key={edge.id}
-                style={{ cursor: 'pointer', opacity: dim ? 0.16 : active ? 1 : 0.62 }}
+                style={{ cursor: 'pointer', opacity: dim ? 0.14 : active ? 1 : 0.72, transition: 'opacity 140ms ease' }}
                 onMouseEnter={() => setHoveredEdge(edge.id)}
                 onMouseLeave={() => setHoveredEdge(null)}
                 onClick={(e) => {
@@ -548,74 +578,74 @@ export function SwarmGraphCanvas({
                   }}
                   d={pathD}
                   fill="none"
-                  stroke={isSelected || isHighlightedPostEdge ? 'var(--primary)' : 'var(--chart-5)'}
+                  stroke={isSelected || isHighlightedPostEdge ? 'var(--primary)' : 'var(--edge-stroke)'}
                   stroke-width={edgeStrokeWidth(edge.count)}
+                  stroke-dasharray={isBroadcast ? '4 4' : undefined}
                   marker-end={
                     isSelected || isHighlightedPostEdge
                       ? 'url(#swarm-arrow-active)'
                       : 'url(#swarm-arrow)'
                   }
                 />
-                <g transform={`translate(${midX.toFixed(1)}, ${midY.toFixed(1)})`}>
-                  <rect
-                    x="-11"
-                    y="-8"
-                    width="22"
-                    height="16"
-                    rx="8"
-                    fill="var(--popover)"
-                    stroke={active ? 'var(--primary)' : 'var(--border)'}
-                    stroke-width="1"
-                  />
+                {/* Clean floating count label with background halo (no bulky box) */}
+                {edge.count > 1 && (
                   <text
+                    x={midX.toFixed(1)}
+                    y={midY.toFixed(1)}
                     text-anchor="middle"
                     dominant-baseline="central"
-                    font-size="10"
+                    font-size="10.5"
                     font-weight="600"
                     font-family="var(--font-mono)"
-                    fill="var(--foreground)"
+                    fill={active ? 'var(--primary)' : 'var(--muted-foreground)'}
+                    stroke="var(--edge-halo)"
+                    stroke-width="4"
+                    paint-order="stroke"
                   >
                     {edge.count}
                   </text>
-                </g>
+                )}
               </g>
             );
           })}
 
-          {/* Animated Packet Pulses */}
+          {/* Golden Pollen Packet Pulses */}
           {pulseDots.map((dot) => (
             <circle
               key={dot.key}
               cx={dot.x}
               cy={dot.y}
-              r="5"
+              r="4.5"
               fill={dot.color}
-              stroke="var(--background)"
-              stroke-width="1.5"
+              filter="url(#pollen-glow)"
               pointer-events="none"
             />
           ))}
 
-          {/* Member Nodes */}
+          {/* Antigravity Capsule Pill Member Nodes with Pixel-Art Bee Icons */}
           {memberEntries.map((entry) => {
             const { member } = entry;
             const pos = positions[member.name];
             if (!pos) return null;
-            const r = roleRadius(member.role);
-            const roleColor = roleColorVar(member.role);
+            const w = capsuleWidth(member.name);
+            const hw = w / 2;
+            const hh = CAPSULE_H / 2;
+            const palette = getMemberBeePalette(member.name, member.role);
             const stateColor = stateColorVar(member.state);
             const isSelected = selectedNodeName === member.name;
+            const isCoord = member.role === 'coordinator';
             const isKilled = member.state === 'killed';
             const isWaiting = member.state === 'waiting';
             const isQuota = member.state === 'paused_quota';
             const isActive = member.state === 'active';
             const unread = replayState.unreadCounts[member.name] ?? 0;
             const isBroadcasting = broadcastNode === member.name;
+            const hasDashedHalo = isCoord || isQuota || isSelected;
             const wasNudged =
               replayState.lastEvent?.event_type === 'monitor.nudged' &&
-              replayState.monitorNudges[replayState.monitorNudges.length - 1]?.targetNames.includes(
-                member.name,
-              );
+              replayState.monitorNudges[replayState.monitorNudges.length - 1]?.targetNames.includes(member.name);
+
+            const labelText = member.name.length > 16 ? `${member.name.slice(0, 15)}…` : member.name;
 
             return (
               <g
@@ -624,7 +654,7 @@ export function SwarmGraphCanvas({
                 transform={`translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)})`}
                 style={{
                   cursor: 'pointer',
-                  opacity: isKilled ? 0.44 : isWaiting ? 0.65 : 1,
+                  opacity: isKilled ? 0.42 : isWaiting ? 0.78 : 1,
                 }}
                 onMouseEnter={() => setHoveredNode(member.name)}
                 onMouseLeave={() => setHoveredNode(null)}
@@ -636,97 +666,103 @@ export function SwarmGraphCanvas({
               >
                 <title>{`@${member.name} (${member.role} · ${member.state})`}</title>
 
+                {/* Broadcast ripple */}
                 {isBroadcasting && (
-                  <circle
-                    r={r + 4}
+                  <rect
+                    x={-hw - 5}
+                    y={-hh - 5}
+                    width={w + 10}
+                    height={CAPSULE_H + 10}
+                    rx={hh + 5}
                     fill="none"
-                    stroke="var(--chart-5)"
-                    stroke-width="2"
+                    stroke="var(--primary)"
+                    stroke-width="1.5"
                     class={styles.graphBroadcastRing}
                     pointer-events="none"
                   />
                 )}
 
-                {isActive && (
-                  <circle
-                    r={r + 5}
+                {/* Antigravity signature outer dashed halo capsule */}
+                {(hasDashedHalo || isActive || wasNudged) && (
+                  <rect
+                    x={-hw - 4.5}
+                    y={-hh - 4.5}
+                    width={w + 9}
+                    height={CAPSULE_H + 9}
+                    rx={hh + 4.5}
                     fill="none"
-                    stroke="var(--success)"
-                    stroke-width="2"
-                    class={styles.graphPulseRing}
+                    stroke={
+                      isSelected
+                        ? 'var(--primary)'
+                        : wasNudged
+                          ? 'var(--chart-6)'
+                          : isQuota
+                            ? 'var(--warning)'
+                            : isCoord
+                              ? palette.accent
+                              : 'var(--capsule-halo)'
+                    }
+                    stroke-width={isSelected ? '1.6' : '1'}
+                    stroke-dasharray={isSelected ? undefined : '3 3'}
+                    class={isActive && !isSelected ? styles.graphPulseRing : undefined}
                     pointer-events="none"
                   />
                 )}
 
-                {isQuota && (
-                  <circle
-                    r={r + 7}
-                    fill="none"
-                    stroke="var(--warning)"
-                    stroke-width="2.2"
-                    pointer-events="none"
-                  />
-                )}
+                {/* Main Capsule Pill Body */}
+                <rect
+                  x={-hw}
+                  y={-hh}
+                  width={w}
+                  height={CAPSULE_H}
+                  rx={hh}
+                  fill={isSelected ? 'var(--accent)' : 'var(--capsule-bg)'}
+                  stroke={isSelected ? 'var(--primary)' : isQuota ? 'var(--warning)' : 'var(--capsule-stroke)'}
+                  stroke-width={isSelected ? '1.6' : '1.1'}
+                  stroke-dasharray={isKilled ? '4 3' : undefined}
+                />
 
-                {wasNudged && (
-                  <circle
-                    r={r + 10}
-                    fill="none"
-                    stroke="var(--chart-6)"
-                    stroke-width="2"
-                    stroke-dasharray="3 2"
-                    pointer-events="none"
-                  />
-                )}
+                {/* Cute Pixel-Art Bee Avatar inside Capsule */}
+                <BeeSvgGlyph
+                  x={-hw + 17}
+                  y={0}
+                  size={18}
+                  name={member.name}
+                  role={member.role}
+                  state={member.state}
+                />
 
-                {isSelected && (
-                  <circle
-                    r={r + 11}
-                    fill="none"
-                    stroke="var(--primary)"
-                    stroke-width="2"
-                    pointer-events="none"
-                  />
-                )}
+                {/* Antigravity State Ring / Dot */}
+                <circle
+                  cx={-hw + 35}
+                  cy={0}
+                  r="3"
+                  fill={isWaiting ? 'transparent' : stateColor}
+                  stroke={isWaiting ? 'var(--muted-foreground)' : stateColor}
+                  stroke-width="1.3"
+                />
 
-                {/* Role glyph */}
-                {renderRoleShape(
-                  member.role,
-                  r,
-                  isKilled ? 'var(--destructive)' : stateColor,
-                  isSelected ? 'var(--accent)' : 'var(--card)',
-                  isSelected ? 2.6 : 2,
-                  isKilled ? '4 3' : undefined,
-                )}
+                {/* Crisp Bold Member Handle */}
+                <text
+                  x={-hw + 44}
+                  y={0.5}
+                  dominant-baseline="central"
+                  font-size="12"
+                  font-weight="600"
+                  font-family="var(--font-sans)"
+                  fill="var(--foreground)"
+                >
+                  {labelText}
+                </text>
 
-                {/* Inner role accent dot */}
-                <circle r="7" fill={roleColor} opacity={isKilled ? 0.5 : 0.9} />
-
-                {/* Waiting 0-token badge */}
-                {isWaiting && (
-                  <g transform={`translate(${r * 0.72}, ${r * 0.72})`}>
-                    <rect x="-10" y="-7" width="20" height="14" rx="7" fill="var(--muted)" stroke="var(--border)" />
-                    <text
-                      text-anchor="middle"
-                      dominant-baseline="central"
-                      font-size="8.5"
-                      font-weight="700"
-                      font-family="var(--font-mono)"
-                      fill="var(--muted-foreground)"
-                    >
-                      0t
-                    </text>
-                  </g>
-                )}
-
-                {/* Unread badge */}
+                {/* Unread Badge */}
                 {unread > 0 && (
-                  <g transform={`translate(${r * 0.78}, ${-r * 0.72})`}>
-                    <circle r="9" fill="var(--primary)" stroke="var(--background)" stroke-width="1.5" />
+                  <g transform={`translate(${hw - 4}, ${-hh + 1})`}>
+                    <circle r="8.5" fill="var(--primary)" stroke="var(--background)" stroke-width="1.5" />
                     <text
                       text-anchor="middle"
                       dominant-baseline="central"
-                      font-size="9.5"
+                      font-size="9"
                       font-weight="700"
                       font-family="var(--font-mono)"
                       fill="var(--primary-foreground)"
@@ -739,33 +775,43 @@ export function SwarmGraphCanvas({
                 {/* Pending approvals dot */}
                 {member.pending_approval_count > 0 && (
                   <circle
-                    cx={-r * 0.76}
-                    cy={r * 0.72}
-                    r="6"
+                    cx={-hw + 6}
+                    cy={-hh + 2}
+                    r="5"
                     fill="var(--warning)"
                     stroke="var(--background)"
                     stroke-width="1.5"
                   />
-                )}
-
-                {/* Node label */}
-                {showLabels && (
-                  <text
-                    y={r + 16}
-                    text-anchor="middle"
-                    font-size="11"
-                    font-weight="600"
-                    font-family="var(--font-mono)"
-                    fill="var(--foreground)"
-                  >
-                    @{member.name}
-                  </text>
                 )}
               </g>
             );
           })}
         </g>
       </svg>
+
+      {/* Antigravity clean footer legend */}
+      <div class={styles.graphLegend}>
+        <span class={styles.legendItem}>
+          <svg width="18" height="8" viewBox="0 0 18 8" aria-hidden="true">
+            <line x1="0" y1="4" x2="13" y2="4" stroke="var(--edge-stroke)" stroke-width="1.4" />
+            <path d="M12 1.5L17 4L12 6.5Z" fill="var(--edge-stroke)" />
+          </svg>
+          <span>@mention, width = count</span>
+        </span>
+        <span class={styles.legendItem}>
+          <svg width="18" height="8" viewBox="0 0 18 8" aria-hidden="true">
+            <line x1="0" y1="4" x2="13" y2="4" stroke="var(--edge-stroke)" stroke-width="1.4" stroke-dasharray="3 2.5" />
+            <path d="M12 1.5L17 4L12 6.5Z" fill="var(--edge-stroke)" />
+          </svg>
+          <span>via @all ({broadcastPostCount})</span>
+        </span>
+        <span class={styles.legendItem}>
+          <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true">
+            <rect x="1" y="2" width="12" height="8" rx="4" fill="none" stroke="var(--primary)" stroke-width="1" stroke-dasharray="2.2 2" />
+          </svg>
+          <span>coordinator / active</span>
+        </span>
+      </div>
     </div>
   );
 }

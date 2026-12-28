@@ -32,10 +32,43 @@ class MockMcpHost {
     } else if (msg.method === 'tools/call') {
       const params = msg.params as { name: string; arguments: Record<string, unknown> };
       let payload: unknown = { ok: true };
+      let omitStructured = false;
       if (params.name === 'swarm_list') {
         payload = { swarms: [] };
       } else if (params.name === 'swarm_control') {
         payload = { ok: true, latest_event_seq: 12 };
+      } else if (params.name === 'swarm_telemetry') {
+        omitStructured = true;
+        payload = {
+          swarm_id: params.arguments.swarm_id,
+          turns: 2,
+          input_tokens: 1000,
+          cache_read_tokens: 500,
+          cache_write_tokens: 0,
+          output_tokens: 200,
+          reasoning_tokens: 0,
+          total_tokens: 1700,
+          cache_hit_pct: 33.3,
+          total_cost_usd: 0.05,
+          cost_budget_usd: 10,
+          cost_budget_pct: 0.5,
+          token_budget: 100000,
+          token_budget_pct: 1.7,
+          by_member: [],
+          optimization_hints: [],
+        };
+      } else if (params.name === 'swarm_critique' && params.arguments.action === 'list') {
+        omitStructured = true;
+        payload = { critiques: [{ critique_id: 'crt_1' }] };
+      } else if (params.name === 'swarm_checkpoint' && params.arguments.action === 'list') {
+        omitStructured = true;
+        payload = { checkpoints: [{ checkpoint_id: 'chk_1' }] };
+      } else if (params.name === 'swarm_factory_gate' && params.arguments.action === 'list') {
+        omitStructured = true;
+        payload = { stage_gates: [{ gate_id: 'gat_1', stage: 'spec' }] };
+      } else if (params.name === 'swarm_quota_route' && params.arguments.action === 'list') {
+        omitStructured = true;
+        payload = { quotas: [{ provider: 'openai', model: 'gpt-5', status: 'available' }] };
       }
       window.dispatchEvent(
         new MessageEvent('message', {
@@ -44,10 +77,17 @@ class MockMcpHost {
           data: {
             jsonrpc: '2.0',
             id: msg.id,
-            result: {
-              content: [{ type: 'text', text: JSON.stringify(payload) }],
-              structuredContent: payload,
-            },
+            result: omitStructured
+              ? {
+                  content: [
+                    { type: 'text', text: 'Summary line' },
+                    { type: 'text', text: JSON.stringify(payload) },
+                  ],
+                }
+              : {
+                  content: [{ type: 'text', text: JSON.stringify(payload) }],
+                  structuredContent: payload,
+                },
           },
         }),
       );
@@ -127,6 +167,35 @@ describe('McpAppTransport SEP-1865 sandbox isolation', () => {
 
     expect(document.documentElement.dataset.theme).toBe('light');
     expect(document.documentElement.style.getPropertyValue('--primary')).toBe('#2563eb');
+
+    transport.dispose();
+    host.detach();
+  });
+
+  it('composes v2 bundle and quotas from valid MCP tool names with multi-block JSON fallback', async () => {
+    const host = new MockMcpHost();
+    host.attach();
+    const transport = new McpAppTransport();
+
+    const quotas = await transport.listQuotas();
+    const bundle = await transport.getV2Bundle('swm_0123456789ab');
+
+    expect(quotas).toHaveLength(1);
+    expect(quotas[0].provider).toBe('openai');
+    expect(bundle).not.toBeNull();
+    expect(bundle?.swarm_id).toBe('swm_0123456789ab');
+    expect(bundle?.telemetry.total_tokens).toBe(1700);
+    expect(bundle?.critiques).toHaveLength(1);
+    expect(bundle?.checkpoints).toHaveLength(1);
+    expect(bundle?.stage_gates).toHaveLength(1);
+    expect(bundle?.quotas).toHaveLength(1);
+
+    const calledTools = host.received
+      .filter((m) => m.method === 'tools/call')
+      .map((m) => (m.params as { name: string }).name);
+    expect(calledTools).not.toContain('swarm_v2_bundle');
+    expect(calledTools).not.toContain('swarm_quota_list');
+    expect(calledTools).toContain('swarm_quota_route');
 
     transport.dispose();
     host.detach();

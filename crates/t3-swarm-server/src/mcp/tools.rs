@@ -31,8 +31,9 @@ use crate::mcp::resources::{
 use crate::state::AppState;
 
 fn ok_result(summary: String, value: Value) -> Result<CallToolResult, McpError> {
+    let json_text = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
     let mut res = CallToolResult::structured(value);
-    res.content = vec![ContentBlock::text(summary)];
+    res.content = vec![ContentBlock::text(summary), ContentBlock::text(json_text)];
     Ok(res)
 }
 

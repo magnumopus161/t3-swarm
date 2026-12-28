@@ -237,6 +237,16 @@ async fn server_rest_mcp_and_ui_end_to_end() {
         .expect("swarm_id returned")
         .to_string();
     assert!(sid.starts_with("swm_"));
+    let content_blocks = call_json["result"]["content"]
+        .as_array()
+        .expect("content blocks array");
+    assert!(content_blocks.len() >= 2, "expected summary + JSON text block");
+    let json_block_text = content_blocks[1]["text"]
+        .as_str()
+        .expect("second content block must be text");
+    let parsed_text_json: Value = serde_json::from_str(json_block_text)
+        .expect("second content block must contain valid JSON");
+    assert_eq!(parsed_text_json, call_json["result"]["structuredContent"]);
 
     // 6. Verify REST snapshot, events, inline-html, control
     let snap: Value = client

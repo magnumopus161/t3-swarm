@@ -318,7 +318,7 @@ pub fn record_usage(db: &SwarmDb, req: &RecordUsageRequest) -> Result<UsageEntry
                 req.output_tokens + req.reasoning_tokens,
             )
         });
-        tx.execute(
+        let inserted = tx.execute(
             "INSERT OR IGNORE INTO usage_ledger (
                 swarm_id, member_id, task_id, provider, model, source, turn_ref,
                 input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, reasoning_tokens,
@@ -341,6 +341,43 @@ pub fn record_usage(db: &SwarmDb, req: &RecordUsageRequest) -> Result<UsageEntry
                 now,
             ],
         )?;
+        if inserted == 0 {
+            if let Some(ref turn_ref) = req.turn_ref {
+                if let Some(existing) = tx
+                    .query_row(
+                        "SELECT usage_id, swarm_id, member_id, task_id, provider, model, source, turn_ref,
+                                input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
+                                reasoning_tokens, cost_usd, created_at
+                         FROM usage_ledger
+                         WHERE swarm_id = ?1 AND member_id IS ?2 AND turn_ref = ?3
+                         LIMIT 1",
+                        params![req.swarm_id, member_id, turn_ref],
+                        |r| {
+                            Ok(UsageEntry {
+                                usage_id: r.get("usage_id")?,
+                                swarm_id: r.get("swarm_id")?,
+                                member_id: r.get("member_id")?,
+                                task_id: r.get("task_id")?,
+                                provider: r.get("provider")?,
+                                model: r.get("model")?,
+                                source: r.get("source")?,
+                                turn_ref: r.get("turn_ref")?,
+                                input_tokens: r.get("input_tokens")?,
+                                cache_read_tokens: r.get("cache_read_tokens")?,
+                                cache_write_tokens: r.get("cache_write_tokens")?,
+                                output_tokens: r.get("output_tokens")?,
+                                reasoning_tokens: r.get("reasoning_tokens")?,
+                                cost_usd: r.get("cost_usd")?,
+                                created_at: r.get("created_at")?,
+                            })
+                        },
+                    )
+                    .optional()?
+                {
+                    return Ok(existing);
+                }
+            }
+        }
         let usage_id = tx.last_insert_rowid();
         Ok(UsageEntry {
             usage_id,
@@ -375,11 +412,14 @@ pub fn swarm_usage_totals_conn(conn: &Connection, swarm_id: &str) -> Result<(i64
 
 pub fn get_swarm_telemetry(db: &SwarmDb, swarm_id: &str) -> Result<SwarmTelemetry, CoreError> {
     db.read(|conn| {
-        let (cost_budget_usd, token_budget): (Option<f64>, Option<i64>) = conn.query_row(
-            "SELECT cost_budget_usd, token_budget FROM swarms WHERE swarm_id = ?1",
-            params![swarm_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        let (cost_budget_usd, token_budget): (Option<f64>, Option<i64>) = conn
+            .query_row(
+                "SELECT cost_budget_usd, token_budget FROM swarms WHERE swarm_id = ?1",
+                params![swarm_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::SwarmNotFound(swarm_id.to_string()))?;
 
         let mut stmt = conn.prepare(
             "SELECT
@@ -558,6 +598,24 @@ pub fn post_critique(
         ));
     }
 
+    if let Some(parent_id) = req.parent_critique_id.as_deref() {
+        let parent_exists = db.read(|conn| {
+            conn.query_row(
+                "SELECT 1 FROM critiques WHERE critique_id = ?1 AND swarm_id = ?2",
+                params![parent_id, req.swarm_id],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(CoreError::from)
+        })?;
+        if parent_exists.is_none() {
+            return Err(CoreError::InvalidArgument(format!(
+                "parent_critique_id '{parent_id}' not found in swarm '{}'",
+                req.swarm_id
+            )));
+        }
+    }
+
     let target_mention = req
         .target
         .as_deref()
@@ -660,8 +718,8 @@ pub fn post_critique(
             if let Some(ps) = parent_status {
                 let res_ts = (ps != "rebutted").then_some(now.as_str());
                 tx.execute(
-                    "UPDATE critiques SET status = ?2, resolved_at = COALESCE(?3, resolved_at) WHERE critique_id = ?1",
-                    params![parent_id, ps, res_ts],
+                    "UPDATE critiques SET status = ?2, resolved_at = COALESCE(?3, resolved_at) WHERE critique_id = ?1 AND swarm_id = ?4",
+                    params![parent_id, ps, res_ts, req.swarm_id],
                 )?;
             }
         }
@@ -1335,7 +1393,8 @@ pub fn quota_next_route(
             params![swarm_id],
             |r| r.get(0),
         )
-        .map_err(CoreError::from)
+        .optional()?
+        .ok_or_else(|| CoreError::SwarmNotFound(swarm_id.to_string()))
     })?;
     let policy: Value = json_val(&policy_json);
 
@@ -1906,5 +1965,155 @@ mod tests {
         .unwrap();
         assert_eq!(approved.status, StageGateStatus::Passed);
         assert!(approved.approved_by_human);
+    }
+
+    #[test]
+    fn v2_audit_fixes_dedupe_not_found_and_parent_critique_scoping() {
+        let db = SwarmDb::open_in_memory().unwrap();
+        let sw1 = repo::init_swarm(
+            &db,
+            &InitSwarmRequest {
+                title: "Swarm One".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data;
+        let sw2 = repo::init_swarm(
+            &db,
+            &InitSwarmRequest {
+                title: "Swarm Two".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data;
+
+        repo::add_members(
+            &db,
+            &AddMemberRequest {
+                swarm_id: sw1.swarm_id.clone(),
+                name: "coordinator".into(),
+                role: MemberRole::Coordinator,
+                group_name: None,
+                count: None,
+                tasks: None,
+                workspace_mode: Some(WorkspaceMode::Shared),
+                worktree_path: None,
+                worktree_branch: None,
+                provider: Some("anthropic".into()),
+                model: Some("claude-sonnet-4".into()),
+                model_options: None,
+                t3_thread_id: None,
+                t3_task_id: None,
+                brief: String::new(),
+                post_brief: Some(false),
+                metadata: None,
+                client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
+            },
+        )
+        .unwrap();
+
+        // 1. Duplicate turn_ref returns original persisted UsageEntry instead of usage_id=0
+        let first = record_usage(
+            &db,
+            &RecordUsageRequest {
+                swarm_id: sw1.swarm_id.clone(),
+                member: Some("coordinator".into()),
+                task_id: None,
+                provider: Some("anthropic".into()),
+                model: Some("claude-sonnet-4".into()),
+                source: Some("manual".into()),
+                turn_ref: Some("dup-ref".into()),
+                input_tokens: 1_000,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                output_tokens: 200,
+                reasoning_tokens: 0,
+                cost_usd: Some(0.123),
+            },
+        )
+        .unwrap();
+        let replay = record_usage(
+            &db,
+            &RecordUsageRequest {
+                swarm_id: sw1.swarm_id.clone(),
+                member: Some("coordinator".into()),
+                task_id: None,
+                provider: Some("anthropic".into()),
+                model: Some("claude-sonnet-4".into()),
+                source: Some("manual".into()),
+                turn_ref: Some("dup-ref".into()),
+                input_tokens: 9_999,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                output_tokens: 9_999,
+                reasoning_tokens: 0,
+                cost_usd: Some(9.99),
+            },
+        )
+        .unwrap();
+        assert_eq!(replay.usage_id, first.usage_id);
+        assert_eq!(replay.input_tokens, 1_000);
+        assert!((replay.cost_usd - 0.123).abs() < 1e-9);
+
+        // 2. Missing swarm returns SwarmNotFound (404), not Sqlite error (500)
+        assert!(matches!(
+            get_swarm_telemetry(&db, "swm_doesnotexist"),
+            Err(CoreError::SwarmNotFound(_))
+        ));
+        assert!(matches!(
+            quota_next_route(&db, "swm_doesnotexist", "worker", &[]),
+            Err(CoreError::SwarmNotFound(_))
+        ));
+
+        // 3. Cross-swarm or missing parent_critique_id is rejected before posting to board
+        let (crit_sw1, _, _) = post_critique(
+            &db,
+            &PostCritiqueRequest {
+                swarm_id: sw1.swarm_id.clone(),
+                task_id: None,
+                author: Some("coordinator".into()),
+                target: None,
+                stance: CritiqueStance::Critique,
+                severity: CritiqueSeverity::Major,
+                evidence_ref: "src/lib.rs:1".into(),
+                claim: "Initial finding".into(),
+                repro_or_fix: None,
+                round: Some(1),
+                parent_critique_id: None,
+                resolution_status: None,
+            },
+        )
+        .unwrap();
+
+        let cross_err = post_critique(
+            &db,
+            &PostCritiqueRequest {
+                swarm_id: sw2.swarm_id.clone(),
+                task_id: None,
+                author: None,
+                target: None,
+                stance: CritiqueStance::Ruling,
+                severity: CritiqueSeverity::Major,
+                evidence_ref: "src/lib.rs:1".into(),
+                claim: "Cross-swarm ruling attempt".into(),
+                repro_or_fix: None,
+                round: Some(2),
+                parent_critique_id: Some(crit_sw1.critique_id.clone()),
+                resolution_status: Some(CritiqueStatus::Overruled),
+            },
+        );
+        assert!(matches!(cross_err, Err(CoreError::InvalidArgument(_))));
+
+        // Ensure sw1 critique remains Open and sw2 board has zero orphaned posts
+        let sw1_list = list_critiques(&db, &sw1.swarm_id).unwrap();
+        assert_eq!(sw1_list[0].status, CritiqueStatus::Open);
+        let (sw2_posts, _) = repo::read_board(&db, &sw2.swarm_id, Some(0), None, None, None, None, false).unwrap();
+        assert!(sw2_posts.is_empty());
     }
 }

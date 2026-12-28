@@ -55,12 +55,24 @@ function parseToolPayload(result: unknown): unknown {
   if (r.structuredContent !== undefined) {
     return r.structuredContent;
   }
-  const textBlock = r.content?.find((c) => c.type === 'text' && typeof c.text === 'string');
-  if (textBlock?.text) {
+  const textBlocks = r.content?.filter(
+    (c): c is { type: 'text'; text: string } => c.type === 'text' && typeof c.text === 'string',
+  ) ?? [];
+  for (let i = textBlocks.length - 1; i >= 0; i--) {
+    const trimmed = textBlocks[i].text.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        // Continue scanning earlier text blocks.
+      }
+    }
+  }
+  if (textBlocks.length > 0) {
     try {
-      return JSON.parse(textBlock.text);
+      return JSON.parse(textBlocks[0].text);
     } catch {
-      return { ok: true, message: textBlock.text };
+      return { ok: true, message: textBlocks[0].text };
     }
   }
   return result;
@@ -345,11 +357,34 @@ export class McpAppTransport implements SwarmTransport {
 
   async getV2Bundle(swarmId: SwarmId): Promise<SwarmV2Bundle | null> {
     try {
-      const payload = await this.callTool('swarm_v2_bundle', { swarm_id: swarmId });
-      if (payload && typeof payload === 'object' && 'telemetry' in payload) {
-        return payload as SwarmV2Bundle;
+      const [telemetry, critiquesRes, checkpointsRes, gatesRes, quotasRes] = await Promise.all([
+        this.callTool('swarm_telemetry', { swarm_id: swarmId }),
+        this.callTool('swarm_critique', { swarm_id: swarmId, action: 'list' }).catch(() => null),
+        this.callTool('swarm_checkpoint', { swarm_id: swarmId, action: 'list' }).catch(() => null),
+        this.callTool('swarm_factory_gate', { swarm_id: swarmId, action: 'list' }).catch(() => null),
+        this.callTool('swarm_quota_route', { action: 'list' }).catch(() => null),
+      ]);
+      if (!telemetry || typeof telemetry !== 'object' || !('total_tokens' in telemetry)) {
+        return null;
       }
-      return null;
+      const listField = <T>(raw: unknown, key: string): T[] => {
+        if (Array.isArray(raw)) return raw as T[];
+        if (raw && typeof raw === 'object') {
+          const val = (raw as Record<string, unknown>)[key];
+          if (Array.isArray(val)) return val as T[];
+        }
+        return [];
+      };
+      return {
+        swarm_id: swarmId,
+        telemetry: telemetry as SwarmV2Bundle['telemetry'],
+        artifacts: [],
+        critiques: listField(critiquesRes, 'critiques'),
+        checkpoints: listField(checkpointsRes, 'checkpoints'),
+        stage_gates: listField(gatesRes, 'stage_gates'),
+        quotas: listField(quotasRes, 'quotas'),
+        kv: [],
+      };
     } catch {
       return null;
     }
@@ -398,7 +433,7 @@ export class McpAppTransport implements SwarmTransport {
 
   async listQuotas(): Promise<ProviderQuota[]> {
     try {
-      const payload = await this.callTool('swarm_quota_list', {});
+      const payload = await this.callTool('swarm_quota_route', { action: 'list' });
       if (Array.isArray(payload)) return payload as ProviderQuota[];
       if (payload && typeof payload === 'object') {
         const obj = payload as Record<string, unknown>;

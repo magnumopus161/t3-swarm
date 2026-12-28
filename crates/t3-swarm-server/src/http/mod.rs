@@ -45,6 +45,18 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/swarms/{id}/control", post(api::post_control))
         .route("/api/v1/swarms/{id}/inline-html", get(api::get_inline_html))
         .route("/api/v1/swarms/{id}/ws", get(ws::ws_handler))
+        .route("/api/v1/swarms/{id}/v2", get(api::get_v2_bundle))
+        .route(
+            "/api/v1/artifacts/{artifact_id}/file",
+            get(api::get_artifact_file),
+        )
+        .route(
+            "/api/v1/swarms/{id}/gates/{gate_id}/approve",
+            post(api::post_approve_stage_gate),
+        )
+        .route("/api/v1/memory/search", get(api::search_memory))
+        .route("/api/v1/skills", get(api::list_skills))
+        .route("/api/v1/quotas", get(api::list_quotas))
         .merge(mcp_router)
         .merge(internal_router)
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))

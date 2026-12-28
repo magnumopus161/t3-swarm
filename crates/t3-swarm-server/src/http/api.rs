@@ -1,12 +1,19 @@
 use axum::{
+    body::Bytes,
     extract::{Path, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
     Json,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use t3_swarm_core::{repo::{self, ControlRequest}, ControlAction, CoreError, SwarmStatus};
+use t3_swarm_core::{
+    repo::{self, ControlRequest},
+    v2_repo, ArtifactKind, ControlAction, CoreError, MemoryTier, StageGateStatus, SwarmStatus,
+};
+
+const MAX_SCREENSHOT_BYTES: u64 = 32 * 1024 * 1024;
+const HUMAN_APPROVAL_HEADER: &str = "x-t3-swarm-human";
 
 use crate::http::inline_html::render_inline_html;
 use crate::security::verify_control_csrf;
@@ -170,4 +177,445 @@ pub async fn internal_shutdown(State(state): State<AppState>) -> Json<Value> {
     tracing::info!("received graceful shutdown request via /_internal/shutdown");
     state.shutdown_token.cancel();
     Json(json!({ "ok": true, "shutting_down": true }))
+}
+
+fn error_response_with_status(
+    status: StatusCode,
+    code: &str,
+    message: impl Into<String>,
+) -> Response {
+    (
+        status,
+        Json(json!({
+            "error": {
+                "code": code,
+                "message": message.into(),
+                "retryable": false,
+                "details": {},
+            }
+        })),
+    )
+        .into_response()
+}
+
+fn not_found_response(code: &str, message: impl Into<String>) -> Response {
+    error_response_with_status(StatusCode::NOT_FOUND, code, message)
+}
+
+fn allowed_screenshot_mime(path: &std::path::Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+fn is_url_like(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("data:")
+        || lower.starts_with("file://")
+}
+
+/// Guard human-only stage gate approvals.
+///
+/// `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` requires BOTH:
+/// 1. `verify_control_csrf(&state, &headers)` (rejecting cross-origin `Origin`,
+///    cross-site `Sec-Fetch-Site`, or invalid bearer tokens), AND
+/// 2. the explicit non-simple header `X-T3-Swarm-Human: 1` (or `true`,
+///    case-insensitive). Requiring a custom header forces a CORS preflight in
+///    browsers (blocking simple-request CSRF) and signals explicit human
+///    operator intent so agents cannot self-approve human-approval gates.
+fn verify_human_approval_header(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
+    let accepted = headers
+        .get(HUMAN_APPROVAL_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .is_some_and(|v| matches!(v.as_str(), "1" | "true"));
+    if accepted {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Human gate approval requires explicit X-T3-Swarm-Human: 1 header.",
+                    "retryable": false,
+                    "details": { "required_header": "X-T3-Swarm-Human" },
+                }
+            })),
+        ))
+    }
+}
+
+pub async fn get_v2_bundle(
+    State(state): State<AppState>,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    state.touch_activity();
+    if let Err(e) = repo::get_snapshot(&state.db, &swarm_id) {
+        return err_response(e);
+    }
+    match v2_repo::get_swarm_v2_bundle(&state.db, &swarm_id) {
+        Ok(bundle) => (StatusCode::OK, Json(bundle)).into_response(),
+        Err(e) => err_response(e),
+    }
+}
+
+pub async fn get_artifact_file(
+    State(state): State<AppState>,
+    Path(artifact_id): Path<String>,
+) -> Response {
+    state.touch_activity();
+    let artifact = match v2_repo::get_artifact(&state.db, &artifact_id) {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            return not_found_response(
+                "ARTIFACT_NOT_FOUND",
+                format!("Artifact not found: {artifact_id}"),
+            );
+        }
+        Err(e) => return err_response(e),
+    };
+
+    if artifact.kind != ArtifactKind::Screenshot {
+        return err_response(CoreError::Forbidden(format!(
+            "Artifact '{}' has kind '{}'; only 'screenshot' artifacts may be served",
+            artifact.artifact_id,
+            artifact.kind.as_str()
+        )));
+    }
+
+    let raw_path = artifact.path_or_url.trim();
+    if is_url_like(raw_path) {
+        return err_response(CoreError::InvalidArgument(
+            "Screenshot artifact path must be a local file path, not a URL".into(),
+        ));
+    }
+
+    if allowed_screenshot_mime(std::path::Path::new(raw_path)).is_none() {
+        return err_response(CoreError::Forbidden(
+            "Unsupported screenshot file extension; allowed: png, jpg, jpeg, webp, svg, gif".into(),
+        ));
+    }
+
+    let path_owned = raw_path.to_string();
+    let read_result = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, &'static str), (StatusCode, &'static str, String)> {
+        let canonical = std::fs::canonicalize(&path_owned).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => (
+                StatusCode::NOT_FOUND,
+                "FILE_NOT_FOUND",
+                "Screenshot file does not exist".to_string(),
+            ),
+            std::io::ErrorKind::PermissionDenied => (
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "Permission denied reading screenshot file".to_string(),
+            ),
+            _ => (
+                StatusCode::BAD_REQUEST,
+                "INVALID_ARGUMENT",
+                format!("Invalid screenshot path: {e}"),
+            ),
+        })?;
+
+        let Some(mime) = allowed_screenshot_mime(&canonical) else {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "Canonical screenshot target has unsupported file extension".to_string(),
+            ));
+        };
+
+        let meta = std::fs::metadata(&canonical).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => (
+                StatusCode::NOT_FOUND,
+                "FILE_NOT_FOUND",
+                "Screenshot file does not exist".to_string(),
+            ),
+            std::io::ErrorKind::PermissionDenied => (
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "Permission denied reading screenshot metadata".to_string(),
+            ),
+            _ => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                format!("Failed to stat screenshot file: {e}"),
+            ),
+        })?;
+
+        if !meta.is_file() {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "Screenshot path must reference a regular file".to_string(),
+            ));
+        }
+
+        if meta.len() > MAX_SCREENSHOT_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "PAYLOAD_TOO_LARGE",
+                "Screenshot file exceeds 32 MiB size limit".to_string(),
+            ));
+        }
+
+        let bytes = std::fs::read(&canonical).map_err(|e| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => (
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "Permission denied reading screenshot file".to_string(),
+            ),
+            _ => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                format!("Failed to read screenshot file: {e}"),
+            ),
+        })?;
+
+        Ok((bytes, mime))
+    })
+    .await;
+
+    let (bytes, mime) = match read_result {
+        Ok(Ok(pair)) => pair,
+        Ok(Err((status, code, msg))) => return error_response_with_status(status, code, msg),
+        Err(e) => {
+            return error_response_with_status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                format!("Failed to read screenshot file: {e}"),
+            );
+        }
+    };
+
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    resp_headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    resp_headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=60"),
+    );
+    if mime == "image/svg+xml" {
+        resp_headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("sandbox"),
+        );
+    }
+
+    (StatusCode::OK, resp_headers, bytes).into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ApproveStageGateBody {
+    pub status: Option<StageGateStatus>,
+    #[serde(alias = "note")]
+    pub notes: Option<String>,
+    pub evidence_artifact_id: Option<String>,
+    pub member: Option<String>,
+}
+
+pub async fn post_approve_stage_gate(
+    State(state): State<AppState>,
+    Path((swarm_id, gate_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    body_bytes: Bytes,
+) -> Response {
+    if let Err(resp) = verify_control_csrf(&state, &headers) {
+        return resp.into_response();
+    }
+    if let Err(resp) = verify_human_approval_header(&headers) {
+        return resp.into_response();
+    }
+    let body: ApproveStageGateBody = if body_bytes.is_empty() {
+        ApproveStageGateBody::default()
+    } else {
+        match serde_json::from_slice(&body_bytes) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                return err_response(CoreError::InvalidArgument(format!(
+                    "invalid approval JSON body: {e}"
+                )));
+            }
+        }
+    };
+
+    state.touch_activity();
+    if let Err(e) = repo::get_snapshot(&state.db, &swarm_id) {
+        return err_response(e);
+    }
+
+    let next_status = body.status.unwrap_or(StageGateStatus::Passed);
+    match v2_repo::update_stage_gate(
+        &state.db,
+        &swarm_id,
+        &gate_id,
+        next_status,
+        body.evidence_artifact_id.as_deref(),
+        body.member.as_deref(),
+        body.notes.as_deref(),
+        true,
+    ) {
+        Ok(gate) => (StatusCode::OK, Json(json!({ "ok": true, "gate": gate }))).into_response(),
+        Err(e) => err_response(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MemorySearchQuery {
+    #[serde(default)]
+    pub q: String,
+    #[serde(alias = "repo_scope")]
+    pub scope: Option<String>,
+    pub swarm_id: Option<String>,
+    pub tier: Option<String>,
+    pub limit: Option<usize>,
+}
+
+pub async fn search_memory(
+    State(state): State<AppState>,
+    Query(q): Query<MemorySearchQuery>,
+) -> Response {
+    state.touch_activity();
+    let tier = match q.tier.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => match MemoryTier::parse(&raw.to_ascii_lowercase()) {
+            Some(t) => Some(t),
+            None => {
+                return err_response(CoreError::InvalidArgument(format!(
+                    "invalid memory tier '{raw}'"
+                )));
+            }
+        },
+        None => None,
+    };
+
+    let limit = q.limit.unwrap_or(20).clamp(1, 50);
+    let scope = q.scope.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let swarm_filter = q
+        .swarm_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let fetch_limit = if swarm_filter.is_some() { 50 } else { limit };
+
+    match v2_repo::memory_search(&state.db, &q.q, scope, tier, fetch_limit) {
+        Ok(mut entries) => {
+            if let Some(sid) = swarm_filter {
+                entries.retain(|m| m.source_swarm_id.as_deref() == Some(sid));
+                entries.truncate(limit);
+            }
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "query": q.q,
+                    "count": entries.len(),
+                    "memories": entries,
+                })),
+            )
+                .into_response()
+        }
+        Err(e) => err_response(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SkillsQuery {
+    pub q: Option<String>,
+    pub domain: Option<String>,
+    pub limit: Option<usize>,
+}
+
+pub async fn list_skills(
+    State(state): State<AppState>,
+    Query(q): Query<SkillsQuery>,
+) -> Response {
+    state.touch_activity();
+    match v2_repo::skill_search(&state.db, q.q.as_deref(), q.domain.as_deref()) {
+        Ok(mut skills) => {
+            if let Some(lim) = q.limit {
+                skills.truncate(lim.clamp(1, 100));
+            }
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "count": skills.len(),
+                    "skills": skills,
+                })),
+            )
+                .into_response()
+        }
+        Err(e) => err_response(e),
+    }
+}
+
+pub async fn list_quotas(State(state): State<AppState>) -> Response {
+    state.touch_activity();
+    match v2_repo::quota_list(&state.db) {
+        Ok(quotas) => (
+            StatusCode::OK,
+            Json(json!({
+                "count": quotas.len(),
+                "quotas": quotas,
+            })),
+        )
+            .into_response(),
+        Err(e) => err_response(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn conflict_error_maps_to_409() {
+        let resp = err_response(CoreError::Conflict("gate blocked".into()));
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn screenshot_extension_allowlist_is_strict() {
+        assert_eq!(allowed_screenshot_mime(Path::new("a.png")), Some("image/png"));
+        assert_eq!(allowed_screenshot_mime(Path::new("a.PNG")), Some("image/png"));
+        assert_eq!(allowed_screenshot_mime(Path::new("a.jpg")), Some("image/jpeg"));
+        assert_eq!(allowed_screenshot_mime(Path::new("a.jpeg")), Some("image/jpeg"));
+        assert_eq!(allowed_screenshot_mime(Path::new("a.webp")), Some("image/webp"));
+        assert_eq!(allowed_screenshot_mime(Path::new("a.svg")), Some("image/svg+xml"));
+        assert_eq!(allowed_screenshot_mime(Path::new("a.gif")), Some("image/gif"));
+
+        assert_eq!(allowed_screenshot_mime(Path::new("a.txt")), None);
+        assert_eq!(allowed_screenshot_mime(Path::new("a.html")), None);
+        assert_eq!(allowed_screenshot_mime(Path::new("a.exe")), None);
+        assert_eq!(allowed_screenshot_mime(Path::new("noext")), None);
+    }
+
+    #[test]
+    fn human_approval_header_requires_explicit_truthy_value() {
+        let empty = HeaderMap::new();
+        let err = verify_human_approval_header(&empty).unwrap_err();
+        assert_eq!(err.0, StatusCode::FORBIDDEN);
+
+        let mut bad = HeaderMap::new();
+        bad.insert(HUMAN_APPROVAL_HEADER, HeaderValue::from_static("0"));
+        assert_eq!(verify_human_approval_header(&bad).unwrap_err().0, StatusCode::FORBIDDEN);
+
+        let mut one = HeaderMap::new();
+        one.insert(HUMAN_APPROVAL_HEADER, HeaderValue::from_static("1"));
+        assert!(verify_human_approval_header(&one).is_ok());
+
+        let mut truthy = HeaderMap::new();
+        truthy.insert(HUMAN_APPROVAL_HEADER, HeaderValue::from_static("TRUE"));
+        assert!(verify_human_approval_header(&truthy).is_ok());
+    }
 }

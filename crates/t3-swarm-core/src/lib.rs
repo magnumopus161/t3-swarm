@@ -8,6 +8,7 @@ pub mod ids;
 pub mod mention;
 pub mod pricing;
 pub mod profiles;
+pub mod reliability;
 pub mod skill_harvester;
 pub mod state_machine;
 pub mod transcript_sync;

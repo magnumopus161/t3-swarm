@@ -1,0 +1,572 @@
+import { useMemo, useState } from 'preact/hooks';
+import {
+  TASK_STATUSES,
+  type Member,
+  type MemberId,
+  type MemberName,
+  type Swarm,
+  type SwarmStats,
+  type Task,
+  type TaskDependency,
+  type TaskId,
+  type TaskStatus,
+} from '../../types/domain';
+import type { TaskViewMode } from '../../state/store';
+import { computeDagLayout, DAG_NODE_HEIGHT, DAG_NODE_WIDTH } from '../../state/dag-layout';
+import { formatRelativeTime, taskStatusColorVar, truncatePath } from '../../utils/format';
+import { TaskStatusBadge } from '../Shared/Badges';
+import { AlertIcon, CheckIcon } from '../Shared/Icons';
+import styles from '../../styles/app.module.css';
+
+export interface OverviewTabProps {
+  swarm: Swarm;
+  stats: SwarmStats;
+  tasks: Task[];
+  dependencies: TaskDependency[];
+  members: Member[];
+  viewMode: TaskViewMode;
+  selectedTaskId: TaskId | null;
+  onChangeViewMode(mode: TaskViewMode): void;
+  onSelectTask(taskId: TaskId | null): void;
+  onOpenBoardForTask(taskId: TaskId): void;
+  onFocusMemberOnGraph(name: MemberName): void;
+}
+
+function computeOverlaps(tasks: readonly Task[]): Map<TaskId, Set<string>> {
+  const active = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled');
+  const pathToTasks = new Map<string, TaskId[]>();
+  for (const t of active) {
+    for (const raw of t.owned_paths) {
+      const norm = raw.trim().replace(/\\/g, '/');
+      if (!norm) continue;
+      const list = pathToTasks.get(norm) ?? [];
+      list.push(t.task_id);
+      pathToTasks.set(norm, list);
+    }
+  }
+  const overlaps = new Map<TaskId, Set<string>>();
+  for (const [path, ids] of pathToTasks.entries()) {
+    if (ids.length > 1) {
+      for (const id of ids) {
+        const set = overlaps.get(id) ?? new Set<string>();
+        set.add(path);
+        overlaps.set(id, set);
+      }
+    }
+  }
+  return overlaps;
+}
+
+export function OverviewTab({
+  swarm,
+  stats,
+  tasks,
+  dependencies,
+  members,
+  viewMode,
+  selectedTaskId,
+  onChangeViewMode,
+  onSelectTask,
+  onOpenBoardForTask,
+  onFocusMemberOnGraph,
+}: OverviewTabProps) {
+  const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
+
+  const memberById = useMemo(() => {
+    const map = new Map<MemberId, Member>();
+    for (const m of members) map.set(m.member_id, m);
+    return map;
+  }, [members]);
+
+  const overlaps = useMemo(() => computeOverlaps(tasks), [tasks]);
+
+  const filteredTasks = useMemo(() => {
+    const base = statusFilter === 'all' ? tasks : tasks.filter((t) => t.status === statusFilter);
+    return [...base].sort((a, b) => a.task_id.localeCompare(b.task_id));
+  }, [tasks, statusFilter]);
+
+  const counts = useMemo(() => {
+    const c: Record<TaskStatus, number> = {
+      pending: 0,
+      in_progress: 0,
+      in_review: 0,
+      blocked: 0,
+      done: 0,
+      cancelled: 0,
+    };
+    for (const t of tasks) c[t.status] += 1;
+    return c;
+  }, [tasks]);
+
+  const totalTasks = tasks.length;
+  const donePct = totalTasks > 0 ? Math.round((counts.done / totalTasks) * 100) : 0;
+  const bounceCurrent = stats.bounce_alerts;
+  const bounceLimit = Math.max(1, swarm.max_bounce_budget);
+  const bouncePct = Math.min(100, Math.round((bounceCurrent / bounceLimit) * 100));
+  const bounceColor =
+    bouncePct >= 100
+      ? 'var(--destructive)'
+      : bouncePct >= 75
+        ? 'var(--warning)'
+        : 'var(--success)';
+
+  const dag = useMemo(
+    () => (viewMode === 'dag' ? computeDagLayout(tasks, dependencies) : null),
+    [viewMode, tasks, dependencies],
+  );
+
+  const selectedRelated = useMemo(() => {
+    const set = new Set<TaskId>();
+    if (!selectedTaskId) return set;
+    set.add(selectedTaskId);
+    for (const d of dependencies) {
+      if (d.task_id === selectedTaskId) set.add(d.depends_on_task_id);
+      if (d.depends_on_task_id === selectedTaskId) set.add(d.task_id);
+    }
+    return set;
+  }, [selectedTaskId, dependencies]);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      {/* Goal Card */}
+      <section class={styles.card}>
+        <div class={styles.goalHeader}>
+          <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+            <h2 class={styles.goalTitle}>{swarm.title}</h2>
+            <p class={styles.goalText}>{swarm.goal || 'No goal description provided.'}</p>
+            <div class={styles.goalMeta}>
+              <span>id: {swarm.swarm_id}</span>
+              {swarm.repo_root && <span title={swarm.repo_root}>repo: {truncatePath(swarm.repo_root, 40)}</span>}
+              {swarm.base_branch && <span>branch: {swarm.base_branch}</span>}
+              <span>workspace: {swarm.default_workspace_mode}</span>
+              <span title={swarm.updated_at}>updated {formatRelativeTime(swarm.updated_at)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class={styles.meterGrid}>
+          <div>
+            <div class={styles.meterLabel}>
+              <span>Task Progress</span>
+              <span style={{ fontFamily: 'var(--font-mono)' }}>
+                {counts.done}/{totalTasks} done ({donePct}%)
+              </span>
+            </div>
+            <div class={styles.progressTrack} aria-label="Task progress">
+              {totalTasks > 0 &&
+                (['done', 'in_review', 'in_progress', 'blocked', 'cancelled', 'pending'] as TaskStatus[]).map(
+                  (st) => {
+                    const n = counts[st];
+                    if (n === 0) return null;
+                    return (
+                      <div
+                        key={st}
+                        style={{
+                          width: `${(n / totalTasks) * 100}%`,
+                          background: taskStatusColorVar(st),
+                        }}
+                        title={`${st}: ${n}`}
+                      />
+                    );
+                  },
+                )}
+            </div>
+            <div class={styles.progressLegend}>
+              <span>done: {counts.done}</span>
+              <span>review: {counts.in_review}</span>
+              <span>in progress: {counts.in_progress}</span>
+              <span>blocked: {counts.blocked}</span>
+              <span>pending: {counts.pending}</span>
+            </div>
+          </div>
+
+          <div>
+            <div class={styles.meterLabel}>
+              <span>Bounce Budget</span>
+              <span style={{ fontFamily: 'var(--font-mono)', color: bounceColor }}>
+                {bounceCurrent}/{swarm.max_bounce_budget} alerts
+              </span>
+            </div>
+            <div class={styles.progressTrack} aria-label="Bounce budget">
+              <div
+                style={{
+                  width: `${bouncePct}%`,
+                  background: bounceColor,
+                }}
+              />
+            </div>
+            <div class={styles.progressLegend}>
+              <span>window: {swarm.bounce_window_secs}s</span>
+              <span>monitor idle: {swarm.monitor_idle_secs}s</span>
+              <span>auto-monitor: {swarm.auto_monitor_enabled ? 'on' : 'off'}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* View Switcher */}
+      <div class={styles.segmentedBar}>
+        <div class={styles.segmented} role="tablist" aria-label="Task view mode">
+          {(['checklist', 'kanban', 'dag'] as TaskViewMode[]).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={viewMode === m}
+              class={`${styles.segBtn} ${viewMode === m ? styles.segBtnActive : ''}`}
+              onClick={() => onChangeViewMode(m)}
+            >
+              {m === 'checklist' ? 'Checklist' : m === 'kanban' ? 'Kanban' : 'Dependency DAG'}
+            </button>
+          ))}
+        </div>
+
+        {viewMode === 'checklist' && (
+          <select
+            class={styles.select}
+            aria-label="Filter tasks by status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter((e.target as HTMLSelectElement).value as TaskStatus | 'all')}
+          >
+            <option value="all">All statuses ({tasks.length})</option>
+            {TASK_STATUSES.map((st) => (
+              <option key={st} value={st}>
+                {st.replace('_', ' ')} ({counts[st]})
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {tasks.length === 0 ? (
+        <div class={styles.emptyState}>
+          <div class={styles.emptyTitle}>No tasks yet</div>
+          <div>Tasks created by the coordinator will appear in Checklist, Kanban, and DAG views.</div>
+        </div>
+      ) : viewMode === 'checklist' ? (
+        <div class={styles.taskList}>
+          {filteredTasks.map((task) => {
+            const owner = task.owner_member_id ? memberById.get(task.owner_member_id) : undefined;
+            const reviewer = task.reviewer_member_id
+              ? memberById.get(task.reviewer_member_id)
+              : undefined;
+            const taskOverlaps = overlaps.get(task.task_id);
+            const selected = task.task_id === selectedTaskId;
+            const attemptWarn = task.attempt_count >= task.max_attempts && task.status !== 'done';
+            return (
+              <div
+                key={task.task_id}
+                class={`${styles.taskRow} ${selected ? styles.taskRowSelected : ''}`}
+                onClick={() => onSelectTask(selected ? null : task.task_id)}
+              >
+                <div class={styles.taskRowMain}>
+                  <div class={styles.taskRowTitle}>
+                    <span
+                      style={{
+                        color: taskStatusColorVar(task.status),
+                        display: 'inline-flex',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {task.status === 'done' ? <CheckIcon size={14} /> : <span style={{ fontFamily: 'var(--font-mono)' }}>●</span>}
+                    </span>
+                    <span class={styles.taskId}>{task.task_id}</span>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{task.title}</span>
+                    <TaskStatusBadge status={task.status} />
+                  </div>
+
+                  {task.blocked_reason && (
+                    <div style={{ fontSize: '11px', color: 'var(--warning)' }}>
+                      Blocked: {task.blocked_reason}
+                    </div>
+                  )}
+
+                  {task.owned_paths.length > 0 && (
+                    <div class={styles.taskPathList}>
+                      {task.owned_paths.map((p) => {
+                        const norm = p.trim().replace(/\\/g, '/');
+                        const isOverlap = taskOverlaps?.has(norm) ?? false;
+                        return (
+                          <span
+                            key={p}
+                            class={`${styles.pathTag} ${isOverlap ? styles.pathTagOverlap : ''}`}
+                            title={isOverlap ? `${p} (overlaps another active task)` : p}
+                          >
+                            {truncatePath(p, 30)}
+                            {isOverlap ? ' !overlap' : ''}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div class={styles.taskRowActions} onClick={(e) => e.stopPropagation()}>
+                  {owner && (
+                    <button
+                      type="button"
+                      class={styles.mentionChip}
+                      onClick={() => onFocusMemberOnGraph(owner.name)}
+                      title="Focus owner on Graph"
+                    >
+                      @{owner.name}
+                    </button>
+                  )}
+                  {reviewer && (
+                    <button
+                      type="button"
+                      class={`${styles.badge} ${styles.monoBadge}`}
+                      onClick={() => onFocusMemberOnGraph(reviewer.name)}
+                      title="Focus reviewer on Graph"
+                    >
+                      v:@{reviewer.name}
+                    </button>
+                  )}
+                  <span
+                    class={`${styles.badge} ${styles.monoBadge}`}
+                    style={
+                      attemptWarn
+                        ? {
+                            color: 'var(--warning)',
+                            background: 'var(--warning-surface)',
+                            borderColor: 'color-mix(in srgb, var(--warning) 45%, transparent)',
+                          }
+                        : undefined
+                    }
+                    title="Attempt count / max attempts"
+                  >
+                    {task.attempt_count}/{task.max_attempts}
+                  </span>
+                  <button
+                    type="button"
+                    class={`${styles.btn} ${styles.btnSm}`}
+                    onClick={() => onOpenBoardForTask(task.task_id)}
+                  >
+                    Board
+                  </button>
+                  {owner && (
+                    <button
+                      type="button"
+                      class={`${styles.btn} ${styles.btnSm}`}
+                      onClick={() => onFocusMemberOnGraph(owner.name)}
+                    >
+                      Graph
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : viewMode === 'kanban' ? (
+        <div class={styles.kanbanGrid}>
+          {TASK_STATUSES.map((status) => {
+            const colTasks = tasks
+              .filter((t) => t.status === status)
+              .sort((a, b) => a.task_id.localeCompare(b.task_id));
+            return (
+              <div key={status} class={styles.kanbanCol}>
+                <div class={styles.kanbanHead}>
+                  <span style={{ color: taskStatusColorVar(status) }}>
+                    {status.replace('_', ' ')}
+                  </span>
+                  <span class={styles.tabCount}>{colTasks.length}</span>
+                </div>
+                {colTasks.map((task) => {
+                  const owner = task.owner_member_id
+                    ? memberById.get(task.owner_member_id)
+                    : undefined;
+                  const reviewer = task.reviewer_member_id
+                    ? memberById.get(task.reviewer_member_id)
+                    : undefined;
+                  return (
+                    <div
+                      key={task.task_id}
+                      class={styles.kanbanCard}
+                      onClick={() => onSelectTask(task.task_id)}
+                      style={
+                        task.task_id === selectedTaskId
+                          ? { borderColor: 'var(--primary)' }
+                          : undefined
+                      }
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4px' }}>
+                        <span class={styles.taskId}>{task.task_id}</span>
+                        <span class={styles.taskId}>
+                          {task.attempt_count}/{task.max_attempts}
+                        </span>
+                      </div>
+                      <div style={{ fontWeight: 600, fontSize: '12px' }}>{task.title}</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
+                        {owner && (
+                          <button
+                            type="button"
+                            class={styles.mentionChip}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onFocusMemberOnGraph(owner.name);
+                            }}
+                          >
+                            @{owner.name}
+                          </button>
+                        )}
+                        {reviewer && (
+                          <span class={styles.taskId}>v:@{reviewer.name}</span>
+                        )}
+                        <button
+                          type="button"
+                          class={`${styles.btn} ${styles.btnSm} ${styles.btnGhost}`}
+                          style={{ marginLeft: 'auto' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenBoardForTask(task.task_id);
+                          }}
+                        >
+                          Board
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        dag && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {dag.hasCycle && (
+              <div class={`${styles.banner} ${styles.bannerError}`}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <AlertIcon size={14} />
+                  Cycle detected involving: {dag.cycleTaskIds.join(', ')}
+                </span>
+              </div>
+            )}
+            <div class={styles.dagWrap}>
+              <svg
+                width={dag.width}
+                height={dag.height}
+                viewBox={`0 0 ${dag.width} ${dag.height}`}
+                role="img"
+                aria-label="Task dependency DAG"
+              >
+                <defs>
+                  <marker
+                    id="dag-arrow"
+                    viewBox="0 0 10 10"
+                    refX="9"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted-foreground)" />
+                  </marker>
+                  <marker
+                    id="dag-arrow-cycle"
+                    viewBox="0 0 10 10"
+                    refX="9"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--destructive)" />
+                  </marker>
+                </defs>
+
+                {dag.edges.map((edge) => {
+                  const fromNode = dag.nodes.find((n) => n.taskId === edge.from);
+                  const toNode = dag.nodes.find((n) => n.taskId === edge.to);
+                  if (!fromNode || !toNode) return null;
+                  const x1 = fromNode.x + DAG_NODE_WIDTH;
+                  const y1 = fromNode.y + DAG_NODE_HEIGHT / 2;
+                  const x2 = toNode.x;
+                  const y2 = toNode.y + DAG_NODE_HEIGHT / 2;
+                  const cx = (x1 + x2) / 2;
+                  const active =
+                    selectedTaskId &&
+                    (edge.from === selectedTaskId || edge.to === selectedTaskId);
+                  return (
+                    <path
+                      key={`${edge.from}->${edge.to}`}
+                      d={`M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`}
+                      fill="none"
+                      stroke={
+                        edge.inCycle
+                          ? 'var(--destructive)'
+                          : active
+                            ? 'var(--primary)'
+                            : 'var(--border)'
+                      }
+                      stroke-width={active || edge.inCycle ? 2.2 : 1.5}
+                      marker-end={edge.inCycle ? 'url(#dag-arrow-cycle)' : 'url(#dag-arrow)'}
+                    />
+                  );
+                })}
+
+                {dag.nodes.map((node) => {
+                  const color = taskStatusColorVar(node.task.status);
+                  const isSel = node.taskId === selectedTaskId;
+                  const dim = selectedTaskId && !selectedRelated.has(node.taskId);
+                  const owner = node.task.owner_member_id
+                    ? memberById.get(node.task.owner_member_id)
+                    : undefined;
+                  return (
+                    <g
+                      key={node.taskId}
+                      transform={`translate(${node.x}, ${node.y})`}
+                      style={{ cursor: 'pointer', opacity: dim ? 0.35 : 1 }}
+                      onClick={() => onSelectTask(isSel ? null : node.taskId)}
+                    >
+                      <rect
+                        width={DAG_NODE_WIDTH}
+                        height={DAG_NODE_HEIGHT}
+                        rx="8"
+                        fill={isSel ? 'var(--accent)' : 'var(--background)'}
+                        stroke={node.inCycle ? 'var(--destructive)' : isSel ? 'var(--primary)' : color}
+                        stroke-width={isSel || node.inCycle ? 2 : 1.4}
+                      />
+                      <rect width="5" height={DAG_NODE_HEIGHT} rx="2" fill={color} />
+                      <text
+                        x="12"
+                        y="18"
+                        fill="var(--muted-foreground)"
+                        font-size="10"
+                        font-family="var(--font-mono)"
+                      >
+                        {node.taskId} · {node.task.attempt_count}/{node.task.max_attempts}
+                      </text>
+                      <text
+                        x="12"
+                        y="35"
+                        fill="var(--foreground)"
+                        font-size="11.5"
+                        font-weight="600"
+                      >
+                        {node.task.title.length > 21
+                          ? `${node.task.title.slice(0, 20)}…`
+                          : node.task.title}
+                      </text>
+                      <text
+                        x="12"
+                        y="50"
+                        fill="var(--muted-foreground)"
+                        font-size="10"
+                        font-family="var(--font-mono)"
+                      >
+                        {node.task.status}
+                        {owner ? ` · @${owner.name}` : ''}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          </div>
+        )
+      )}
+    </div>
+  );
+}

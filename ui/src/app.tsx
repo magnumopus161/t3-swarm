@@ -1,0 +1,294 @@
+import { useEffect, useRef } from 'preact/hooks';
+import {
+  activeStats,
+  activeSwarmId,
+  activeTab,
+  boardFilter,
+  boardFollow,
+  clearBoardFilter,
+  connectionState,
+  controlBusy,
+  cycleTheme,
+  errorMessage,
+  events,
+  focusMemberOnGraph,
+  highlightedPostSeq,
+  isPlaying,
+  jumpToBoard,
+  jumpToMembersFilter,
+  jumpToTaskOverview,
+  lastReadPostBySwarm,
+  latestEventSeq,
+  loading,
+  markBoardReadUpTo,
+  memberFilterGroup,
+  mode,
+  notifyHostSize,
+  openExternalLink,
+  playbackSpeed,
+  replayController,
+  replaySeq,
+  replayState,
+  selectedEdgeId,
+  selectedNodeName,
+  selectedTaskId,
+  selectSwarm,
+  sendControlAction,
+  swarms,
+  taskViewMode,
+  themePreference,
+  unreadBoardCount,
+  updateBoardFilter,
+  type ActiveTab,
+} from './state/store';
+import { GlobalHeader } from './components/Header/GlobalHeader';
+import { OverviewTab } from './components/Overview/OverviewTab';
+import { BoardTab } from './components/Board/BoardTab';
+import { MembersTab } from './components/Members/MembersTab';
+import { GraphTab } from './components/Graph/GraphTab';
+import { HexLogoIcon, SunMoonIcon } from './components/Shared/Icons';
+import styles from './styles/app.module.css';
+
+export function App() {
+  const shellRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = shellRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        notifyHostSize(entry.contentRect.height);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const rs = replayState.value;
+  const swarm = rs.swarm;
+  const stats = activeStats.value;
+  const memberList = Object.values(rs.members).map((e) => e.member);
+  const taskList = Object.values(rs.tasks);
+  const hasUnlanded = memberList.some((m) => m.has_unlanded_changes && m.state !== 'killed');
+  const tab = activeTab.value;
+  const isReplay = mode.value === 'replay';
+  const sid = activeSwarmId.value;
+  const lastRead = sid ? (lastReadPostBySwarm.value[sid] ?? 0) : 0;
+  const unread = unreadBoardCount.value;
+
+  const tabs: Array<{ key: ActiveTab; label: string; badge?: number; unread?: boolean }> = [
+    { key: 'overview', label: 'Overview', badge: taskList.length || undefined },
+    {
+      key: 'board',
+      label: 'Board',
+      badge: unread > 0 ? unread : rs.posts.length || undefined,
+      unread: unread > 0,
+    },
+    { key: 'members', label: 'Members', badge: memberList.length || undefined },
+    { key: 'graph', label: 'Graph' },
+  ];
+
+  return (
+    <div ref={shellRef} class={styles.shell}>
+      <GlobalHeader
+        swarms={swarms.value}
+        activeSwarm={swarm}
+        stats={stats}
+        mode={mode.value}
+        replaySeq={replaySeq.value}
+        latestEventSeq={latestEventSeq.value}
+        connectionState={connectionState.value}
+        hasUnlandedMembers={hasUnlanded}
+        busy={controlBusy.value}
+        onSelectSwarm={(id) => void selectSwarm(id)}
+        onExitReplay={() => replayController.goLive()}
+        onJumpToMembersFilter={jumpToMembersFilter}
+        onControlAction={sendControlAction}
+      />
+
+      <nav class={styles.tabBar} aria-label="Dashboard sections">
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            class={`${styles.tabBtn} ${tab === t.key ? styles.tabBtnActive : ''}`}
+            aria-current={tab === t.key ? 'page' : undefined}
+            onClick={() => {
+              activeTab.value = t.key;
+            }}
+          >
+            <span>{t.label}</span>
+            {t.badge !== undefined && (
+              <span class={`${styles.tabCount} ${t.unread ? styles.tabCountUnread : ''}`}>
+                {t.badge}
+              </span>
+            )}
+          </button>
+        ))}
+
+        <div class={styles.tabSpacer} />
+
+        <button
+          type="button"
+          class={styles.iconBtn}
+          onClick={cycleTheme}
+          title={`Theme: ${themePreference.value} (click to cycle)`}
+          aria-label={`Cycle theme (current: ${themePreference.value})`}
+        >
+          <SunMoonIcon size={14} />
+        </button>
+      </nav>
+
+      {errorMessage.value && (
+        <div
+          class={`${styles.banner} ${styles.bannerError}`}
+          style={{ margin: '8px 12px 0' }}
+          role="alert"
+        >
+          <span>{errorMessage.value}</span>
+          <button
+            type="button"
+            class={`${styles.btn} ${styles.btnSm} ${styles.btnGhost}`}
+            onClick={() => {
+              errorMessage.value = null;
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {isReplay && swarm && (
+        <div
+          class={`${styles.banner} ${styles.bannerWarn}`}
+          style={{ margin: '8px 12px 0' }}
+        >
+          <span>
+            Viewing historical snapshot at event #{replaySeq.value} / #{latestEventSeq.value}.
+            Controls are paused until you return to Live.
+          </span>
+          <button
+            type="button"
+            class={`${styles.btn} ${styles.btnSm} ${styles.btnWarning}`}
+            onClick={() => replayController.goLive()}
+          >
+            Go Live
+          </button>
+        </div>
+      )}
+
+      <main
+        class={`${styles.main} ${tab === 'board' || tab === 'graph' ? styles.mainFlush : ''}`}
+      >
+        {loading.value ? (
+          <div style={{ padding: '16px' }}>
+            <div class={styles.emptyState}>
+              <HexLogoIcon size={24} />
+              <div class={styles.emptyTitle}>Loading swarm state…</div>
+            </div>
+          </div>
+        ) : !swarm ? (
+          <div style={{ padding: '16px' }}>
+            <div class={styles.emptyState}>
+              <HexLogoIcon size={28} />
+              <div class={styles.emptyTitle}>No active swarms yet</div>
+              <div>
+                Start a swarm with <code>/swarm</code> or call <code>swarm_init</code> via MCP to
+                monitor agents, tasks, board messages, and topology replay here.
+              </div>
+            </div>
+          </div>
+        ) : tab === 'overview' ? (
+          <OverviewTab
+            swarm={swarm}
+            stats={stats}
+            tasks={taskList}
+            dependencies={rs.task_dependencies}
+            members={memberList}
+            viewMode={taskViewMode.value}
+            selectedTaskId={selectedTaskId.value}
+            onChangeViewMode={(m) => {
+              taskViewMode.value = m;
+            }}
+            onSelectTask={(id) => {
+              selectedTaskId.value = id;
+            }}
+            onOpenBoardForTask={(id) => jumpToBoard({ taskId: id })}
+            onFocusMemberOnGraph={focusMemberOnGraph}
+          />
+        ) : tab === 'board' ? (
+          <BoardTab
+            swarmStatus={swarm.status}
+            posts={rs.posts}
+            members={memberList}
+            tasks={taskList}
+            filter={boardFilter.value}
+            lastReadPostSeq={lastRead}
+            follow={boardFollow.value}
+            isReplayMode={isReplay}
+            highlightedPostSeq={highlightedPostSeq.value}
+            busy={controlBusy.value}
+            onFilterChange={updateBoardFilter}
+            onClearFilters={clearBoardFilter}
+            onFollowChange={(v) => {
+              boardFollow.value = v;
+            }}
+            onMarkReadUpTo={markBoardReadUpTo}
+            onFocusMemberOnGraph={focusMemberOnGraph}
+            onSendUserPost={async ({ body, kind, task_id }) => {
+              await sendControlAction({
+                type: 'user_post',
+                body,
+                kind,
+                ...(task_id ? { task_id } : {}),
+              });
+            }}
+          />
+        ) : tab === 'members' ? (
+          <MembersTab
+            members={memberList}
+            tasks={taskList}
+            filterGroup={memberFilterGroup.value}
+            isReplayMode={isReplay}
+            busy={controlBusy.value}
+            onFilterGroupChange={(g) => {
+              memberFilterGroup.value = g;
+            }}
+            onOpenBoardForMember={(name) => jumpToBoard({ from: name })}
+            onOpenTask={jumpToTaskOverview}
+            onFocusOnGraph={focusMemberOnGraph}
+            onOpenThreadLink={openExternalLink}
+            onControlAction={sendControlAction}
+          />
+        ) : (
+          <GraphTab
+            replayState={rs}
+            events={events.value}
+            latestEventSeq={latestEventSeq.value}
+            mode={mode.value}
+            replaySeq={replaySeq.value}
+            isPlaying={isPlaying.value}
+            playbackSpeed={playbackSpeed.value}
+            selectedNodeName={selectedNodeName.value}
+            selectedEdgeId={selectedEdgeId.value}
+            onSelectNode={(n) => {
+              selectedNodeName.value = n;
+            }}
+            onSelectEdge={(e) => {
+              selectedEdgeId.value = e;
+            }}
+            onTogglePlay={() => replayController.togglePlay()}
+            onStepBack={() => replayController.stepBack()}
+            onStepForward={() => replayController.stepForward()}
+            onScrub={(seq) => replayController.scrubTo(seq)}
+            onSpeedChange={(sp) => replayController.setSpeed(sp)}
+            onGoLive={() => replayController.goLive()}
+            onOpenBoard={jumpToBoard}
+            onOpenTask={jumpToTaskOverview}
+            onOpenThreadLink={openExternalLink}
+          />
+        )}
+      </main>
+    </div>
+  );
+}

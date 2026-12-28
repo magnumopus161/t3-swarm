@@ -1,0 +1,10 @@
+/target
+/ui/node_modules
+/ui/dist
+*.db
+*.db-wal
+*.db-shm
+daemon.json
+daemon.lock
+.DS_Store
+Thumbs.db

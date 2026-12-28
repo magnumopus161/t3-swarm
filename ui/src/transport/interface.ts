@@ -1,0 +1,47 @@
+import type {
+  ControlAction,
+  ControlResponse,
+  EventsResponse,
+  SwarmSnapshotResponse,
+  SwarmSummary,
+} from '../types/api';
+import type { EventEnvelope, EventSeq, SwarmId } from '../types/domain';
+import type { McpHostContext } from '../types/mcp-app';
+
+export type TransportSurface = 'web' | 'mcp-app';
+
+export type ConnectionState =
+  | 'connecting'
+  | 'connected'
+  | 'catching_up'
+  | 'reconnecting'
+  | 'degraded_polling'
+  | 'disconnected';
+
+export type Unsubscribe = () => void;
+
+export interface TransportHandlers {
+  onStateChange(state: ConnectionState, detail?: string): void;
+  onEvents(events: EventEnvelope[]): void;
+  onSnapshot?(snapshot: SwarmSnapshotResponse): void;
+  onSnapshotRefreshRequired(reason: string): void;
+  onHostContextChange?(ctx: McpHostContext): void;
+  onSwarmHint?(swarmId: SwarmId): void;
+  onError(error: Error): void;
+}
+
+export interface SwarmTransport {
+  readonly surface: TransportSurface;
+  listSwarms(): Promise<SwarmSummary[]>;
+  getSnapshot(swarmId: SwarmId): Promise<SwarmSnapshotResponse>;
+  getEvents(swarmId: SwarmId, sinceSeq: EventSeq): Promise<EventsResponse>;
+  sendControl(
+    swarmId: SwarmId,
+    action: ControlAction,
+    clientRequestId?: string,
+  ): Promise<ControlResponse>;
+  subscribe(swarmId: SwarmId, sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe;
+  openExternalLink(url: string): Promise<void>;
+  notifySizeChanged?(heightPx: number): void;
+  dispose(): void;
+}

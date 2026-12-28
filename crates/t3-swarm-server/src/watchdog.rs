@@ -1,0 +1,515 @@
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use t3_swarm_core::{repo, MemberRole, MemberState, SwarmSnapshot, SwarmStatus, TaskStatus};
+
+use crate::state::AppState;
+
+const TICK_SECS: u64 = 30;
+const BASE_BACKOFF_SECS: u64 = 120;
+const MAX_BACKOFF_SECS: u64 = 900;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StallCandidate {
+    pub reason: &'static str,
+    pub target: String,
+    pub stalled_task_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+struct StallKey {
+    swarm_id: String,
+    reason: &'static str,
+    target: String,
+}
+
+struct NudgeRecord {
+    attempt: u32,
+    last_sent: Instant,
+    last_event_seq: i64,
+}
+
+pub fn detect_stall(
+    snap: &SwarmSnapshot,
+    now_utc: chrono::DateTime<chrono::Utc>,
+) -> Option<StallCandidate> {
+    if snap.swarm.status != SwarmStatus::Active || !snap.swarm.auto_monitor_enabled {
+        return None;
+    }
+
+    let idle_limit = i64::from(snap.swarm.monitor_idle_secs.max(30));
+    let last_event_age = snap
+        .events
+        .last()
+        .and_then(|e| chrono::DateTime::parse_from_rfc3339(&e.created_at).ok())
+        .map(|dt| (now_utc - dt.with_timezone(&chrono::Utc)).num_seconds())
+        .unwrap_or(0);
+
+    let open_tasks: Vec<String> = snap
+        .tasks
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.status,
+                TaskStatus::Pending | TaskStatus::InProgress | TaskStatus::InReview
+            )
+        })
+        .map(|t| t.task_id.clone())
+        .collect();
+    if open_tasks.is_empty() {
+        return None;
+    }
+
+    // Rule 1: Member paused_quota blocking in_progress/in_review task
+    let quota_blocked: Vec<String> = snap
+        .tasks
+        .iter()
+        .filter(|t| matches!(t.status, TaskStatus::InProgress | TaskStatus::InReview))
+        .filter(|t| {
+            snap.members.iter().any(|m| {
+                Some(m.member_id.as_str()) == t.owner_member_id.as_deref()
+                    && m.state == MemberState::PausedQuota
+            })
+        })
+        .map(|t| t.task_id.clone())
+        .collect();
+
+    // Rule 2: Pending approvals stale
+    let has_stale_approvals = snap
+        .members
+        .iter()
+        .any(|m| m.pending_approval_count > 0 && m.state != MemberState::Killed)
+        && last_event_age >= idle_limit;
+
+    // Rule 3: All non-monitor active members are waiting while open tasks exist
+    let workers_alive: Vec<_> = snap
+        .members
+        .iter()
+        .filter(|m| m.role != MemberRole::Monitor)
+        .filter(|m| !matches!(m.state, MemberState::PausedQuota | MemberState::Killed))
+        .collect();
+    let all_waiting = !workers_alive.is_empty()
+        && workers_alive.iter().all(|m| m.state == MemberState::Waiting)
+        && last_event_age >= idle_limit;
+
+    let (reason, target, stalled_task_ids) =
+        if !quota_blocked.is_empty() && last_event_age >= idle_limit / 2 {
+            ("member_paused_quota_blocking", "coordinator", quota_blocked)
+        } else if has_stale_approvals {
+            ("pending_approval_timeout", "coordinator", vec![])
+        } else if all_waiting {
+            ("all_waiting_with_open_tasks", "coordinator", open_tasks)
+        } else {
+            return None;
+        };
+
+    let has_target = snap.members.iter().any(|m| {
+        m.name == target && !matches!(m.state, MemberState::PausedQuota | MemberState::Killed)
+    });
+    if !has_target {
+        return None;
+    }
+
+    Some(StallCandidate {
+        reason,
+        target: target.to_string(),
+        stalled_task_ids,
+    })
+}
+
+fn evaluate_nudge_backoff(
+    nudges: &HashMap<StallKey, NudgeRecord>,
+    key: &StallKey,
+    latest_event_seq: i64,
+    now_mono: Instant,
+) -> (u32, bool, u64) {
+    match nudges.get(key) {
+        Some(prev) if prev.last_event_seq != latest_event_seq => {
+            // Progress happened since last nudge -> reset backoff
+            (1u32, true, BASE_BACKOFF_SECS)
+        }
+        Some(prev) => {
+            let backoff =
+                (BASE_BACKOFF_SECS * (1u64 << prev.attempt.saturating_sub(1).min(4)))
+                    .min(MAX_BACKOFF_SECS);
+            if now_mono.duration_since(prev.last_sent).as_secs() >= backoff {
+                (prev.attempt + 1, true, (backoff * 2).min(MAX_BACKOFF_SECS))
+            } else {
+                (prev.attempt, false, backoff)
+            }
+        }
+        None => (1u32, true, BASE_BACKOFF_SECS),
+    }
+}
+
+pub fn spawn_watchdog(state: AppState) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(TICK_SECS));
+        let mut nudges: HashMap<StallKey, NudgeRecord> = HashMap::new();
+
+        loop {
+            tokio::select! {
+                _ = state.shutdown_token.cancelled() => break,
+                _ = interval.tick() => {
+                    check_stalls(&state, &mut nudges);
+                    check_idle_exit(&state);
+                }
+            }
+        }
+    });
+}
+
+fn check_stalls(state: &AppState, nudges: &mut HashMap<StallKey, NudgeRecord>) {
+    let Ok(summaries) = repo::list_swarms(&state.db, Some(SwarmStatus::Active)) else {
+        return;
+    };
+    let now_utc = chrono::Utc::now();
+    let now_mono = Instant::now();
+
+    for summary in summaries {
+        if !summary.swarm.auto_monitor_enabled {
+            continue;
+        }
+        let Ok(snap) = repo::get_snapshot(&state.db, &summary.swarm.swarm_id) else {
+            continue;
+        };
+
+        let Some(candidate) = detect_stall(&snap, now_utc) else {
+            continue;
+        };
+
+        let key = StallKey {
+            swarm_id: snap.swarm.swarm_id.clone(),
+            reason: candidate.reason,
+            target: candidate.target.clone(),
+        };
+
+        let (attempt, should_send, next_backoff) =
+            evaluate_nudge_backoff(nudges, &key, snap.latest_event_seq, now_mono);
+
+        if should_send {
+            match repo::emit_monitor_nudge(
+                &state.db,
+                &snap.swarm.swarm_id,
+                &candidate.target,
+                candidate.reason,
+                attempt,
+                next_backoff,
+                &candidate.stalled_task_ids,
+            ) {
+                Ok(outcome) => {
+                    let latest = outcome
+                        .events
+                        .last()
+                        .map(|e| e.event_seq)
+                        .unwrap_or(snap.latest_event_seq);
+                    nudges.insert(
+                        key,
+                        NudgeRecord {
+                            attempt,
+                            last_sent: now_mono,
+                            last_event_seq: latest,
+                        },
+                    );
+                    state.publish_events(&outcome.events);
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "monitor failed to emit nudge");
+                }
+            }
+        }
+    }
+}
+
+fn check_idle_exit(state: &AppState) {
+    if state.idle_timeout_secs == 0 {
+        return;
+    }
+    if state.active_ws_clients.load(Ordering::Relaxed) > 0 {
+        return;
+    }
+    let last = state.last_activity_epoch_secs.load(Ordering::Relaxed);
+    let elapsed = chrono::Utc::now().timestamp().saturating_sub(last);
+    if elapsed < state.idle_timeout_secs as i64 {
+        return;
+    }
+    let active_swarms = repo::list_swarms(&state.db, Some(SwarmStatus::Active))
+        .map(|v| v.len())
+        .unwrap_or(1);
+    if active_swarms == 0 {
+        tracing::info!(elapsed_secs = elapsed, "idle timeout reached with no active swarms; shutting down");
+        state.shutdown_token.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use t3_swarm_core::{
+        repo::{AddMemberRequest, CreateTaskRequest, InitSwarmRequest, UpdateMemberRequest, UpdateTaskRequest},
+        SwarmDb, WorkspaceMode,
+    };
+
+    fn base_snapshot() -> (SwarmSnapshot, String) {
+        let db = SwarmDb::open_in_memory().unwrap();
+        let swarm = repo::init_swarm(
+            &db,
+            &InitSwarmRequest {
+                title: "Watchdog Test Swarm".into(),
+                monitor_idle_secs: Some(60),
+                auto_monitor_enabled: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data;
+        let sid = swarm.swarm_id.clone();
+
+        repo::add_members(
+            &db,
+            &AddMemberRequest {
+                swarm_id: sid.clone(),
+                name: "coordinator".into(),
+                role: MemberRole::Coordinator,
+                group_name: None,
+                count: None,
+                tasks: None,
+                workspace_mode: Some(WorkspaceMode::Shared),
+                worktree_path: None,
+                worktree_branch: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: Some("thr_coord".into()),
+                t3_task_id: None,
+                brief: String::new(),
+                post_brief: Some(false),
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        repo::add_members(
+            &db,
+            &AddMemberRequest {
+                swarm_id: sid.clone(),
+                name: "worker-1".into(),
+                role: MemberRole::Worker,
+                group_name: None,
+                count: None,
+                tasks: None,
+                workspace_mode: Some(WorkspaceMode::Shared),
+                worktree_path: None,
+                worktree_branch: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: Some("thr_w1".into()),
+                t3_task_id: None,
+                brief: String::new(),
+                post_brief: Some(false),
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+
+        let task = repo::create_task(
+            &db,
+            &CreateTaskRequest {
+                swarm_id: sid.clone(),
+                task_id: None,
+                parent_task_id: None,
+                title: "Implement feature".into(),
+                description: String::new(),
+                priority: Some(1),
+                owner: Some("worker-1".into()),
+                reviewer: None,
+                owned_paths: vec![],
+                verification_cmd: None,
+                max_attempts: None,
+                depends_on: vec![],
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap()
+        .data;
+
+        repo::update_task(
+            &db,
+            &UpdateTaskRequest {
+                swarm_id: sid.clone(),
+                task_id: task.task_id.clone(),
+                title: None,
+                description: None,
+                status: Some(TaskStatus::InProgress),
+                priority: None,
+                owner: None,
+                reviewer: None,
+                owned_paths: None,
+                verification_cmd: None,
+                attempt_count: None,
+                max_attempts: None,
+                blocked_reason: None,
+                result_summary: None,
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+
+        repo::update_member(
+            &db,
+            &UpdateMemberRequest {
+                swarm_id: sid.clone(),
+                member: "coordinator".into(),
+                state: Some(MemberState::Active),
+                group_name: None,
+                workspace_mode: None,
+                worktree_path: None,
+                worktree_branch: None,
+                has_unlanded_changes: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: None,
+                t3_task_id: None,
+                pending_approval_count: None,
+                quota_reason: None,
+                brief: None,
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+
+        (repo::get_snapshot(&db, &sid).unwrap(), task.task_id)
+    }
+
+    fn set_last_event_age(snap: &mut SwarmSnapshot, now: chrono::DateTime<chrono::Utc>, age_secs: i64) {
+        if let Some(last) = snap.events.last_mut() {
+            last.created_at = (now - chrono::Duration::seconds(age_secs))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        }
+    }
+
+    #[test]
+    fn detects_member_paused_quota_blocking() {
+        let now = chrono::Utc::now();
+        let (mut snap, task_id) = base_snapshot();
+        if let Some(worker) = snap.members.iter_mut().find(|m| m.name == "worker-1") {
+            worker.state = MemberState::PausedQuota;
+        }
+        // idle_limit = 60s, half = 30s
+        set_last_event_age(&mut snap, now, 20);
+        assert_eq!(detect_stall(&snap, now), None);
+
+        set_last_event_age(&mut snap, now, 35);
+        assert_eq!(
+            detect_stall(&snap, now),
+            Some(StallCandidate {
+                reason: "member_paused_quota_blocking",
+                target: "coordinator".to_string(),
+                stalled_task_ids: vec![task_id],
+            })
+        );
+    }
+
+    #[test]
+    fn detects_pending_approval_timeout() {
+        let now = chrono::Utc::now();
+        let (mut snap, _) = base_snapshot();
+        if let Some(worker) = snap.members.iter_mut().find(|m| m.name == "worker-1") {
+            worker.pending_approval_count = 1;
+        }
+        set_last_event_age(&mut snap, now, 45);
+        assert_eq!(detect_stall(&snap, now), None);
+
+        set_last_event_age(&mut snap, now, 65);
+        assert_eq!(
+            detect_stall(&snap, now),
+            Some(StallCandidate {
+                reason: "pending_approval_timeout",
+                target: "coordinator".to_string(),
+                stalled_task_ids: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn detects_all_waiting_with_open_tasks() {
+        let now = chrono::Utc::now();
+        let (mut snap, task_id) = base_snapshot();
+        for m in &mut snap.members {
+            m.state = MemberState::Waiting;
+        }
+        set_last_event_age(&mut snap, now, 59);
+        assert_eq!(detect_stall(&snap, now), None);
+
+        set_last_event_age(&mut snap, now, 60);
+        assert_eq!(
+            detect_stall(&snap, now),
+            Some(StallCandidate {
+                reason: "all_waiting_with_open_tasks",
+                target: "coordinator".to_string(),
+                stalled_task_ids: vec![task_id],
+            })
+        );
+    }
+
+    #[test]
+    fn resets_backoff_when_last_event_seq_advances() {
+        let key = StallKey {
+            swarm_id: "swm_test00000001".to_string(),
+            reason: "all_waiting_with_open_tasks",
+            target: "coordinator".to_string(),
+        };
+        let t0 = Instant::now();
+        let mut nudges = HashMap::new();
+
+        // First nudge always fires with base backoff
+        assert_eq!(evaluate_nudge_backoff(&nudges, &key, 10, t0), (1, true, BASE_BACKOFF_SECS));
+        nudges.insert(
+            key.clone(),
+            NudgeRecord {
+                attempt: 1,
+                last_sent: t0,
+                last_event_seq: 10,
+            },
+        );
+
+        // Same event_seq within backoff -> suppressed
+        assert_eq!(
+            evaluate_nudge_backoff(&nudges, &key, 10, t0 + Duration::from_secs(60)),
+            (1, false, BASE_BACKOFF_SECS)
+        );
+
+        // Same event_seq after base backoff -> attempt increments & doubles next backoff
+        assert_eq!(
+            evaluate_nudge_backoff(&nudges, &key, 10, t0 + Duration::from_secs(BASE_BACKOFF_SECS)),
+            (2, true, BASE_BACKOFF_SECS * 2)
+        );
+
+        // Simulate attempt 2 stored; still same seq -> next backoff is 240s
+        nudges.insert(
+            key.clone(),
+            NudgeRecord {
+                attempt: 2,
+                last_sent: t0,
+                last_event_seq: 10,
+            },
+        );
+        assert_eq!(
+            evaluate_nudge_backoff(&nudges, &key, 10, t0 + Duration::from_secs(150)),
+            (2, false, BASE_BACKOFF_SECS * 2)
+        );
+
+        // New event_seq -> resets attempt back to 1 and fires immediately
+        assert_eq!(
+            evaluate_nudge_backoff(&nudges, &key, 11, t0 + Duration::from_secs(150)),
+            (1, true, BASE_BACKOFF_SECS)
+        );
+    }
+}

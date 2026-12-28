@@ -1,0 +1,41 @@
+{
+  "name": "t3-swarm-ui",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "pnpm run build:spa && pnpm run build:mcp-app",
+    "build:spa": "vite build --config vite.config.ts",
+    "build:mcp-app": "vite build --config vite.mcp-app.config.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check:size": "node scripts/check-size.mjs"
+  },
+  "dependencies": {
+    "@preact/signals": "^2.0.1",
+    "d3-drag": "^3.0.0",
+    "d3-force": "^3.0.0",
+    "d3-selection": "^3.0.0",
+    "d3-zoom": "^3.0.0",
+    "preact": "^10.26.4"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.1",
+    "@testing-library/preact": "^3.2.4",
+    "@types/d3-drag": "^3.0.7",
+    "@types/d3-force": "^3.0.10",
+    "@types/d3-selection": "^3.0.11",
+    "@types/d3-zoom": "^3.0.8",
+    "@types/node": "^22.13.0",
+    "happy-dom": "^17.1.6",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.0.7"
+  }
+}

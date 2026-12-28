@@ -1,33 +1,33 @@
 # `t3-swarm` — MCP Tools, SEP-1865 MCP App, REST & WebSocket API (`02-mcp-tools-and-api.md`)
 
-> Tài liệu này đặc tả đầy đủ hợp đồng giao tiếp cho crate **`t3-swarm-server`** (và các kiểu wire tương ứng trong **`t3-swarm-core`** / **`ui/`**), tuân thủ 100% nguồn sự thật duy nhất [`00-conventions.md`](./00-conventions.md).
+> This document specifies the complete wire contract for the **`t3-swarm-server`** crate (and corresponding wire types in **`t3-swarm-core`** / **`ui/`**), conforming 100% to the single source of truth [`00-conventions.md`](./00-conventions.md).
 >
-> - **Phiên bản spec:** `1.0.0`
-> - **Toolchain mục tiêu:** Rust Edition `2024` (`rustc 1.99+`), `rmcp` (Streamable HTTP + `#[tool_router]` / `#[tool]` / `#[tool_handler]`), `axum`, `tokio`, `schemars`, `rust-embed`
-> - **Phạm vi:** 17 MCP tools chuẩn, SEP-1865 (`io.modelcontextprotocol/ui`) MCP App & JSON resources, 10 HTTP/WebSocket routes, và đầy đủ wire schema cho tất cả 17 `EventType` phục vụ deterministic Graph Replay.
+> - **Spec version:** `1.0.0`
+> - **Target toolchain:** Rust Edition `2024` (`rustc 1.99+`), `rmcp` (Streamable HTTP + `#[tool_router]` / `#[tool]` / `#[tool_handler]`), `axum`, `tokio`, `schemars`, `rust-embed`
+> - **Scope:** 17 canonical MCP tools, SEP-1865 (`io.modelcontextprotocol/ui`) MCP App & JSON resources, 10 HTTP/WebSocket routes, and complete wire schemas for all 17 `EventType` values supporting deterministic Graph Replay.
 
 ---
 
-## 1. Tổng quan Giao thức, Envelope chuẩn, Error Codes & Idempotency
+## 1. Protocol Overview, Standard Envelope, Error Codes & Idempotency
 
-### 1.1 Kiến trúc phục vụ của `t3-swarm-server`
+### 1.1 Serving Architecture of `t3-swarm-server`
 
-Daemon `t3-swarm` bind mặc định trên `127.0.0.1:4731` (override qua `T3_SWARM_PORT`, fallback ephemeral port `0` và ghi vào `daemon.json`) và phục vụ đồng thời:
+The `t3-swarm` daemon binds by default to `127.0.0.1:4731` (overridable via `T3_SWARM_PORT`, falling back to ephemeral port `0` recorded in `daemon.json`) and simultaneously serves:
 
-- **`/mcp`** (`POST` / `GET` / `DELETE`): Endpoint Streamable HTTP MCP do `rmcp::transport::streamable_http_server::StreamableHttpService` đảm nhiệm. Proxy `t3-swarm mcp` chuyển tiếp `stdio` JSON-RPC 2.0 từ agent vào endpoint này kèm header `Authorization: Bearer <token>`.
-- **REST & WebSocket API** (`/healthz`, `/api/v1/swarms/**`): Do `axum` Router đảm nhiệm, chia sẻ cùng `Arc<AppState>` (SQLite repository pool + `broadcast::Sender<EventEnvelope>` per swarm + `@monitor` watchdog handle).
-- **Embedded UI** (`/`, `/swarm/:swarm_id`, và `ui://t3-swarm/dashboard`): Bundle build từ `ui/dist/` nhúng trực tiếp vào binary qua `rust-embed`.
+- **`/mcp`** (`POST` / `GET` / `DELETE`): Streamable HTTP MCP endpoint handled by `rmcp::transport::streamable_http_server::StreamableHttpService`. The `t3-swarm mcp` proxy forwards `stdio` JSON-RPC 2.0 frames from agents to this endpoint with `Authorization: Bearer <token>`.
+- **REST & WebSocket API** (`/healthz`, `/api/v1/swarms/**`): Handled by the `axum` Router, sharing the same `Arc<AppState>` (SQLite repository pool + per-swarm `broadcast::Sender<EventEnvelope>` + `@monitor` watchdog handle).
+- **Embedded UI** (`/`, `/swarm/:swarm_id`, and `ui://t3-swarm/dashboard`): Built from `ui/dist/` and embedded directly into the binary via `rust-embed`.
 
-### 1.2 Chuẩn phản hồi MCP `CallToolResult`
+### 1.2 Standard MCP `CallToolResult` Format
 
-Mọi tool trong 17 MCP tools tuân theo định dạng phản hồi kép để vừa tối ưu cho LLM vừa đảm bảo typed contract cho MCP App (`McpAppFrame`) và client lập trình:
+Every one of the 17 MCP tools uses a dual response format optimized for both LLMs and typed consumers such as the MCP App (`McpAppFrame`) and programmatic clients:
 
-- **Thành công (`is_error: false`):**
-  - `content`: mảng chứa ít nhất 1 `Content::text(...)` (Markdown/JSON tóm tắt ngắn gọn, dễ đọc cho model; đối với `swarm_open_ui` phải kèm URL fallback Preview Panel và URL `inline-html`).
-  - `structured_content`: JSON object khớp chính xác Output JSON Schema của tool đó.
-- **Lỗi nghiệp vụ (`is_error: true`):**
-  - `content`: 1 `Content::text(...)` mô tả lỗi có cấu trúc `"[ERROR_CODE] <message>"`.
-  - `structured_content`: object `ErrorEnvelope`:
+- **Success (`is_error: false`):**
+  - `content`: array containing at least one `Content::text(...)` (concise Markdown/JSON summary easy for models to read; for `swarm_open_ui`, must include Preview Panel and `inline-html` fallback URLs).
+  - `structured_content`: JSON object strictly matching the tool's Output JSON Schema.
+- **Domain error (`is_error: true`):**
+  - `content`: one `Content::text(...)` describing the error in `"[ERROR_CODE] <message>"` format.
+  - `structured_content`: `ErrorEnvelope` object:
     ```json
     {
       "error": {
@@ -41,47 +41,47 @@ Mọi tool trong 17 MCP tools tuân theo định dạng phản hồi kép để 
       }
     }
     ```
-- **Lỗi giao thức JSON-RPC 2.0 (trả về `Err(ErrorData)`):** Chỉ dùng khi sai tầng giao thức MCP:
-  - `-32601` (`METHOD_NOT_FOUND`): tool hoặc phương thức không tồn tại.
-  - `-32602` (`INVALID_PARAMS`): JSON payload không deserialize được vào struct `Parameters<T>` hoặc thiếu trường bắt buộc cấp schema.
-  - `-32002` (`RESOURCE_NOT_FOUND`): URI không khớp `ui://t3-swarm/dashboard`, `swarm://list`, hoặc `swarm://<swarm_id>/snapshot`.
-  - `-32603` (`INTERNAL_ERROR`): lỗi không mong muốn ở tầng runtime/SQLite không ánh xạ được sang lỗi nghiệp vụ.
+- **JSON-RPC 2.0 protocol errors (returned as `Err(ErrorData)`):** Reserved strictly for MCP transport/protocol-layer errors:
+  - `-32601` (`METHOD_NOT_FOUND`): unknown tool or method.
+  - `-32602` (`INVALID_PARAMS`): JSON payload failed to deserialize into `Parameters<T>` or is missing a schema-required field.
+  - `-32002` (`RESOURCE_NOT_FOUND`): URI does not match `ui://t3-swarm/dashboard`, `swarm://list`, or `swarm://<swarm_id>/snapshot`.
+  - `-32603` (`INTERNAL_ERROR`): unexpected runtime/SQLite failure that cannot be mapped to a domain error.
 
-### 1.3 Bảng mã lỗi chuẩn (Canonical Error Codes)
+### 1.3 Canonical Error Codes Table
 
-| Error Code | HTTP Status | `retryable` | Ý nghĩa & tình huống phát sinh |
+| Error Code | HTTP Status | `retryable` | Meaning & Trigger Conditions |
 | --- | :---: | :---: | --- |
-| `INVALID_ARGUMENT` | `400` | `false` | Sai regex ID/tên, tên reserved (`all`, `system`, `coordinator` sai role), kết hợp `n` với `tasks`, `limit` ngoài biên, thiếu `actor` |
-| `UNAUTHORIZED` | `401` | `false` | Thiếu hoặc sai `Authorization: Bearer <token>` / session cookie loopback |
-| `FORBIDDEN` | `403` | `false` | Origin không thuộc loopback, thiếu CSRF nonce, cố kill `coordinator`, member không đủ quyền gọi tool lifecycle |
-| `SWARM_NOT_FOUND` | `404` | `false` | `swarm_id` không tồn tại trong SQLite |
-| `MEMBER_NOT_FOUND` | `404` | `false` | `member_id`, `name`, hoặc `group_name` không tồn tại trong swarm |
-| `TASK_NOT_FOUND` | `404` | `false` | `task_id` (hoặc một trong `depends_on`) không tồn tại trong swarm |
-| `RESOURCE_NOT_FOUND` | `404` | `false` | MCP Resource URI hoặc route không tồn tại |
-| `MEMBER_NAME_CONFLICT` | `409` | `false` | Trùng `(swarm_id, name)` (kể cả 1 phần tử trong batch pool `n` hoặc `tasks`) |
-| `TASK_ID_CONFLICT` | `409` | `false` | Trùng `(swarm_id, task_id)` khi truyền `task_id` tùy chỉnh |
-| `INVALID_STATE_TRANSITION` | `409` | `false` | Chuyển trạng thái không hợp lệ (sửa member `killed`, mở lại swarm `closed`, `expected_status` mismatch, task chưa đủ điều kiện) |
-| `IDEMPOTENCY_CONFLICT` | `409` | `false` | Tái sử dụng cùng `client_request_id` với canonical request payload hash khác |
-| `CYCLE_DETECTED` | `422` | `false` | Tự trỏ (`from == to`) hoặc tạo chu trình trong Task DAG (`details.cycle` chứa đường đi chu trình) |
-| `SWARM_PAUSED` | `423` | `true` | Thao tác ghi bị chặn khi swarm đang ở trạng thái `paused` (chỉ `swarm_control(resume|close)`, `swarm_post(user|system|alert)`, và thao tác đọc được phép) |
-| `BOUNCE_BUDGET_EXCEEDED` | `429` | `false` | Reserved error code cho chế độ strict reject (mặc định `swarm_post` vẫn lưu bài và tự escalate thay vì reject cứng; xem mục 3.3) |
-| `EVENT_SEQ_OUT_OF_RANGE` | `400` | `false` | `since_seq < 0` hoặc `replay_at_seq < 0` |
-| `INTERNAL_ERROR` | `500` | `true` | Lỗi SQLite I/O, busy timeout sau retry, serialization panic, hoặc lỗi hệ thống nội bộ |
+| `INVALID_ARGUMENT` | `400` | `false` | Invalid ID/name regex, reserved name (`all`, `system`, `coordinator` with wrong role), combining `n` with `tasks`, out-of-bounds `limit`, missing `actor` |
+| `UNAUTHORIZED` | `401` | `false` | Missing or invalid `Authorization: Bearer <token>` / loopback session cookie |
+| `FORBIDDEN` | `403` | `false` | Non-loopback Origin, missing CSRF nonce, attempting to kill `coordinator`, member lacking permission for lifecycle tool |
+| `SWARM_NOT_FOUND` | `404` | `false` | `swarm_id` does not exist in SQLite |
+| `MEMBER_NOT_FOUND` | `404` | `false` | `member_id`, `name`, or `group_name` does not exist in the swarm |
+| `TASK_NOT_FOUND` | `404` | `false` | `task_id` (or an entry in `depends_on`) does not exist in the swarm |
+| `RESOURCE_NOT_FOUND` | `404` | `false` | MCP Resource URI or route does not exist |
+| `MEMBER_NAME_CONFLICT` | `409` | `false` | Duplicate `(swarm_id, name)` (including any element inside a pool `n` or `tasks` batch) |
+| `TASK_ID_CONFLICT` | `409` | `false` | Duplicate `(swarm_id, task_id)` when passing a custom `task_id` |
+| `INVALID_STATE_TRANSITION` | `409` | `false` | Illegal state transition (editing a `killed` member, reopening a `closed` swarm, `expected_status` mismatch, task preconditions unmet) |
+| `IDEMPOTENCY_CONFLICT` | `409` | `false` | Reusing the same `client_request_id` with a different canonical request payload hash |
+| `CYCLE_DETECTED` | `422` | `false` | Self-loop (`from == to`) or cycle introduced into the Task DAG (`details.cycle` contains the cycle path) |
+| `SWARM_PAUSED` | `423` | `true` | Mutation blocked while the swarm is `paused` (only `swarm_control(resume|close)`, `swarm_post(user|system|alert)`, and reads are allowed) |
+| `BOUNCE_BUDGET_EXCEEDED` | `429` | `false` | Reserved error code for strict-reject mode (by default `swarm_post` still persists the post and auto-escalates instead of hard-rejecting; see Section 3.3) |
+| `EVENT_SEQ_OUT_OF_RANGE` | `400` | `false` | `since_seq < 0` or `replay_at_seq < 0` |
+| `INTERNAL_ERROR` | `500` | `true` | SQLite I/O error, busy timeout after retries, serialization panic, or internal system error |
 
-### 1.4 Quy tắc Idempotency (`client_request_id`)
+### 1.4 Idempotency Rules (`client_request_id`)
 
-Để đảm bảo an toàn khi mạng loopback chập chờn, proxy `t3-swarm mcp` retry, hoặc agent gọi lại tool sau timeout:
+To guarantee safety under transient loopback failures, `t3-swarm mcp` proxy retries, or agent retries after timeouts:
 
-- **Định dạng:** `^[A-Za-z0-9._:-]{8,128}$` (optional ở input schema để thuận tiện tương tác thủ công, nhưng khuyến nghị bắt buộc ở client tự động / `t3-swarm` Skill).
-- **Phạm vi khóa (Scope):** `(tool_name, scope_id, client_request_id)`, trong đó `scope_id = swarm_id` (riêng `swarm_init` dùng `"_global_"`).
-- **Canonical Request Fingerprint:** Tính `SHA-256` hex lowercase của JSON payload đã chuẩn hóa (sort key theo thứ tự từ điển đệ quy, loại bỏ trường `client_request_id`).
-- **Transaction nguyên tử:** Bảng `idempotency_keys` (chi tiết DDL ở `01-architecture-and-schema.md`) được ghi **cùng SQLite transaction** với thay đổi trạng thái và bảng `events`.
-- **Hành vi khi trùng `client_request_id`:**
-  1. Nếu `request_hash` **khớp**: trả về nguyên văn `response_json` đã lưu trước đó, kèm `idempotent_replay: true` trong output (không tăng `event_seq`, không tăng `post_seq`, không phát thêm event hay wake target mới).
-  2. Nếu `request_hash` **khác**: rollback và trả lỗi `IDEMPOTENCY_CONFLICT` (`409`).
-- **Thời gian lưu giữ (Retention):** Giữ vĩnh viễn theo vòng đời swarm (hoặc tối thiểu 7 ngày sau khi swarm `closed`).
+- **Format:** `^[A-Za-z0-9._:-]{8,128}$` (optional in input schema for ergonomic manual calls, recommended as required for automated clients / `t3-swarm` Skill).
+- **Key Scope:** `(tool_name, scope_id, client_request_id)`, where `scope_id = swarm_id` (`swarm_init` uses `"_global_"`).
+- **Canonical Request Fingerprint:** Lowercase hex `SHA-256` of the canonicalized JSON payload (recursively lexicographically sorted keys, excluding `client_request_id`).
+- **Atomic Transaction:** The `idempotency_keys` table (DDL details in `01-architecture-and-schema.md`) is written in the **same SQLite transaction** as the state mutation and `events` rows.
+- **Duplicate `client_request_id` Behavior:**
+  1. If `request_hash` **matches**: return the stored `response_json` verbatim with `idempotent_replay: true` in the output (no `event_seq` bump, no `post_seq` bump, no extra events or wake targets emitted).
+  2. If `request_hash` **differs**: roll back and return `IDEMPOTENCY_CONFLICT` (`409`).
+- **Retention:** Kept for the lifetime of the swarm (or at least 7 days after the swarm is `closed`).
 
-**Danh sách đúng 10 MCP tools mutating + 1 REST endpoint hỗ trợ `client_request_id`:**
+**Exact list of 10 mutating MCP tools + 1 REST endpoint supporting `client_request_id`:**
 1. `swarm_init`
 2. `swarm_update`
 3. `swarm_control`
@@ -94,13 +94,13 @@ Mọi tool trong 17 MCP tools tuân theo định dạng phản hồi kép để 
 10. `swarm_task_dep`
 11. *(REST)* `POST /api/v1/swarms/:id/control`
 
-*(7 MCP tools còn lại là read-only hoặc view opener: `swarm_get`, `swarm_list`, `swarm_status`, `swarm_board_read`, `swarm_task_list`, `swarm_task_ready`, `swarm_open_ui` — riêng `swarm_board_read` có thể tịnh tiến con trỏ đọc một cách idempotent tự nhiên mà không phát domain event.)*
+*(The remaining 7 MCP tools are read-only or view openers: `swarm_get`, `swarm_list`, `swarm_status`, `swarm_board_read`, `swarm_task_list`, `swarm_task_ready`, `swarm_open_ui` — `swarm_board_read` may advance the read cursor in a naturally idempotent way without emitting a domain event.)*
 
 ---
 
 ## 2. Canonical Shared Data Schemas (`$defs`)
 
-Mọi JSON Schema ở mục 3, 5 và 6 tham chiếu tới bộ `$defs` thống nhất dưới đây (Draft 2020-12). Tất cả enum dùng chính xác chuỗi `snake_case` của [`00-conventions.md`](./00-conventions.md).
+All JSON Schemas in Sections 3, 5, and 6 reference the shared `$defs` bundle below (Draft 2020-12). Every enum uses the exact `snake_case` strings defined in [`00-conventions.md`](./00-conventions.md).
 
 ```json
 {
@@ -577,9 +577,9 @@ Mọi JSON Schema ở mục 3, 5 và 6 tham chiếu tới bộ `$defs` thống n
 
 ---
 
-## 3. Đặc tả chi tiết 17 MCP Tools (`rmcp` `#[tool]`)
+## 3. Detailed Specification of the 17 MCP Tools (`rmcp` `#[tool]`)
 
-Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conventions.md):
+Allocation of exactly **17 MCP tools** per [`00-conventions.md`](./00-conventions.md):
 
 - **3.1 Lifecycle (5):** `swarm_init`, `swarm_update`, `swarm_get`, `swarm_list`, `swarm_control`
 - **3.2 Members (4):** `swarm_add_member`, `swarm_update_member`, `swarm_kill_member`, `swarm_status`
@@ -589,17 +589,17 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 
 ---
 
-### 3.1 Nhóm Lifecycle (5 tools)
+### 3.1 Lifecycle Group (5 tools)
 
 #### Tool 1: `swarm_init`
 
-- **Mục đích:** Khởi tạo một swarm mới, tự động tạo thành viên `coordinator` (`role: "coordinator"`, `name: "coordinator"`, `state: "active"`), và tùy chọn đăng bài `brief` mở đầu lên shared board.
-- **Ai gọi:** Coordinator agent (khi người dùng kích hoạt `/swarm`), CLI hoặc automation.
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("swarm_init", "_global_", client_request_id)`).
-- **`EventType` phát ra (cùng 1 SQLite transaction, theo đúng thứ tự):**
+- **Purpose:** Initializes a new swarm, automatically creates the `coordinator` member (`role: "coordinator"`, `name: "coordinator"`, `state: "active"`), and optionally posts an opening `brief` to the shared board.
+- **Callers:** Coordinator agent (when the user invokes `/swarm`), CLI, or automation.
+- **Idempotency:** Supports `client_request_id` (scope: `("swarm_init", "_global_", client_request_id)`).
+- **`EventType` emitted (same SQLite transaction, in exact order):**
   1. `swarm.created`
-  2. `member.added` (cho `coordinator`)
-  3. `board.posted` (chỉ khi `initial_brief` khác rỗng)
+  2. `member.added` (for `coordinator`)
+  3. `board.posted` (only when `initial_brief` is non-empty)
 - **Error codes:** `INVALID_ARGUMENT`, `IDEMPOTENCY_CONFLICT`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -654,20 +654,20 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-- **Quy tắc nghiệp vụ:**
-  - `swarm_id` sinh dạng `swm_<12-char-lowercase-alnum>`; `coordinator_member_id` sinh dạng `mem_<12-char-lowercase-alnum>`.
-  - `config` merge đè lên default (`max_bounce_budget: 6`, `bounce_window_secs: 600`, `stale_threshold_secs: 180`, `auto_monitor_enabled: true`, `default_workspace_mode: "shared"`).
-  - Nếu có `initial_brief`, server chèn `post_seq = 1`, `kind = "brief"`, `author_name = "coordinator"`, và đặt `coordinator.last_read_post_seq = 1`.
-  - `ui_url` có dạng `http://127.0.0.1:<port>/swarm/<swarm_id>`; `inline_html_url` có dạng `http://127.0.0.1:<port>/api/v1/swarms/<swarm_id>/inline-html`.
+- **Business rules:**
+  - `swarm_id` is generated as `swm_<12-char-lowercase-alnum>`; `coordinator_member_id` as `mem_<12-char-lowercase-alnum>`.
+  - `config` overrides defaults (`max_bounce_budget: 6`, `bounce_window_secs: 600`, `stale_threshold_secs: 180`, `auto_monitor_enabled: true`, `default_workspace_mode: "shared"`).
+  - If `initial_brief` is provided, the server inserts `post_seq = 1`, `kind = "brief"`, `author_name = "coordinator"`, and sets `coordinator.last_read_post_seq = 1`.
+  - `ui_url` has the form `http://127.0.0.1:<port>/swarm/<swarm_id>`; `inline_html_url` has the form `http://127.0.0.1:<port>/api/v1/swarms/<swarm_id>/inline-html`.
 
 ---
 
 #### Tool 2: `swarm_update`
 
-- **Mục đích:** Cập nhật metadata cấp swarm (`title`, `goal`, `groups`, `config`, `metadata`) hoặc chuyển trạng thái `active` <-> `completed`. Không dùng tool này để `pause`, `resume`, hoặc `close` (dùng `swarm_control`).
-- **Ai gọi:** `coordinator` (chỉ đọc/ghi metadata swarm).
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("swarm_update", swarm_id, client_request_id)`).
-- **`EventType` phát ra:** `swarm.updated` (chỉ phát khi thực sự có ít nhất 1 trường thay đổi).
+- **Purpose:** Updates swarm-level metadata (`title`, `goal`, `groups`, `config`, `metadata`) or transitions status between `active` <-> `completed`. Do not use this tool to `pause`, `resume`, or `close` (use `swarm_control`).
+- **Callers:** `coordinator` (swarm metadata read/write only).
+- **Idempotency:** Supports `client_request_id` (scope: `("swarm_update", swarm_id, client_request_id)`).
+- **`EventType` emitted:** `swarm.updated` (only emitted when at least one field actually changes).
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `INVALID_STATE_TRANSITION`, `IDEMPOTENCY_CONFLICT`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -711,19 +711,19 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-- **Quy tắc nghiệp vụ:**
-  - Cấm cập nhật khi `swarm.status == "closed"` (`INVALID_STATE_TRANSITION`).
-  - `metadata_patch` áp dụng JSON Merge Patch (RFC 7396): gán giá trị `null` sẽ xóa key tương ứng.
-  - Phải giữ unique `group.name` trong mảng `groups` (`INVALID_ARGUMENT` nếu trùng).
+- **Business rules:**
+  - Forbidden when `swarm.status == "closed"` (`INVALID_STATE_TRANSITION`).
+  - `metadata_patch` applies JSON Merge Patch (RFC 7396): setting a key to `null` deletes that key.
+  - `group.name` values must be unique within `groups` (`INVALID_ARGUMENT` on duplicates).
 
 ---
 
 #### Tool 3: `swarm_get`
 
-- **Mục đích:** Lấy trạng thái tổng thể của một swarm (chi tiết swarm, danh sách members, tasks, dependencies, các bài board gần đây, `latest_event_seq`).
-- **Ai gọi:** Coordinator, Worker, `@verifier`, `@monitor`, MCP App, CLI.
-- **Idempotency:** Read-only (không mutate).
-- **`EventType` phát ra:** Không có.
+- **Purpose:** Fetches the full current state of a swarm (swarm details, members, tasks, dependencies, recent board posts, `latest_event_seq`).
+- **Callers:** Coordinator, Worker, `@verifier`, `@monitor`, MCP App, CLI.
+- **Idempotency:** Read-only (no mutations).
+- **`EventType` emitted:** None.
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -771,18 +771,18 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-- **Quy tắc nghiệp vụ:**
-  - `recent_posts` trả về theo thứ tự `post_seq ASC` (lấy `recent_posts_limit` bài mới nhất rồi sắp tăng dần).
-  - Toàn bộ truy vấn chạy trên 1 SQLite snapshot read transaction duy nhất để `latest_event_seq`, `members`, `tasks`, và `recent_posts` nhất quán tuyệt đối.
+- **Business rules:**
+  - `recent_posts` is returned in `post_seq ASC` order (takes the latest `recent_posts_limit` posts and sorts ascending).
+  - All queries run inside a single SQLite snapshot read transaction so `latest_event_seq`, `members`, `tasks`, and `recent_posts` are strictly consistent.
 
 ---
 
 #### Tool 4: `swarm_list`
 
-- **Mục đích:** Liệt kê danh sách các swarm đã lưu trong `swarm.db`, hỗ trợ lọc theo trạng thái, `repo_root`, và phân trang keyset.
-- **Ai gọi:** Coordinator, MCP App, CLI (`t3-swarm status`), người dùng.
+- **Purpose:** Lists swarms stored in `swarm.db` with filtering by status, `repo_root`, and keyset pagination.
+- **Callers:** Coordinator, MCP App, CLI (`t3-swarm status`), user.
 - **Idempotency:** Read-only.
-- **`EventType` phát ra:** Không có.
+- **`EventType` emitted:** None.
 - **Error codes:** `INVALID_ARGUMENT`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -818,22 +818,22 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-- **Quy tắc nghiệp vụ:**
-  - Sắp xếp mặc định `updated_at DESC, swarm_id DESC`.
-  - `cursor` là opaque base64url chứa `(updated_at, swarm_id)` của phần tử cuối trang trước.
+- **Business rules:**
+  - Default sort order: `updated_at DESC, swarm_id DESC`.
+  - `cursor` is an opaque base64url token encoding `(updated_at, swarm_id)` of the previous page's last item.
 
 ---
 
 #### Tool 5: `swarm_control`
 
-- **Mục đích:** Thực hiện lệnh điều khiển vòng đời (`pause`, `resume`, `close`, hoặc `nudge` thủ công cho một member/toàn swarm).
-- **Ai gọi:** `coordinator`, `@monitor` (chỉ được phép `action = "nudge"`), hoặc người dùng thông qua UI/CLI.
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("swarm_control", swarm_id, client_request_id)`).
-- **`EventType` phát ra (tùy `action`, cùng 1 transaction):**
-  - `pause`: `swarm.paused` (+ optional `board.posted` nếu `post_notice: true`).
+- **Purpose:** Executes lifecycle control commands (`pause`, `resume`, `close`, or manual `nudge` targeting a member or the swarm).
+- **Callers:** `coordinator`, `@monitor` (restricted to `action = "nudge"`), or user via UI/CLI.
+- **Idempotency:** Supports `client_request_id` (scope: `("swarm_control", swarm_id, client_request_id)`).
+- **`EventType` emitted (per `action`, in the same transaction):**
+  - `pause`: `swarm.paused` (+ optional `board.posted` when `post_notice: true`).
   - `resume`: `swarm.resumed` (+ optional `board.posted`).
-  - `close`: `member.killed` cho mọi member còn sống khi `kill_remaining_members: true` -> `swarm.closed` (+ optional `board.posted`).
-  - `nudge`: `monitor.nudged` (+ optional `board.posted` nếu có `reason`).
+  - `close`: `member.killed` for all remaining live members when `kill_remaining_members: true` -> `swarm.closed` (+ optional `board.posted`).
+  - `nudge`: `monitor.nudged` (+ optional `board.posted` if `reason` is supplied).
 - **Error codes:** `INVALID_ARGUMENT`, `FORBIDDEN`, `SWARM_NOT_FOUND`, `MEMBER_NOT_FOUND`, `INVALID_STATE_TRANSITION`, `IDEMPOTENCY_CONFLICT`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -891,47 +891,47 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-- **Quy tắc nghiệp vụ:**
-  - `pause`: hợp lệ từ `active`; gọi trên swarm đã `paused` trả no-op (không phát lại event). Gọi trên `closed` trả `INVALID_STATE_TRANSITION`.
-  - `resume`: hợp lệ từ `paused`; trả `wake_targets` chứa các member `waiting` có bài `unread_count > 0` với `reason = "swarm_resumed"`.
-  - `close`: idempotent nếu đã `closed`; nếu `kill_remaining_members: true`, giữ `coordinator` nguyên trạng cuối và đặt `swarm.status = final_status` (`"closed"` hoặc `"completed"`), `closed_at = now`; toàn bộ `worker`/`verifier`/`monitor` còn sống được chuyển sang `killed` kèm `member.killed`.
-  - `nudge`: kiểm tra `target_member_id` hoặc `target_name` (nếu bỏ trống thì mặc định nudge `coordinator`); phát `monitor.nudged` và trả `wake_targets` với `reason = "manual_nudge"`.
+- **Business rules:**
+  - `pause`: valid from `active`; calling on an already `paused` swarm is a no-op (no duplicate event). Calling on `closed` returns `INVALID_STATE_TRANSITION`.
+  - `resume`: valid from `paused`; returns `wake_targets` containing `waiting` members with `unread_count > 0` and `reason = "swarm_resumed"`.
+  - `close`: idempotent if already `closed`; when `kill_remaining_members: true`, leaves `coordinator` intact in its final state, sets `swarm.status = final_status` (`"closed"` or `"completed"`) and `closed_at = now`, and marks all remaining live `worker`/`verifier`/`monitor` members `killed` with `member.killed`.
+  - `nudge`: validates `target_member_id` or `target_name` (defaults to `coordinator` if omitted); emits `monitor.nudged` and returns `wake_targets` with `reason = "manual_nudge"`.
 
 ---
 
-### 3.2 Nhóm Members (4 tools)
+### 3.2 Members Group (4 tools)
 
 #### Tool 6: `swarm_add_member` — *(Deep Dive)*
 
-- **Mục đích:** Thêm thành viên mới vào swarm theo **3 chế độ loại trừ lẫn nhau**:
-  1. **Single named member:** chỉ truyền `name` (không có `n`, không có `tasks`).
-  2. **Homogeneous pool (`n` workers):** truyền `name` làm `<base>` và số nguyên `n` (`2..=32`) -> tạo tự động `<base>-1`, `<base>-2`, ..., `<base>-<n>` dùng chung `brief` và `group_name = <base>`.
-  3. **Sharded `tasks` list:** truyền `name` làm `<base>` và mảng `tasks` (`1..=32` phần tử) -> tạo tự động `<base>-1`, `<base>-2`, ..., `<base>-<k>` (với `k = tasks.len()`), mỗi worker nhận slice target riêng, `group_name = <base>`, và tùy chọn tự động tạo bản ghi task trên Task DAG.
-- **Ai gọi:** `coordinator` (không cho phép `worker` tự spawn member khác trừ khi coordinator ủy quyền tường minh trong metadata — mặc định kiểm tra mềm qua caller role nếu có `actor_member_id`).
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("swarm_add_member", swarm_id, client_request_id)`).
-- **`EventType` phát ra (cùng 1 transaction, theo đúng thứ tự):**
-  1. `member.added` (1 event cho mỗi member mới tạo, theo thứ tự index `1..=k`)
-  2. `task.created` (nếu `auto_create_tasks: true` trong chế độ `tasks` và `task_id` chưa tồn tại) hoặc `task.updated` (nếu `task_id` đã tồn tại và được gán `owner_member_id`)
-  3. `board.posted` (1 bài nếu `post_mode = "grouped"`, hoặc `k` bài nếu `post_mode = "per_member"`, chỉ khi `post_brief: true`)
+- **Purpose:** Adds new members to a swarm using **3 mutually exclusive modes**:
+  1. **Single named member:** pass only `name` (neither `n` nor `tasks`).
+  2. **Homogeneous pool (`n` workers):** pass `name` as `<base>` and integer `n` (`2..=32`) -> auto-creates `<base>-1`, `<base>-2`, ..., `<base>-<n>` sharing `brief` and `group_name = <base>`.
+  3. **Sharded `tasks` list:** pass `name` as `<base>` and array `tasks` (`1..=32` items) -> auto-creates `<base>-1`, `<base>-2`, ..., `<base>-<k>` (where `k = tasks.len()`), each receiving its own slice target, `group_name = <base>`, and optional automatic Task DAG entries.
+- **Callers:** `coordinator` (`worker` members may not spawn others unless explicitly delegated by the coordinator in metadata — soft-checked via caller role when `actor_member_id` is present).
+- **Idempotency:** Supports `client_request_id` (scope: `("swarm_add_member", swarm_id, client_request_id)`).
+- **`EventType` emitted (same transaction, exact order):**
+  1. `member.added` (one event per newly created member, in index order `1..=k`)
+  2. `task.created` (when `auto_create_tasks: true` in `tasks` mode and `task_id` does not yet exist) or `task.updated` (when `task_id` already exists and is assigned `owner_member_id`)
+  3. `board.posted` (1 post when `post_mode = "grouped"`, or `k` posts when `post_mode = "per_member"`, only if `post_brief: true`)
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `MEMBER_NAME_CONFLICT`, `TASK_ID_CONFLICT`, `INVALID_STATE_TRANSITION`, `SWARM_PAUSED`, `IDEMPOTENCY_CONFLICT`, `INTERNAL_ERROR`.
 
-**Quy tắc validate tên & atomic batch:**
-- Mọi tên (`name` gốc và mọi tên sinh ra `<base>-1`..`<base>-k`) bắt buộc khớp `^[a-z0-9][a-z0-9_-]{0,23}$` (tối đa **24 ký tự**). Ví dụ: nếu `base` dài 22 ký tự và `n = 12` thì `<base>-12` dài 25 ký tự -> trả `INVALID_ARGUMENT` trước khi ghi.
-- Cấm dùng `all` hoặc `system` ở cả tên gốc lẫn tên sinh ra.
-- Tên `coordinator` bị cấm (đã tạo duy nhất lúc `swarm_init` với `role = "coordinator"`).
-- Không được truyền đồng thời cả `n` lẫn `tasks` (`INVALID_ARGUMENT`).
-- `n` phải nằm trong `2..=32` (nếu muốn 1 member thì bỏ `n`). `tasks` phải có `1..=32` phần tử.
-- Toàn bộ batch phải **all-or-nothing**: chỉ cần 1 tên `<base>-i` trùng trong `(swarm_id, name)` là rollback cả batch và trả `MEMBER_NAME_CONFLICT` kèm `details.conflicts`.
+**Name validation & atomic batch rules:**
+- Every name (root `name` and every generated `<base>-1`..`<base>-k`) must match `^[a-z0-9][a-z0-9_-]{0,23}$` (max **24 characters**). For example, if `base` is 22 chars and `n = 12`, `<base>-12` is 25 chars -> returns `INVALID_ARGUMENT` before writing.
+- `all` and `system` are forbidden for both root and generated names.
+- `coordinator` is forbidden (created once during `swarm_init` with `role = "coordinator"`).
+- `n` and `tasks` are mutually exclusive (`INVALID_ARGUMENT` if both supplied).
+- `n` must be in `2..=32` (omit `n` for a single member). `tasks` must contain `1..=32` items.
+- The entire batch is **all-or-nothing**: if even one `<base>-i` conflicts on `(swarm_id, name)`, the whole batch rolls back and returns `MEMBER_NAME_CONFLICT` with `details.conflicts`.
 
-**Quy tắc đăng public `brief` tự động lên board:**
-- Khi `post_brief: true` (mặc định):
-  - Server khởi tạo `last_read_post_seq` của các member mới bằng giá trị `current_post_seq` **ngay trước** khi đăng bài `brief`. Nhờ đó bài `brief` luôn được tính là **unread** đối với chính member vừa được giao việc!
-  - Nếu `post_mode == "grouped"` (mặc định cho pool `n` và `tasks`):
-    - **Pool `n`:** Đăng 1 bài `kind: "brief"`, `author_name: "coordinator"`, nội dung mở đầu bằng `@<base> <brief>` (kèm danh sách thành viên `@<base>-1 ... @<base>-n`).
-    - **Sharded `tasks`:** Đăng 1 bài `kind: "brief"`, nội dung mở đầu bằng `@<base> <brief>` kèm bảng Markdown ánh xạ từng shard: `| @<base>-i | slice_target | task_id |`.
-  - Nếu `post_mode == "per_member"` (hoặc single member): đăng 1 bài `kind: "brief"` riêng cho từng member, mở đầu bằng `@<member_name>`.
-  - `brief` hoàn chỉnh của từng shard (dùng cho `member.brief`) được ghép: `<base_brief>\n\nAssigned slice: <slice_target>\n<brief_suffix>`.
-  - Kết quả trả về luôn bao gồm mảng `wake_targets` chứa toàn bộ member vừa tạo với `reason: "brief_assigned"` để coordinator lập tức gọi `delegate_task` hoặc Wake Bridge kích hoạt thread T3 tương ứng.
+**Automatic public `brief` posting rules:**
+- When `post_brief: true` (default):
+  - The server initializes each new member's `last_read_post_seq` to `current_post_seq` **immediately before** posting the `brief`. Thus the `brief` is always counted as **unread** for the newly assigned member.
+  - When `post_mode == "grouped"` (default for pool `n` and `tasks`):
+    - **Pool `n`:** Posts 1 `kind: "brief"`, `author_name: "coordinator"`, starting with `@<base> <brief>` (listing members `@<base>-1 ... @<base>-n`).
+    - **Sharded `tasks`:** Posts 1 `kind: "brief"`, starting with `@<base> <brief>` plus a Markdown mapping table per shard: `| @<base>-i | slice_target | task_id |`.
+  - When `post_mode == "per_member"` (or single member): posts 1 separate `kind: "brief"` per member starting with `@<member_name>`.
+  - Each shard's full `member.brief` is composed as: `<base_brief>\n\nAssigned slice: <slice_target>\n<brief_suffix>`.
+  - The response always includes `wake_targets` listing every newly created member with `reason: "brief_assigned"` so the coordinator can immediately call `delegate_task` or let the Wake Bridge start the corresponding T3 thread.
 
 - **Input JSON Schema:**
 
@@ -1047,14 +1047,14 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-- **Ví dụ gọi Sharded `tasks` mode:**
+- **Example Sharded `tasks` mode call:**
 
 ```json
 {
   "swarm_id": "swm_01jfk8x9m2ab",
   "name": "spec",
   "role": "worker",
-  "brief": "Viết tài liệu đặc tả kỹ thuật cho t3-swarm theo 00-conventions.md.",
+  "brief": "Write technical specification docs for t3-swarm following 00-conventions.md.",
   "workspace_mode": "shared",
   "auto_create_tasks": true,
   "post_brief": true,
@@ -1067,19 +1067,19 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-→ Tạo atomic 2 members `spec-1` và `spec-2` (cùng `group_name: "spec"`), tạo/gán 2 tasks `tsk_01` và `tsk_02`, đăng 1 bài `brief` công khai gắn tag `@spec`, và trả về 2 `wake_targets` với `reason: "brief_assigned"`.
+-> Atomically creates 2 members `spec-1` and `spec-2` (both with `group_name: "spec"`), creates/assigns 2 tasks `tsk_01` and `tsk_02`, posts 1 public `brief` tagging `@spec`, and returns 2 `wake_targets` with `reason: "brief_assigned"`.
 
 ---
 
 #### Tool 7: `swarm_update_member`
 
-- **Mục đích:** Cập nhật trạng thái (`active`, `waiting`, `paused_quota`), provider/model (hỗ trợ model-switch khi hết quota), liên kết `t3_thread_id`, thông tin worktree/branch, `group_name`, hoặc `metadata_patch`.
-- **Ai gọi:** `coordinator`, chính member đó (tự chuyển `active` <-> `waiting` / `paused_quota`), hoặc `@monitor`/UI.
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("swarm_update_member", swarm_id, client_request_id)`).
-- **`EventType` phát ra (theo thứ tự tất định, chỉ phát event cho phần thực sự thay đổi):**
-  1. `member.model_switched` (nếu `provider` hoặc `model` thay đổi)
-  2. `member.state_changed` (nếu `state` thay đổi)
-  3. `member.updated` (nếu `group_name`, `t3_thread_id`, `workspace_mode`, `worktree_path`, `branch_name`, `brief`, hoặc `metadata_patch` thay đổi)
+- **Purpose:** Updates member state (`active`, `waiting`, `paused_quota`), provider/model (supports model switching on quota exhaustion), `t3_thread_id` binding, worktree/branch metadata, `group_name`, or `metadata_patch`.
+- **Callers:** `coordinator`, the member itself (self-transitioning `active` <-> `waiting` / `paused_quota`), or `@monitor`/UI.
+- **Idempotency:** Supports `client_request_id` (scope: `("swarm_update_member", swarm_id, client_request_id)`).
+- **`EventType` emitted (in deterministic order, only for fields that actually changed):**
+  1. `member.model_switched` (if `provider` or `model` changed)
+  2. `member.state_changed` (if `state` changed)
+  3. `member.updated` (if `group_name`, `t3_thread_id`, `workspace_mode`, `worktree_path`, `branch_name`, `brief`, or `metadata_patch` changed)
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `MEMBER_NOT_FOUND`, `INVALID_STATE_TRANSITION`, `IDEMPOTENCY_CONFLICT`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -1129,22 +1129,22 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-- **Quy tắc nghiệp vụ:**
-  - Nếu member hiện đang ở `state == "killed"` -> từ chối với `INVALID_STATE_TRANSITION` (killed là trạng thái kết thúc vĩnh viễn).
-  - Nếu đổi `state` sang `paused_quota` mà có `reason`, lưu `reason` vào payload `member.state_changed`; không tự động reset `last_read_post_seq`.
-  - Khi đổi model lúc đang `paused_quota`, caller có thể truyền đồng thời `provider`/`model` mới và `state: "active"` (hoặc `"waiting"`) trong cùng 1 lệnh -> phát `member.model_switched` trước rồi tới `member.state_changed`.
+- **Business rules:**
+  - If the member is currently `state == "killed"` -> reject with `INVALID_STATE_TRANSITION` (`killed` is permanently terminal).
+  - If transitioning `state` to `paused_quota` with a `reason`, store `reason` in the `member.state_changed` payload; do not reset `last_read_post_seq`.
+  - When switching models out of `paused_quota`, the caller may pass the new `provider`/`model` and `state: "active"` (or `"waiting"`) in one call -> emits `member.model_switched` followed by `member.state_changed`.
 
 ---
 
 #### Tool 8: `swarm_kill_member`
 
-- **Mục đích:** Kết thúc vĩnh viễn một member (theo `member_id` hoặc `name`) hoặc toàn bộ một nhóm (`group_name`).
-- **Ai gọi:** `coordinator` hoặc người dùng qua UI/CLI.
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("swarm_kill_member", swarm_id, client_request_id)`).
-- **`EventType` phát ra (theo thứ tự):**
-  1. `member.killed` (cho từng member thực sự chuyển sang `killed`)
-  2. `task.updated` (cho từng task `in_progress` bị giải phóng nếu `unassign_incomplete_tasks: true`)
-  3. `board.posted` (chỉ khi `post_notice: true`, `kind: "system"`)
+- **Purpose:** Permanently retires a single member (by `member_id` or `name`) or an entire group (`group_name`).
+- **Callers:** `coordinator` or user via UI/CLI.
+- **Idempotency:** Supports `client_request_id` (scope: `("swarm_kill_member", swarm_id, client_request_id)`).
+- **`EventType` emitted (in order):**
+  1. `member.killed` (for each member actually transitioned to `killed`)
+  2. `task.updated` (for each `in_progress` task released when `unassign_incomplete_tasks: true`)
+  3. `board.posted` (only when `post_notice: true`, `kind: "system"`)
 - **Error codes:** `INVALID_ARGUMENT`, `FORBIDDEN`, `SWARM_NOT_FOUND`, `MEMBER_NOT_FOUND`, `IDEMPOTENCY_CONFLICT`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -1196,19 +1196,19 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-- **Quy tắc nghiệp vụ:**
-  - Cấm kill thành viên có `role == "coordinator"` (`FORBIDDEN`). Muốn kết thúc swarm hãy dùng `swarm_control(action="close")`.
-  - Nếu member đích đã `killed` trước đó, trả thành công idempotent với `killed_members: []` (không phát lại event).
-  - Nếu `unassign_incomplete_tasks: true`, các task có `owner_member_id` thuộc member bị kill và `status` là `in_progress` hoặc `blocked` được chuyển về `status: "pending"`, `owner_member_id: null`.
+- **Business rules:**
+  - Killing a member with `role == "coordinator"` is forbidden (`FORBIDDEN`). To end the swarm, use `swarm_control(action="close")`.
+  - If the target member is already `killed`, returns an idempotent success with `killed_members: []` (no duplicate event).
+  - When `unassign_incomplete_tasks: true`, tasks owned by killed members with `status` in `in_progress` or `blocked` are reset to `status: "pending"`, `owner_member_id: null`.
 
 ---
 
 #### Tool 9: `swarm_status`
 
-- **Mục đích:** Cung cấp bức tranh tổng hợp nhanh cho Coordinator và `@monitor`: roster, số lượng `unread`, task đang giữ, member có dấu hiệu đứng yên (`stalled`), và số cảnh báo bounce budget.
-- **Ai gọi:** Coordinator, `@monitor`, Worker, CLI (`t3-swarm status`).
+- **Purpose:** Provides a fast summary snapshot for Coordinator and `@monitor`: roster, `unread` counts, active tasks, potentially `stalled` members, and bounce budget alert counts.
+- **Callers:** Coordinator, `@monitor`, Worker, CLI (`t3-swarm status`).
 - **Idempotency:** Read-only.
-- **`EventType` phát ra:** Không có.
+- **`EventType` emitted:** None.
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -1304,21 +1304,21 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-- **Quy tắc tính `is_stalled`:** Member có `state == "active"`, chưa `killed`, và `now - last_active_at >= swarm.config.stale_threshold_secs` (mặc định 180 giây). Member ở trạng thái `waiting` hoặc `paused_quota` không bao giờ bị đánh dấu `is_stalled`.
+- **`is_stalled` calculation:** A member is marked `is_stalled: true` when `state == "active"`, not `killed`, and `now - last_active_at >= swarm.config.stale_threshold_secs` (default 180 seconds). Members in `waiting` or `paused_quota` are never marked `is_stalled`.
 
 ---
 
-### 3.3 Nhóm Shared Board (2 tools)
+### 3.3 Shared Board Group (2 tools)
 
 #### Tool 10: `swarm_post` — *(Deep Dive)*
 
-- **Mục đích:** Đăng một thông điệp công khai lên Shared Board của swarm, tự động phân giải `@name` / `@group` / `@all`, cập nhật read cursor/`unread`, chạy bộ bảo vệ **anti-ping-pong bounce budget**, và trả về danh sách `wake_targets` để Wake Bridge / Coordinator đánh thức đúng agent.
-- **Ai gọi:** `coordinator`, `worker`, `verifier`, `monitor`, hoặc hệ thống thay mặt `user`/`system` (thông qua `POST /api/v1/swarms/:id/control`).
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("swarm_post", swarm_id, client_request_id)`).
-- **`EventType` phát ra (cùng 1 transaction, theo đúng thứ tự):**
-  1. `board.posted` (cho bài viết chính)
-  2. `budget.exceeded` (chỉ khi phát hiện cặp peer vượt `max_bounce_budget`)
-  3. `board.posted` (chỉ khi auto-post alert từ `system` tag `@coordinator` do vượt bounce budget hoặc target đang `paused_quota`)
+- **Purpose:** Posts a public message to the swarm's Shared Board, automatically resolves `@name` / `@group` / `@all`, updates read cursor/`unread`, enforces the **anti-ping-pong bounce budget**, and returns `wake_targets` for the Wake Bridge / Coordinator to wake the right agents.
+- **Callers:** `coordinator`, `worker`, `verifier`, `monitor`, or the system on behalf of `user`/`system` (via `POST /api/v1/swarms/:id/control`).
+- **Idempotency:** Supports `client_request_id` (scope: `("swarm_post", swarm_id, client_request_id)`).
+- **`EventType` emitted (same transaction, exact order):**
+  1. `board.posted` (for the main post)
+  2. `budget.exceeded` (only when a peer pair exceeds `max_bounce_budget`)
+  3. `board.posted` (only when auto-posting a `system` alert tagging `@coordinator` due to exceeded bounce budget or a `paused_quota` target)
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `MEMBER_NOT_FOUND`, `TASK_NOT_FOUND`, `SWARM_PAUSED`, `INVALID_STATE_TRANSITION`, `IDEMPOTENCY_CONFLICT`, `INTERNAL_ERROR`.
 
 ##### Input JSON Schema
@@ -1423,43 +1423,43 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
 }
 ```
 
-##### Quy tắc xác thực tác giả & trạng thái swarm
-- Nếu `kind == "user"` và không có `author_member_id`, gán `author_name = "user"`, `author_role = "user"`.
-- Nếu `kind` là `"system"` hoặc `"alert"` và không có `author_member_id`, gán `author_name = "system"`, `author_role = "system"`.
-- Các trường hợp còn lại bắt buộc truyền `author_member_id` hoặc `author_name` khớp member tồn tại (chưa `killed`).
-- Nếu `swarm.status == "closed"` -> từ chối với `INVALID_STATE_TRANSITION`.
-- Nếu `swarm.status == "paused"` -> chỉ cho phép `kind` thuộc `["user", "system", "alert"]`; các `kind` khác trả `SWARM_PAUSED` (`423`).
+##### Author Validation & Swarm State Rules
+- When `kind == "user"` and `author_member_id` is omitted, set `author_name = "user"`, `author_role = "user"`.
+- When `kind` is `"system"` or `"alert"` and `author_member_id` is omitted, set `author_name = "system"`, `author_role = "system"`.
+- In all other cases, `author_member_id` or `author_name` must be supplied and match an existing non-`killed` member.
+- If `swarm.status == "closed"` -> reject with `INVALID_STATE_TRANSITION`.
+- If `swarm.status == "paused"` -> allow only `kind` in `["user", "system", "alert"]`; all other kinds return `SWARM_PAUSED` (`423`).
 
-##### Thuật toán Parser & Phân giải `@mention`
-1. **Tiền xử lý body (tránh false-positive):** Loại bỏ toàn bộ fenced code block (`` ```...``` ``) và inline code span (`` `...` ``) trước khi quét regex.
-2. **Trích xuất token:** Áp dụng regex:
+##### `@mention` Parser & Resolution Algorithm
+1. **Body preprocessing (avoid false positives):** Strip all fenced code blocks (`` ```...``` ``) and inline code spans (`` `...` ``) before scanning with the regex.
+2. **Token extraction:** Apply regex:
    ```text
    (?<![A-Za-z0-9_.-])@([a-z0-9][a-z0-9_-]{0,23})\b
    ```
-   (Loại trừ địa chỉ email `foo@bar.com` hoặc import `@scope/pkg` vì có ký tự trước `@` hoặc `/` sau tên.) Lowercase toàn bộ, bỏ dấu `@` dẫn đầu, merge với mảng `mentions` tường minh và giữ thứ tự xuất hiện đầu tiên (deduplicated).
-3. **Thứ tự ưu tiên phân giải (Resolution Precedence):**
-   - **(1) `@all`:** Trỏ tới toàn bộ member trong swarm chưa `killed` (loại trừ `self_author`). Reason mặc định: `"all_mention"`.
+   (Excludes email addresses like `foo@bar.com` or scoped imports like `@scope/pkg` because of characters before `@` or `/` after the name.) Lowercase all tokens, strip leading `@`, merge with the explicit `mentions` array, and preserve first-seen order (deduplicated).
+3. **Resolution precedence:**
+   - **(1) `@all`:** Targets every non-`killed` member in the swarm (excluding `self_author`). Default reason: `"all_mention"`.
    - **(2) Exact `member.name`:**
-     - Nếu khớp member chưa `killed` -> chọn member đó (reason `"direct_mention"`).
-     - Nếu khớp member đã `killed` -> ghi vào `unresolved_mentions` với `{ token, reason: "member_killed" }`.
-   - **(3) `member.group_name`:** Trỏ tới tất cả member có `group_name == token` và chưa `killed` (loại trừ `self_author`). Nếu nhóm tồn tại nhưng mọi member đều đã `killed` -> ghi `{ token, reason: "group_empty" }`. Reason mặc định: `"group_mention"`.
-   - **(4) Role fallback (`coordinator`, `verifier`, `monitor`):** Nếu `token` không khớp tên/nhóm trực tiếp mà trùng với 1 trong 3 role này -> chọn các member còn sống có `role == token`. Reason mặc định: `"role_mention"`.
-   - **(5) Không khớp:** Ghi vào `unresolved_mentions` với `{ token, reason: "not_found" }`.
-4. **Ngữ cảnh `reply_to_seq`:** Nếu bài đăng có `reply_to_seq` trỏ tới bài viết hợp lệ của một member sống (khác tác giả) và người đó chưa có mặt trong danh sách target, thêm vào ứng viên wake với `reason: "reply_to_post"`.
-5. **Riêng `kind == "user"`:** Nếu bài `user` không `@mention` ai, tự động gắn target mặc định là `coordinator` với `reason: "user_post"`.
+     - Matches a non-`killed` member -> select that member (reason `"direct_mention"`).
+     - Matches a `killed` member -> record in `unresolved_mentions` as `{ token, reason: "member_killed" }`.
+   - **(3) `member.group_name`:** Targets all non-`killed` members with `group_name == token` (excluding `self_author`). If the group exists but all members are `killed` -> record `{ token, reason: "group_empty" }`. Default reason: `"group_mention"`.
+   - **(4) Role fallback (`coordinator`, `verifier`, `monitor`):** If `token` matches neither a direct name nor a group but matches one of these 3 roles -> select live members with `role == token`. Default reason: `"role_mention"`.
+   - **(5) Unmatched:** Record in `unresolved_mentions` as `{ token, reason: "not_found" }`.
+4. **`reply_to_seq` context:** If `reply_to_seq` points to a valid post by a live member (other than the author) not already in the target list, add that member as a wake candidate with `reason: "reply_to_post"`.
+5. **Special rule for `kind == "user"`:** If a `user` post contains no `@mention`, automatically target `coordinator` with `reason: "user_post"`.
 
-##### Theo dõi Read Cursor & `unread` per Member
-- Mỗi member có con trỏ `last_read_post_seq` (kiểu `i64`, khởi tạo theo `current_post_seq` của swarm **ngay trước** bài `brief` được đăng lúc `swarm_add_member`).
-- Khi member `M` đăng bài mới với `post_seq = P`:
-  - `M.last_read_post_seq` tự động cập nhật thành `max(M.last_read_post_seq, P)` và `M.last_active_at = now`.
-- **Công thức tính `unread`:**
+##### Read Cursor & `unread` Tracking per Member
+- Each member maintains a `last_read_post_seq` cursor (`i64`, initialized to the swarm's `current_post_seq` **immediately before** the `brief` post created during `swarm_add_member`).
+- When member `M` publishes a new post with `post_seq = P`:
+  - `M.last_read_post_seq` automatically advances to `max(M.last_read_post_seq, P)` and `M.last_active_at = now`.
+- **`unread` calculation formula:**
   ```sql
-  -- Tổng số bài chưa đọc (không tính bài do chính M đăng)
+  -- Total unread posts (excluding posts authored by M)
   SELECT COUNT(*) FROM board_posts
   WHERE swarm_id = ?1 AND post_seq > ?2
     AND (author_member_id IS NULL OR author_member_id != ?3);
 
-  -- Số bài chưa đọc có tag trực tiếp/gián tiếp M
+  -- Unread posts directly or indirectly tagging M
   SELECT COUNT(*) FROM board_posts p
   WHERE p.swarm_id = ?1 AND p.post_seq > ?2
     AND (p.author_member_id IS NULL OR p.author_member_id != ?3)
@@ -1468,41 +1468,41 @@ Bảng phân bổ đúng **17 MCP tools** theo [`00-conventions.md`](./00-conven
     );
   ```
 
-##### Bộ bảo vệ Anti-Ping-Pong Bounce Budget Guard
-- Mục đích: ngăn hai agent (ví dụ `worker-1` <-> `verifier-1`) rơi vào vòng lặp hỏi-đáp vô hạn đốt quota token.
-- **Điều kiện áp dụng:** Chỉ đếm khi **cả hai** đầu (`author` và `target` trực tiếp qua `@name` / `reply_to_seq`) đều là member không thuộc `{coordinator, monitor}` và không phải pseudo-author `{user, system}`. Broadcast `@all` không cộng dồn bounce pair.
-- **Khóa cặp không thứ tự:** `pair_key = (min(author.name, target.name), max(author.name, target.name))`.
-- **Cửa sổ trượt:** `window_secs = swarm.config.bounce_window_secs` (mặc định `600s`).
-- **Đếm lượt đổi chiều (alternating turns):** Trong cùng `window_secs`, khi hướng truyền đảo chiều (`A -> B` rồi `B -> A`), `bounce_count` tăng lên `+1`. (Gửi liên tiếp cùng chiều `A -> B`, `A -> B` không tăng bounce.)
-- **Khi `bounce_count > swarm.config.max_bounce_budget` (mặc định `6`):**
-  1. **Vẫn lưu bài viết chính** (`board.posted`) để không mất dấu lịch sử hội thoại.
-  2. **Phát sự kiện `budget.exceeded`** với `{ pair, bounce_count, max_bounce_budget, window_secs, window_start_at, escalated_to: "coordinator" }`.
-  3. **Tự động đăng 1 bài `alert` từ `system`** (`kind: "alert"`, `author_name: "system"`, tag `@coordinator`, phát thêm 1 `board.posted`) mô tả cặp ping-pong và khuyến nghị can thiệp.
-  4. **Chặn đánh thức peer gây lặp:** Gỡ `target` khỏi `wake_targets` và đưa vào `suppressed_targets` với `reason: "budget_exceeded"`.
-  5. **Escalate về `coordinator`:** Chèn `coordinator` vào `wake_targets` với `reason: "budget_exceeded_escalation"`.
-- **Cơ chế reset:** Khi `coordinator` hoặc `user` đăng bất kỳ bài nào nhắc tới một trong hai member của cặp (hoặc gọi `swarm_control(action="resume")`), `bounce_count` của cặp đó reset về `0`.
+##### Anti-Ping-Pong Bounce Budget Guard
+- Purpose: prevents two agents (e.g., `worker-1` <-> `verifier-1`) from entering an infinite Q&A loop that burns token quota.
+- **Applicability:** Counts only when **both** endpoints (`author` and direct `target` via `@name` / `reply_to_seq`) are members outside `{coordinator, monitor}` and not pseudo-authors `{user, system}`. `@all` broadcasts do not increment bounce pairs.
+- **Unordered pair key:** `pair_key = (min(author.name, target.name), max(author.name, target.name))`.
+- **Sliding window:** `window_secs = swarm.config.bounce_window_secs` (default `600s`).
+- **Alternating turn count:** Within the same `window_secs`, when direction reverses (`A -> B` then `B -> A`), `bounce_count` increments by `+1`. (Consecutive messages in the same direction `A -> B`, `A -> B` do not increment bounce.)
+- **When `bounce_count > swarm.config.max_bounce_budget` (default `6`):**
+  1. **Still persists the main post** (`board.posted`) so conversation history is never lost.
+  2. **Emits `budget.exceeded`** with `{ pair, bounce_count, max_bounce_budget, window_secs, window_start_at, escalated_to: "coordinator" }`.
+  3. **Auto-posts one `system` alert** (`kind: "alert"`, `author_name: "system"`, tagging `@coordinator`, emitting one extra `board.posted`) describing the ping-pong pair and recommending intervention.
+  4. **Suppresses peer wake:** Removes `target` from `wake_targets` and places it in `suppressed_targets` with `reason: "budget_exceeded"`.
+  5. **Escalates to `coordinator`:** Inserts `coordinator` into `wake_targets` with `reason: "budget_exceeded_escalation"`.
+- **Reset mechanism:** When `coordinator` or `user` posts any message mentioning either member of the pair (or calls `swarm_control(action="resume")`), that pair's `bounce_count` resets to `0`.
 
-##### Quy tắc sinh mảng `wake_targets`
-Mỗi phần tử trong `wake_targets` có đúng 6 trường chuẩn:
+##### Rules for Building `wake_targets`
+Every item in `wake_targets` has exactly 6 canonical fields:
 `{ member_id, name, role, t3_thread_id, state, reason }`.
 
-| Trạng thái target `M` | Đưa vào | Xử lý bổ sung |
+| Target `M` State | Placed Into | Additional Handling |
 | --- | --- | --- |
-| `M.member_id == author.member_id` | `skipped_targets` (`"self_author"`) | Không tự đánh thức chính mình |
-| `M.state == "killed"` | `skipped_targets` (`"killed"`) | Đồng thời ghi `unresolved_mentions` nếu tag bằng `@name` |
-| Bị chặn bởi bounce budget | `suppressed_targets` (`"budget_exceeded"`) | Thêm `coordinator` vào `wake_targets` (`"budget_exceeded_escalation"`) |
-| `M.state == "paused_quota"` | `skipped_targets` (`"paused_quota"`) | Tự động thêm `coordinator` vào `wake_targets` (`"target_paused_quota"`) để người điều phối quyết định switch model |
-| `M.state == "waiting"` | `wake_targets` (reason gốc) | Đánh thức ngay qua Wake Mode A/B (`03-t3-integration-and-skill.md`) |
-| `M.state == "active"` | `wake_targets` (`"mentioned_while_active"` hoặc `"brief_assigned"` nếu là brief mới) | Agent đang bận: đánh thức mềm/queue notification; worker đọc lại board trước khi kết thúc lượt |
+| `M.member_id == author.member_id` | `skipped_targets` (`"self_author"`) | Never self-wake |
+| `M.state == "killed"` | `skipped_targets` (`"killed"`) | Also recorded in `unresolved_mentions` if tagged by `@name` |
+| Blocked by bounce budget | `suppressed_targets` (`"budget_exceeded"`) | Adds `coordinator` to `wake_targets` (`"budget_exceeded_escalation"`) |
+| `M.state == "paused_quota"` | `skipped_targets` (`"paused_quota"`) | Automatically adds `coordinator` to `wake_targets` (`"target_paused_quota"`) so the coordinator can decide on a model switch |
+| `M.state == "waiting"` | `wake_targets` (original reason) | Wake immediately via Wake Mode A/B (`03-t3-integration-and-skill.md`) |
+| `M.state == "active"` | `wake_targets` (`"mentioned_while_active"` or `"brief_assigned"` for a new brief) | Busy agent: soft wake / queued notification; worker re-reads board before ending its turn |
 
 ---
 
 #### Tool 11: `swarm_board_read`
 
-- **Mục đích:** Đọc các bài đăng trên Shared Board theo con trỏ `since_seq` hoặc chỉ đọc `unread` / `@mentions` của riêng một member; mặc định tự động tịnh tiến `last_read_post_seq`.
-- **Ai gọi:** Mọi member (`coordinator`, `worker`, `verifier`, `monitor`), UI, CLI.
-- **Idempotency:** Read-mostly; thao tác `mark_read: true` chỉ cập nhật `last_read_post_seq = max(current, highest_returned_post_seq)` nên idempotent tự nhiên.
-- **`EventType` phát ra:** Không có.
+- **Purpose:** Reads Shared Board posts starting after `since_seq`, or reads only `unread` / `@mentions` for a specific member; advances `last_read_post_seq` by default.
+- **Callers:** All members (`coordinator`, `worker`, `verifier`, `monitor`), UI, CLI.
+- **Idempotency:** Read-mostly; `mark_read: true` only sets `last_read_post_seq = max(current, highest_returned_post_seq)`, making it naturally idempotent.
+- **`EventType` emitted:** None.
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `MEMBER_NOT_FOUND`, `EVENT_SEQ_OUT_OF_RANGE`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -1551,23 +1551,23 @@ Mỗi phần tử trong `wake_targets` có đúng 6 trường chuẩn:
 }
 ```
 
-- **Quy tắc nghiệp vụ:**
-  - Nếu `unread_only: true` hoặc `mentions_me_only: true`, bắt buộc truyền `reader_member_id` hoặc `reader_name` (`INVALID_ARGUMENT` nếu thiếu).
-  - Nếu `mark_read: true` và không truyền `reader_*`, server bỏ qua bước cập nhật cursor và trả `new_read_cursor: null`.
-  - Khi còn nhiều hơn `limit` bài (`has_more: true`), `new_read_cursor` chỉ tiến tới `post_seq` của bài **cuối cùng trong trang hiện tại**, bảo đảm không bị bỏ sót bài chưa đọc ở trang kế tiếp.
+- **Business rules:**
+  - If `unread_only: true` or `mentions_me_only: true`, either `reader_member_id` or `reader_name` must be supplied (`INVALID_ARGUMENT` if missing).
+  - If `mark_read: true` and no `reader_*` is supplied, the server skips cursor updates and returns `new_read_cursor: null`.
+  - When more than `limit` posts remain (`has_more: true`), `new_read_cursor` advances only to the `post_seq` of the **last post in the current page**, ensuring no unread posts on the next page are skipped.
 
 ---
 
-### 3.4 Nhóm Task List & DAG (5 tools)
+### 3.4 Task List & DAG Group (5 tools)
 
 #### Tool 12: `swarm_task_create`
 
-- **Mục đích:** Tạo một task mới trong Task List của swarm và tùy chọn khai báo ngay các cạnh phụ thuộc `depends_on` (được kiểm tra chu trình nguyên tử).
-- **Ai gọi:** `coordinator` hoặc `worker` (khi cần tách subtask con).
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("swarm_task_create", swarm_id, client_request_id)`).
-- **`EventType` phát ra (cùng 1 transaction):**
+- **Purpose:** Creates a new task in the swarm's Task List and optionally declares initial `depends_on` edges (atomically cycle-checked).
+- **Callers:** `coordinator` or `worker` (when decomposing subtasks).
+- **Idempotency:** Supports `client_request_id` (scope: `("swarm_task_create", swarm_id, client_request_id)`).
+- **`EventType` emitted (same transaction):**
   1. `task.created`
-  2. `task.dep_added` (1 event cho mỗi phần tử duy nhất trong `depends_on`)
+  2. `task.dep_added` (one event per unique entry in `depends_on`)
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `MEMBER_NOT_FOUND`, `TASK_NOT_FOUND`, `TASK_ID_CONFLICT`, `CYCLE_DETECTED`, `SWARM_PAUSED`, `INVALID_STATE_TRANSITION`, `IDEMPOTENCY_CONFLICT`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -1617,28 +1617,28 @@ Mỗi phần tử trong `wake_targets` có đúng 6 trường chuẩn:
 }
 ```
 
-- **Quy tắc nghiệp vụ:** Mọi `task_id` trong `depends_on` phải tồn tại sẵn và không chứa chính `task_id` mới tạo (self-loop trả `CYCLE_DETECTED`).
+- **Business rules:** Every `task_id` in `depends_on` must already exist and must not equal the newly created `task_id` (self-loops return `CYCLE_DETECTED`).
 
 ---
 
 #### Tool 13: `swarm_task_update`
 
-- **Mục đích:** Cập nhật trạng thái, chủ sở hữu (claim/reassign), độ ưu tiên, nội dung hoặc `result_summary` của một task; hỗ trợ optimistic concurrency qua `expected_status` và tự tính danh sách `newly_ready_tasks` khi task chuyển sang `done`.
-- **Ai gọi:** `coordinator`, `worker` (claim & hoàn tất task), `@verifier` (chuyển `in_review` -> `done` hoặc trả về `in_progress`/`blocked`).
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("swarm_task_update", swarm_id, client_request_id)`).
-- **`EventType` phát ra:** `task.updated` (chỉ phát khi thực sự có thay đổi).
+- **Purpose:** Updates status, owner (claim/reassign), priority, description, or `result_summary` of a task; supports optimistic concurrency via `expected_status` and computes `newly_ready_tasks` when a task becomes `done`.
+- **Callers:** `coordinator`, `worker` (claiming & completing tasks), `@verifier` (moving `in_review` -> `done` or returning to `in_progress`/`blocked`).
+- **Idempotency:** Supports `client_request_id` (scope: `("swarm_task_update", swarm_id, client_request_id)`).
+- **`EventType` emitted:** `task.updated` (only emitted when something actually changed).
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `TASK_NOT_FOUND`, `MEMBER_NOT_FOUND`, `INVALID_STATE_TRANSITION`, `SWARM_PAUSED`, `IDEMPOTENCY_CONFLICT`, `INTERNAL_ERROR`.
 
-##### Ma trận chuyển trạng thái `TaskStatus` hợp lệ
+##### Valid `TaskStatus` Transition Matrix
 
-| Từ trạng thái | Được phép chuyển sang | Ghi chú |
+| From Status | Allowed Next Statuses | Notes |
 | --- | --- | --- |
-| `pending` | `in_progress`, `blocked`, `cancelled` | Chuyển `in_progress` yêu cầu mọi `depends_on` đều `done` (trừ khi `force: true`) |
-| `in_progress` | `pending`, `in_review`, `blocked`, `done`, `cancelled` | Trả về `pending` khi unassign / nhả claim |
-| `in_review` | `in_progress`, `blocked`, `done`, `cancelled` | `@verifier` trả về `in_progress` nếu cần sửa |
-| `blocked` | `pending`, `in_progress`, `cancelled` | Mở chặn sau khi gỡ nguyên nhân |
-| `done` | `in_progress` (chỉ khi `force: true`) | Mặc định terminal |
-| `cancelled` | `pending` (chỉ khi `force: true`) | Mặc định terminal |
+| `pending` | `in_progress`, `blocked`, `cancelled` | Entering `in_progress` requires all `depends_on` to be `done` (unless `force: true`) |
+| `in_progress` | `pending`, `in_review`, `blocked`, `done`, `cancelled` | Returning to `pending` unassigns / releases claim |
+| `in_review` | `in_progress`, `blocked`, `done`, `cancelled` | `@verifier` returns to `in_progress` when rework is needed |
+| `blocked` | `pending`, `in_progress`, `cancelled` | Unblocked after resolving the blocker |
+| `done` | `in_progress` (only with `force: true`) | Terminal by default |
+| `cancelled` | `pending` (only with `force: true`) | Terminal by default |
 
 - **Input JSON Schema:**
 
@@ -1685,16 +1685,16 @@ Mỗi phần tử trong `wake_targets` có đúng 6 trường chuẩn:
 }
 ```
 
-- **Quy tắc nghiệp vụ:** Khi `status` chuyển sang `"done"`, `completed_at = now` và server tính các task downstream đang `"pending"` nay đã có toàn bộ `depends_on` ở `"done"` để trả về trong `newly_ready_tasks`.
+- **Business rules:** When `status` transitions to `"done"`, `completed_at = now` and the server returns any downstream `"pending"` tasks whose `depends_on` are now all `"done"` in `newly_ready_tasks`.
 
 ---
 
 #### Tool 14: `swarm_task_list`
 
-- **Mục đích:** Liệt kê task và toàn bộ cạnh phụ thuộc DAG của swarm với bộ lọc linh hoạt theo `statuses`, `owner`, `group_name`, hoặc `only_ready`.
-- **Ai gọi:** Coordinator, Worker, `@verifier`, `@monitor`, MCP App, CLI.
+- **Purpose:** Lists tasks and all DAG dependency edges for a swarm with flexible filtering by `statuses`, `owner`, `group_name`, or `only_ready`.
+- **Callers:** Coordinator, Worker, `@verifier`, `@monitor`, MCP App, CLI.
 - **Idempotency:** Read-only.
-- **`EventType` phát ra:** Không có.
+- **`EventType` emitted:** None.
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `MEMBER_NOT_FOUND`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -1748,10 +1748,10 @@ Mỗi phần tử trong `wake_targets` có đúng 6 trường chuẩn:
 
 #### Tool 15: `swarm_task_dep`
 
-- **Mục đích:** Thêm (`add`) hoặc gỡ (`remove`) cạnh phụ thuộc `task_id` phụ thuộc vào `depends_on_task_id` trong Task DAG, kiểm tra chu trình bằng DFS/Kahn trước khi ghi.
-- **Ai gọi:** `coordinator` (hoặc `worker` khi chia lại phụ thuộc subtask).
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("swarm_task_dep", swarm_id, client_request_id)`). Ngoài ra bản thân `add`/`remove` cạnh trùng/không tồn tại là idempotent (`changed: false`, không phát event trùng).
-- **`EventType` phát ra:** `task.dep_added` (khi `action == "add"` và `changed == true`) hoặc `task.dep_removed` (khi `action == "remove"` và `changed == true`).
+- **Purpose:** Adds (`add`) or removes (`remove`) a dependency edge where `task_id` depends on `depends_on_task_id` in the Task DAG, performing DFS/Kahn cycle detection before writing.
+- **Callers:** `coordinator` (or `worker` when adjusting subtask dependencies).
+- **Idempotency:** Supports `client_request_id` (scope: `("swarm_task_dep", swarm_id, client_request_id)`). In addition, adding an existing edge or removing a missing edge is naturally idempotent (`changed: false`, no duplicate event).
+- **`EventType` emitted:** `task.dep_added` (when `action == "add"` and `changed == true`) or `task.dep_removed` (when `action == "remove"` and `changed == true`).
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `TASK_NOT_FOUND`, `CYCLE_DETECTED`, `SWARM_PAUSED`, `INVALID_STATE_TRANSITION`, `IDEMPOTENCY_CONFLICT`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -1790,16 +1790,16 @@ Mỗi phần tử trong `wake_targets` có đúng 6 trường chuẩn:
 }
 ```
 
-- **Thuật toán chống chu trình:** Trong transaction `IMMEDIATE`, kiểm tra `task_id == depends_on_task_id` (self-loop). Nếu khác, chạy DFS từ `depends_on_task_id` đi ngược theo các cạnh `depends_on`; nếu chạm tới `task_id`, hoàn tác và trả `CYCLE_DETECTED` (`422`) với `details.cycle` là đường đi cụ thể (ví dụ `["tsk_01", "tsk_02", "tsk_03", "tsk_01"]`).
+- **Cycle-prevention algorithm:** Inside an `IMMEDIATE` transaction, reject `task_id == depends_on_task_id` (self-loop). Otherwise, run DFS starting from `depends_on_task_id` traversing backward along `depends_on` edges; if `task_id` is reached, roll back and return `CYCLE_DETECTED` (`422`) with `details.cycle` containing the concrete path (e.g., `["tsk_01", "tsk_02", "tsk_03", "tsk_01"]`).
 
 ---
 
 #### Tool 16: `swarm_task_ready`
 
-- **Mục đích:** Trả về tập biên các task sẵn sàng thực thi (**ready frontier**): `status == "pending"` và toàn bộ `depends_on` đều đã ở trạng thái `"done"`.
-- **Ai gọi:** Coordinator, Worker (tìm task tiếp theo để claim bằng `swarm_task_update` kèm `expected_status: "pending"`).
+- **Purpose:** Returns the ready frontier of executable tasks: `status == "pending"` and all `depends_on` tasks in `"done"`.
+- **Callers:** Coordinator, Worker (finding the next task to claim via `swarm_task_update` with `expected_status: "pending"`).
 - **Idempotency:** Read-only.
-- **`EventType` phát ra:** Không có.
+- **`EventType` emitted:** None.
 - **Error codes:** `INVALID_ARGUMENT`, `SWARM_NOT_FOUND`, `INTERNAL_ERROR`.
 - **Input JSON Schema:**
 
@@ -1832,19 +1832,19 @@ Mỗi phần tử trong `wake_targets` có đúng 6 trường chuẩn:
 }
 ```
 
-- **Thứ tự sắp xếp xác định:** `priority DESC, created_at ASC, task_id ASC`.
+- **Deterministic sort order:** `priority DESC, created_at ASC, task_id ASC`.
 
 ---
 
-### 3.5 Nhóm UI / MCP App (1 tool)
+### 3.5 UI / MCP App Group (1 tool)
 
 #### Tool 17: `swarm_open_ui`
 
-- **Mục đích:** Mở dashboard tương tác `t3-swarm` trực tiếp trong MCP App frame (host hỗ trợ **SEP-1865 `io.modelcontextprotocol/ui`**) thông qua metadata `_meta.ui.resourceUri = "ui://t3-swarm/dashboard"`, đồng thời trả về đường dẫn Preview Panel (`http://127.0.0.1:<port>/swarm/<swarm_id>`) và `inline-html` cho các host chỉ hỗ trợ text/browser.
-- **Ai gọi:** Coordinator (sau khi khởi tạo swarm hoặc khi người dùng yêu cầu xem trực quan), người dùng, hoặc chính MCP App (khi đổi swarm đang focus).
-- **Idempotency:** Read-only (không thay đổi DB, không phát event).
-- **`EventType` phát ra:** Không có.
-- **Tool Descriptor `_meta` (bắt buộc trong `tools/list`):**
+- **Purpose:** Opens the interactive `t3-swarm` dashboard directly inside an MCP App frame (on hosts supporting **SEP-1865 `io.modelcontextprotocol/ui`**) via `_meta.ui.resourceUri = "ui://t3-swarm/dashboard"`, while also returning the Preview Panel URL (`http://127.0.0.1:<port>/swarm/<swarm_id>`) and `inline-html` URL for text/browser-only hosts.
+- **Callers:** Coordinator (after initializing a swarm or when the user asks for a visual view), user, or the MCP App itself (when switching the focused swarm).
+- **Idempotency:** Read-only (no DB writes, no events emitted).
+- **`EventType` emitted:** None.
+- **Tool descriptor `_meta` (required in `tools/list`):**
 
 ```json
 {
@@ -1918,7 +1918,7 @@ Mỗi phần tử trong `wake_targets` có đúng 6 trường chuẩn:
 }
 ```
 
-- **Fallback Text (`content[0].text`) cho host chưa hỗ trợ SEP-1865:**
+- **Fallback text (`content[0].text`) for hosts without SEP-1865 support:**
   ```markdown
   ### t3-swarm Dashboard — <title> (`<swarm_id>`)
   - **Status:** `<status>` | **Members:** <active>/<total> active (<paused_quota> quota-paused) | **Tasks:** <done>/<total> done | **Events:** `seq=<latest_event_seq>`
@@ -1929,11 +1929,11 @@ Mỗi phần tử trong `wake_targets` có đúng 6 trường chuẩn:
 
 ---
 
-## 4. Triển khai MCP Apps (SEP-1865 `io.modelcontextprotocol/ui`) & Resources trong `rmcp`
+## 4. MCP Apps Implementation (SEP-1865 `io.modelcontextprotocol/ui`) & Resources in `rmcp`
 
-### 4.1 Đàm phán Extension `io.modelcontextprotocol/ui`
+### 4.1 Negotiating the `io.modelcontextprotocol/ui` Extension
 
-Trong handshake MCP `initialize`, server khai báo hỗ trợ `tools` và `resources`, đồng thời advertise extension SEP-1865 nếu client cũng hỗ trợ (kiểm tra `capabilities.extensions["io.modelcontextprotocol/ui"]`):
+During the MCP `initialize` handshake, the server advertises `tools` and `resources`, along with the SEP-1865 extension when supported by the client (`capabilities.extensions["io.modelcontextprotocol/ui"]`):
 
 ```json
 {
@@ -1949,12 +1949,12 @@ Trong handshake MCP `initialize`, server khai báo hỗ trợ `tools` và `resou
 }
 ```
 
-- Host **có** `io.modelcontextprotocol/ui` -> render `ui://t3-swarm/dashboard` trong sandboxed `iframe` (`McpAppFrame`) và đẩy kết quả của `swarm_open_ui` qua thông báo JSON-RPC `ui/notifications/tool-result`.
-- Host **không có** `io.modelcontextprotocol/ui` -> hiển thị trực tiếp `content[0].text` (Markdown fallback chứa URL `http://127.0.0.1:<port>/swarm/<swarm_id>` và `/api/v1/swarms/<swarm_id>/inline-html`).
+- Hosts **with** `io.modelcontextprotocol/ui` -> render `ui://t3-swarm/dashboard` inside a sandboxed `iframe` (`McpAppFrame`) and push the result of `swarm_open_ui` via JSON-RPC `ui/notifications/tool-result`.
+- Hosts **without** `io.modelcontextprotocol/ui` -> display `content[0].text` directly (Markdown fallback containing `http://127.0.0.1:<port>/swarm/<swarm_id>` and `/api/v1/swarms/<swarm_id>/inline-html`).
 
-### 4.2 Cấu hình `_meta.ui.csp` cho `ui://t3-swarm/dashboard`
+### 4.2 `_meta.ui.csp` Configuration for `ui://t3-swarm/dashboard`
 
-Do sandbox `iframe` của SEP-1865 mặc định **chặn toàn bộ** network/resource bên ngoài (default-deny), resource `ui://t3-swarm/dashboard` trả về HTML single-file đã nhúng inline JS/CSS qua `rust-embed`, kèm `_meta.ui.csp` chỉ mở đúng loopback origin của daemon hiện tại:
+Because SEP-1865's sandboxed `iframe` is **default-deny** for external network and resource access, `ui://t3-swarm/dashboard` returns a single-file HTML bundle with inline JS/CSS embedded via `rust-embed`, paired with `_meta.ui.csp` opening only the active daemon's loopback origin:
 
 ```json
 {
@@ -1970,19 +1970,19 @@ Do sandbox `iframe` của SEP-1865 mặc định **chặn toàn bộ** network/r
 }
 ```
 
-*(Chú ý: port `4731` được thay động bằng `state.bound_port` thực tế tại runtime — kể cả khi fallback sang ephemeral port. Trường hợp một host chặt chẽ vẫn chặn `ws://127.0.0.1:<port>` dù đã khai báo `connectDomains`, MCP App UI tự động degrade sang cơ chế RPC bridge qua host `postMessage` gọi `tools/call` (`swarm_get`, `swarm_control`, `swarm_post`, `swarm_task_update`) và `resources/read` (`swarm://<swarm_id>/snapshot`).)*
+*(Note: port `4731` is dynamically substituted with the runtime `state.bound_port` — including ephemeral fallback ports. If a strict host still blocks `ws://127.0.0.1:<port>` despite `connectDomains`, the MCP App UI automatically degrades to the host `postMessage` RPC bridge invoking `tools/call` (`swarm_get`, `swarm_control`, `swarm_post`, `swarm_task_update`) and `resources/read` (`swarm://<swarm_id>/snapshot`).)*
 
-### 4.3 Danh sách MCP Resources chuẩn
+### 4.3 Canonical MCP Resources
 
-| URI | Loại | MIME Type | Nội dung |
+| URI | Kind | MIME Type | Contents |
 | --- | --- | --- | --- |
-| `ui://t3-swarm/dashboard` | Resource tĩnh | `text/html;profile=mcp-app` | Single-file Preact dashboard bundle từ `rust-embed` + `_meta.ui.csp` |
-| `swarm://list` | Resource tĩnh | `application/json` | Kết quả JSON `{ swarms, next_cursor: null, total_matching }` (tối đa 100 swarm gần nhất) |
-| `swarm://<swarm_id>/snapshot` | Resource template | `application/json` | Snapshot đầy đủ giống `GET /api/v1/swarms/:id/snapshot` |
+| `ui://t3-swarm/dashboard` | Static resource | `text/html;profile=mcp-app` | Single-file Preact dashboard bundle from `rust-embed` + `_meta.ui.csp` |
+| `swarm://list` | Static resource | `application/json` | JSON payload `{ swarms, next_cursor: null, total_matching }` (up to 100 most recent swarms) |
+| `swarm://<swarm_id>/snapshot` | Resource template | `application/json` | Full snapshot matching `GET /api/v1/swarms/:id/snapshot` |
 
-### 4.4 Mẫu triển khai Rust `rmcp` (`crates/t3-swarm-server/src/mcp.rs`)
+### 4.4 Sample Rust `rmcp` Implementation (`crates/t3-swarm-server/src/mcp.rs`)
 
-> Lưu ý: Tùy phiên bản minor của `rmcp` (`0.16+`), tên helper type (`Meta`, `JsonObject`, `RequestContext<RoleServer>`, `ServerInfo`) giữ nguyên cấu trúc như mẫu chuẩn bên dưới.
+> Note: Depending on the minor version of `rmcp` (`0.16+`), helper types (`Meta`, `JsonObject`, `RequestContext<RoleServer>`, `ServerInfo`) follow the standard structure shown below.
 
 ```rust
 use std::sync::Arc;
@@ -2081,8 +2081,8 @@ impl SwarmMcpServer {
     //        swarm_post, swarm_board_read,
     //        swarm_task_create, swarm_task_update, swarm_task_list,
     //        swarm_task_dep, swarm_task_ready
-    // Mỗi tool ủy quyền thẳng xuống self.state.service.<method>(params).await
-    // và chuyển SwarmError -> domain_err_result(err).
+    // Each tool delegates directly to self.state.service.<method>(params).await
+    // and maps SwarmError -> domain_err_result(err).
 
     #[tool(
         name = "swarm_open_ui",
@@ -2168,8 +2168,8 @@ impl ServerHandler for SwarmMcpServer {
         }
     }
 
-    // Hook list_tools để gắn chính xác _meta.ui.resourceUri lên tool swarm_open_ui
-    // (không phụ thuộc macro #[tool] có hỗ trợ trường _meta hay chưa).
+    // Override list_tools to attach _meta.ui.resourceUri precisely to swarm_open_ui
+    // (independent of whether the #[tool] macro supports the _meta field).
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParam>,
@@ -2329,12 +2329,12 @@ pub fn mount_mcp_router(state: Arc<SwarmAppState>, base_router: Router) -> Route
         LocalSessionManager::default().into(),
         Default::default(),
     );
-    // Auth middleware kiểm tra Authorization: Bearer <token> áp riêng cho /mcp
+    // Auth middleware enforcing Authorization: Bearer <token> scoped to /mcp
     base_router.nest_service("/mcp", mcp_service)
 }
 ```
 
-### 4.5 Chu trình thông điệp Host <-> MCP App (`postMessage` JSON-RPC 2.0)
+### 4.5 Host <-> MCP App Message Flow (`postMessage` JSON-RPC 2.0)
 
 ```mermaid
 sequenceDiagram
@@ -2353,35 +2353,35 @@ sequenceDiagram
     Host-->>Frame: ui/initialize result (hostContext, theme)
     Host->>Frame: ui/notifications/tool-result (structuredContent snapshot)
     Frame->>Daemon: WS /api/v1/swarms/:id/ws?since_seq=<latest_event_seq> (live)
-    Note over Frame,Daemon: Nếu CSP host chặn loopback WS -> Frame fallback gọi host tools/call (swarm_get / swarm_control)
+    Note over Frame,Daemon: If host CSP blocks loopback WS -> Frame falls back to host tools/call (swarm_get / swarm_control)
 ```
 
 ---
-## 5. Hợp đồng HTTP REST API & WebSocket
+## 5. HTTP REST API & WebSocket Contract
 
-### 5.1 Bảo mật Loopback, CORS & Xác thực
+### 5.1 Loopback Security, CORS & Authentication
 
-- **Bind address:** Mặc định chỉ lắng nghe `127.0.0.1:<port>` (không expose ra LAN).
-- **Xác thực theo nhóm endpoint:**
-  1. **`GET /healthz`:** Public loopback (không cần token) để `t3-swarm mcp` và health probe kiểm tra phiên bản.
-  2. **`/mcp` (`POST`/`GET`/`DELETE`):** Bắt buộc header `Authorization: Bearer <token>` khớp `daemon.json.token` (so sánh constant-time).
-  3. **Browser / T3 Preview Panel (`GET /`, `GET /swarm/:swarm_id`):** Không lộ `daemon.json.token` trên URL hay HTML. Khi server trả `index.html`, server cấp cookie `t3_swarm_session=<hmac_session>; HttpOnly; SameSite=Strict; Path=/` và nhúng meta tag `<meta name="t3-swarm-csrf" content="<csrf_nonce>">` vào DOM.
-  4. **`GET /api/v1/swarms/**`, `GET /api/v1/swarms/:id/inline-html`, `WS /api/v1/swarms/:id/ws`:** Chấp nhận **hoặc** `Authorization: Bearer <token>` **hoặc** cookie `t3_swarm_session` hợp lệ. Riêng mutation `POST /api/v1/swarms/:id/control` khi xác thực bằng cookie bắt buộc kèm header `X-T3-Swarm-CSRF: <csrf_nonce>` để chống CSRF từ website khác trên máy.
-- **Kiểm tra `Origin` (DNS Rebinding & CSWSH protection):** Từ chối mọi request HTTP/WS có header `Origin` không thuộc tập `http://127.0.0.1:<port>` hoặc `http://localhost:<port>` với `403 FORBIDDEN`. (Ngoại lệ: request từ `McpAppFrame` với `Origin: null` chỉ được phép khi mang token hợp lệ hoặc query `?app_ticket=<short_lived_signed_ticket>` — hoặc dùng fallback `postMessage` bridge.)
-- **Mọi lỗi REST trả JSON `ErrorEnvelope`** (xem mục 1.2 & 1.3) kèm `Content-Type: application/json; charset=utf-8`.
+- **Bind address:** Listens only on `127.0.0.1:<port>` by default (never exposed to LAN).
+- **Authentication by endpoint group:**
+  1. **`GET /healthz`:** Public loopback (no token required) so `t3-swarm mcp` and health probes can check version.
+  2. **`/mcp` (`POST`/`GET`/`DELETE`):** Requires `Authorization: Bearer <token>` matching `daemon.json.token` (constant-time compare).
+  3. **Browser / T3 Preview Panel (`GET /`, `GET /swarm/:swarm_id`):** Never exposes `daemon.json.token` in URLs or HTML. When serving `index.html`, the server sets cookie `t3_swarm_session=<hmac_session>; HttpOnly; SameSite=Strict; Path=/` and embeds `<meta name="t3-swarm-csrf" content="<csrf_nonce>">` in the DOM.
+  4. **`GET /api/v1/swarms/**`, `GET /api/v1/swarms/:id/inline-html`, `WS /api/v1/swarms/:id/ws`:** Accepts **either** `Authorization: Bearer <token>` **or** a valid `t3_swarm_session` cookie. For cookie-authenticated mutations on `POST /api/v1/swarms/:id/control`, header `X-T3-Swarm-CSRF: <csrf_nonce>` is mandatory to prevent CSRF from other local browser tabs.
+- **`Origin` check (DNS Rebinding & CSWSH protection):** Rejects any HTTP/WS request carrying an `Origin` header outside `http://127.0.0.1:<port>` or `http://localhost:<port>` with `403 FORBIDDEN`. (Exception: `McpAppFrame` requests with `Origin: null` are allowed only with a valid token or `?app_ticket=<short_lived_signed_ticket>`, or via the `postMessage` bridge fallback.)
+- **All REST errors return JSON `ErrorEnvelope`** (see Sections 1.2 & 1.3) with `Content-Type: application/json; charset=utf-8`.
 
 ---
 
-### 5.2 Bảng tổng hợp & Chi tiết 10 HTTP/WebSocket Routes
+### 5.2 Summary & Details of All 10 HTTP/WebSocket Routes
 
-Toàn bộ route khớp chính xác [`00-conventions.md`](./00-conventions.md):
+All routes match [`00-conventions.md`](./00-conventions.md) verbatim:
 
 #### Route 1: `POST / GET / DELETE /mcp`
-- Streamable HTTP MCP endpoint (`rmcp::transport::streamable_http_server::StreamableHttpService`). Phục vụ 17 MCP tools, `ui://t3-swarm/dashboard`, `swarm://list`, và `swarm://<swarm_id>/snapshot`.
+- Streamable HTTP MCP endpoint (`rmcp::transport::streamable_http_server::StreamableHttpService`). Serves all 17 MCP tools, `ui://t3-swarm/dashboard`, `swarm://list`, and `swarm://<swarm_id>/snapshot`.
 
-#### Route 2: `GET /` và Route 3: `GET /swarm/:swarm_id`
-- Phục vụ SPA từ `rust-embed` (`ui/dist/index.html`) kèm `Cache-Control: no-store`, cookie `t3_swarm_session`, và thẻ `<meta name="t3-swarm-csrf" content="...">`.
-- `GET /` mở danh sách swarms / tự chọn swarm cập nhật gần nhất; `GET /swarm/:swarm_id` mở thẳng swarm tương ứng (hỗ trợ query `?tab=board|roster|tasks|graph&seq=<n>`).
+#### Route 2: `GET /` and Route 3: `GET /swarm/:swarm_id`
+- Serves the SPA from `rust-embed` (`ui/dist/index.html`) with `Cache-Control: no-store`, cookie `t3_swarm_session`, and `<meta name="t3-swarm-csrf" content="...">`.
+- `GET /` shows the swarm list / auto-selects the most recently updated swarm; `GET /swarm/:swarm_id` opens that swarm directly (supports `?tab=board|roster|tasks|graph&seq=<n>`).
 
 #### Route 4: `GET /healthz`
 - **HTTP Status:** `200 OK`
@@ -2402,12 +2402,12 @@ Toàn bộ route khớp chính xác [`00-conventions.md`](./00-conventions.md):
 
 #### Route 5: `GET /api/v1/swarms`
 - **Query Params:**
-  - `status` (optional, lặp lại hoặc phân tách dấu phẩy, ví dụ `?status=active,paused`)
+  - `status` (optional, repeated or comma-separated, e.g., `?status=active,paused`)
   - `repo_root` (optional)
-  - `limit` (`1..=100`, mặc định `20`)
+  - `limit` (`1..=100`, default `20`)
   - `cursor` (optional base64url keyset cursor)
 - **HTTP Status:** `200 OK` | `400 INVALID_ARGUMENT` | `401 UNAUTHORIZED`
-- **Response Schema:** Giống output của tool `swarm_list` (`swarms` là mảng `$defs/SwarmSummary`):
+- **Response Schema:** Identical to `swarm_list` output (`swarms` is an array of `$defs/SwarmSummary`):
 ```json
 {
   "type": "object",
@@ -2423,8 +2423,8 @@ Toàn bộ route khớp chính xác [`00-conventions.md`](./00-conventions.md):
 
 #### Route 6: `GET /api/v1/swarms/:id/snapshot`
 - **Query Params:**
-  - `include_killed` (`boolean`, mặc định `true`)
-  - `posts_limit` (`0..=2000`, mặc định `500`; `0` để không trả bài)
+  - `include_killed` (`boolean`, default `true`)
+  - `posts_limit` (`0..=2000`, default `500`; `0` omits posts)
 - **HTTP Status:** `200 OK` | `401 UNAUTHORIZED` | `404 SWARM_NOT_FOUND`
 - **Response Schema:**
 ```json
@@ -2442,9 +2442,9 @@ Toàn bộ route khớp chính xác [`00-conventions.md`](./00-conventions.md):
 
 #### Route 7: `GET /api/v1/swarms/:id/events?since_seq=<n>`
 - **Query Params:**
-  - `since_seq` (`integer >= 0`, mặc định `0`): trả về các event có `event_seq > since_seq`.
-  - `to_seq` (optional `integer >= since_seq`): chặn trên phục vụ replay window.
-  - `limit` (`1..=2000`, mặc định `500`).
+  - `since_seq` (`integer >= 0`, default `0`): returns events with `event_seq > since_seq`.
+  - `to_seq` (optional `integer >= since_seq`): upper bound for replay windows.
+  - `limit` (`1..=2000`, default `500`).
 - **HTTP Status:** `200 OK` | `400 EVENT_SEQ_OUT_OF_RANGE` | `401 UNAUTHORIZED` | `404 SWARM_NOT_FOUND`
 - **Response Schema:**
 ```json
@@ -2472,14 +2472,14 @@ Toàn bộ route khớp chính xác [`00-conventions.md`](./00-conventions.md):
   "has_more": true
 }
 ```
-*(Full payload schema cho tất cả 17 event xem mục 6.)*
+*(See Section 6 for full payload schemas of all 17 events.)*
 
 #### Route 8: `POST /api/v1/swarms/:id/control`
-- **Mục đích:** Điểm vào duy nhất cho mọi hành động điều khiển từ người dùng trên Dashboard UI / Preview Panel / CLI: `pause`, `resume`, `close`, `user_post`, `kill_member`, `switch_model`.
+- **Purpose:** Single entrypoint for all user-initiated control actions from the Dashboard UI / Preview Panel / CLI: `pause`, `resume`, `close`, `user_post`, `kill_member`, `switch_model`.
 - **Headers:** `Content-Type: application/json`, plus (`Authorization: Bearer <token>` OR cookie `t3_swarm_session` + `X-T3-Swarm-CSRF`).
-- **Idempotency:** Hỗ trợ `client_request_id` (scope: `("http_control", swarm_id, client_request_id)`).
+- **Idempotency:** Supports `client_request_id` (scope: `("http_control", swarm_id, client_request_id)`).
 - **HTTP Status:** `200 OK` | `400 INVALID_ARGUMENT` | `401 UNAUTHORIZED` | `403 FORBIDDEN` | `404 SWARM_NOT_FOUND` / `MEMBER_NOT_FOUND` | `409 INVALID_STATE_TRANSITION` / `IDEMPOTENCY_CONFLICT` | `500 INTERNAL_ERROR`
-- **Request Body JSON Schema (discriminated union theo `action`):**
+- **Request Body JSON Schema (discriminated union by `action`):**
 
 ```json
 {
@@ -2583,36 +2583,36 @@ Toàn bộ route khớp chính xác [`00-conventions.md`](./00-conventions.md):
 ```
 
 #### Route 9: `GET /api/v1/swarms/:id/inline-html`
-- **Mục đích:** Xuất file HTML tĩnh tự chứa (self-contained, inline CSS + SVG diagram của topology & DAG + bảng board/tasks, **không** chứa external script hay network call) tương thích trực tiếp với tool `html_render` / `html_preview` của T3 Code.
+- **Purpose:** Exports a self-contained static HTML snapshot (inline CSS + SVG topology & DAG diagrams + board/tasks tables, **no** external scripts or network calls) directly compatible with T3 Code's `html_render` / `html_preview` tools.
 - **Query Params:**
-  - `seq` (optional `integer >= 0`): dựng snapshot tại đúng `event_seq` chỉ định (phục vụ nhúng ảnh tĩnh một mốc replay).
-  - `theme` (`dark` | `light`, mặc định `dark`).
+  - `seq` (optional `integer >= 0`): renders snapshot at the specified `event_seq` (for embedding a static replay checkpoint).
+  - `theme` (`dark` | `light`, default `dark`).
 - **Response Headers:** `Content-Type: text/html; charset=utf-8`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:;`, `Cache-Control: no-store`.
 - **HTTP Status:** `200 OK` | `400 EVENT_SEQ_OUT_OF_RANGE` | `401 UNAUTHORIZED` | `404 SWARM_NOT_FOUND`
 
 #### Route 10: `WS /api/v1/swarms/:id/ws?since_seq=<n>`
-- Đặc tả chi tiết tại mục 5.3.
+- Specified in detail in Section 5.3.
 
 ---
 
-### 5.3 Đặc tả WebSocket Realtime Stream (`WS /api/v1/swarms/:id/ws?since_seq=<n>`)
+### 5.3 WebSocket Realtime Stream Specification (`WS /api/v1/swarms/:id/ws?since_seq=<n>`)
 
-#### Thuật toán Subscribe-Before-Query (chống mất/lặp event lúc kết nối)
-1. Xác thực bearer token hoặc session cookie + kiểm tra `Origin`.
-2. Kiểm tra `swarm_id` tồn tại và `since_seq >= 0` (nếu sai trả HTTP `404` / `400` trước khi upgrade).
-3. Đăng ký `rx = broadcast_tx.subscribe()` **TRƯỚC KHI** truy vấn SQLite.
-4. Truy vấn toàn bộ event lịch sử từ SQLite với `WHERE swarm_id = ? AND event_seq > since_seq ORDER BY event_seq ASC LIMIT 2000`.
-5. Gửi frame `hello`, tiếp theo lần lượt gửi các event lịch sử (nếu còn `> 2000`, lặp phân trang tới hết), đánh dấu `synced_seq = max_sent_seq`, rồi gửi `catchup_complete`.
-6. Chuyển sang vòng lặp live đọc từ `rx`:
-   - Bỏ qua mọi event có `event_seq <= synced_seq` (dedup vùng chồng lấp).
-   - Nếu nhận được `event.event_seq > synced_seq + 1` (phát hiện hổng chuỗi) -> gửi `resync_required` với `{ expected_seq: synced_seq + 1, actual_seq: event.event_seq }` và client gọi `GET /api/v1/swarms/:id/events?since_seq=<synced_seq>`.
-   - Nếu `rx.recv()` trả `RecvError::Lagged(dropped)` -> gửi `resync_required` với `{ expected_seq: synced_seq + 1, dropped_count: dropped }`.
+#### Subscribe-Before-Query Algorithm (prevents lost/duplicate events on connect)
+1. Authenticate bearer token or session cookie + validate `Origin`.
+2. Verify `swarm_id` exists and `since_seq >= 0` (return HTTP `404` / `400` before upgrade if invalid).
+3. Subscribe `rx = broadcast_tx.subscribe()` **BEFORE** querying SQLite.
+4. Query historical events from SQLite with `WHERE swarm_id = ? AND event_seq > since_seq ORDER BY event_seq ASC LIMIT 2000`.
+5. Send `hello`, then stream historical events (paginating until exhausted if `> 2000`), set `synced_seq = max_sent_seq`, then send `catchup_complete`.
+6. Transition into the live loop reading from `rx`:
+   - Ignore any event with `event_seq <= synced_seq` (deduplicates the overlap window).
+   - If `event.event_seq > synced_seq + 1` (sequence gap detected) -> emit `resync_required` with `{ expected_seq: synced_seq + 1, actual_seq: event.event_seq }` so the client calls `GET /api/v1/swarms/:id/events?since_seq=<synced_seq>`.
+   - If `rx.recv()` returns `RecvError::Lagged(dropped)` -> emit `resync_required` with `{ expected_seq: synced_seq + 1, dropped_count: dropped }`.
 
 #### Heartbeat & Ping/Pong
-- **Server -> Client (mỗi `25s`):** Gửi RFC 6455 `Ping` frame. Nếu sau `10s` không nhận `Pong` (hoặc bất kỳ app frame nào), server đóng kết nối với close code `4008` (`HeartbeatTimeout`).
-- **App-level JSON Ping/Pong:** Client (đặc biệt trong webview/iframe không can thiệp được control frame RFC 6455) gửi `{ "type": "ping", "ts": 1766935800000 }`, server trả ngay `{ "type": "pong", "ts": 1766935800000, "latest_event_seq": 42 }`.
+- **Server -> Client (every `25s`):** Sends an RFC 6455 `Ping` frame. If no `Pong` (or app frame) arrives within `10s`, closes the connection with close code `4008` (`HeartbeatTimeout`).
+- **App-level JSON Ping/Pong:** Clients (especially inside webviews/iframes without control-frame access) send `{ "type": "ping", "ts": 1766935800000 }`, and the server replies immediately with `{ "type": "pong", "ts": 1766935800000, "latest_event_seq": 42 }`.
 
-#### Định dạng Wire Frame (TypeScript)
+#### Wire Frame Definitions (TypeScript)
 
 ```ts
 export interface WsHelloFrame {
@@ -2626,7 +2626,7 @@ export interface WsHelloFrame {
 
 export interface WsEventFrame {
   type: "event";
-  event: SwarmEvent; // EventEnvelope<Payload> — xem mục 6
+  event: SwarmEvent; // EventEnvelope<Payload> — see Section 6
 }
 
 export interface WsCatchupCompleteFrame {
@@ -2669,29 +2669,29 @@ export type WsClientFrame =
   | { type: "ack"; last_event_seq: number };
 ```
 
-#### Chiến lược Reconnect phía Client
-- Lưu `last_seen_event_seq` tăng dần (monotonic, chỉ nhận event có `event_seq == last_seen_event_seq + 1`).
-- Khi đứt kết nối, backoff mũ kèm jitter: `500ms -> 1s -> 2s -> 4s -> 8s -> 15s (max)`, mở lại `WS /api/v1/swarms/:id/ws?since_seq=<last_seen_event_seq>`.
-- Nếu nhận `resync_required` hoặc bị gap bất kỳ, client pause áp dụng live buffer, gọi `GET /api/v1/swarms/:id/events?since_seq=<last_seen_event_seq>` lặp tới `has_more: false`, sau đó xả tiếp buffer.
+#### Client Reconnect Strategy
+- Track monotonically increasing `last_seen_event_seq` (accept only `event_seq == last_seen_event_seq + 1`).
+- On disconnect, apply exponential backoff with jitter: `500ms -> 1s -> 2s -> 4s -> 8s -> 15s (max)`, reconnecting to `WS /api/v1/swarms/:id/ws?since_seq=<last_seen_event_seq>`.
+- On `resync_required` or any sequence gap, pause applying the live buffer, paginate `GET /api/v1/swarms/:id/events?since_seq=<last_seen_event_seq>` until `has_more: false`, then drain the buffer.
 
-#### Bảng WebSocket Close Codes
-| Code | Tên | Ý nghĩa | Client nên reconnect? |
+#### WebSocket Close Codes Table
+| Code | Name | Meaning | Client Should Reconnect? |
 | :---: | --- | --- | :---: |
-| `1000` | Normal Closure | Client tự đóng khi đổi tab/swarm | Không |
-| `1001` | Going Away | Daemon đang shutdown/restart | Có (backoff) |
-| `4000` | `InvalidMessage` | Client gửi JSON không hợp lệ | Không |
-| `4001` | `Unauthorized` | Token/session hết hạn hoặc thiếu | Tải lại session rồi retry |
-| `4004` | `SwarmNotFound` | Swarm không tồn tại | Không |
-| `4008` | `HeartbeatTimeout` | Quá `10s` không phản hồi ping | Có |
-| `4009` | `SlowConsumer` | Bộ đệm `broadcast` tràn liên tiếp | Có (catch-up qua REST trước) |
+| `1000` | Normal Closure | Client closed cleanly on tab/swarm switch | No |
+| `1001` | Going Away | Daemon shutting down / restarting | Yes (backoff) |
+| `4000` | `InvalidMessage` | Client sent invalid JSON | No |
+| `4001` | `Unauthorized` | Missing or expired token/session | Refresh session then retry |
+| `4004` | `SwarmNotFound` | Swarm does not exist | No |
+| `4008` | `HeartbeatTimeout` | No ping response within `10s` | Yes |
+| `4009` | `SlowConsumer` | `broadcast` buffer overflowed repeatedly | Yes (catch up via REST first) |
 
 ---
 
-## 6. Full JSON Wire Schema cho TẤT CẢ 17 `EventType` (Deterministic Graph Replay)
+## 6. Full JSON Wire Schema for ALL 17 `EventType` Values (Deterministic Graph Replay)
 
-### 6.1 Khung `EventEnvelope` chuẩn & Bất biến Replay
+### 6.1 Standard `EventEnvelope` & Replay Invariants
 
-Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /events` / `WS /ws` đều có khung ngoài bất biến:
+Every event persisted in SQLite `events` and delivered over `GET /events` or `WS /ws` shares this immutable outer envelope:
 
 ```json
 {
@@ -2718,18 +2718,18 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
 }
 ```
 
-**Bất biến Deterministic Graph Replay:**
-1. `event_seq` tăng đơn điệu chặt (`1, 2, 3, ...`) trên mỗi swarm — là **đồng hồ chuẩn duy nhất** (không bao giờ sắp xếp replay theo `occurred_at`).
-2. `reduce(empty_state, events[1..=k]) == snapshot_at(k)` với mọi `k` (kết quả trên UI, `inline-html?seq=k`, và backend luôn giống hệt nhau từng bit logic).
-3. Mọi event đột biến trạng thái (`swarm.updated`, `member.updated`, `member.state_changed`, `member.model_switched`, `task.updated`) mang đủ cả `previous` lẫn `patch` (hoặc snapshot bản ghi) để frontend có thể tua **tới hoặc lùi** (scrubbing `k -> k-1` và `k -> k+1`) ở độ phức tạp `O(1)` mỗi bước mà không cần dựng lại từ đầu.
+**Deterministic Graph Replay invariants:**
+1. `event_seq` strictly increases monotonically (`1, 2, 3, ...`) per swarm — it is the **sole authoritative clock** (never order replay by `occurred_at`).
+2. `reduce(empty_state, events[1..=k]) == snapshot_at(k)` for every `k` (the UI, `inline-html?seq=k`, and backend produce logically identical results).
+3. Every state-mutating event (`swarm.updated`, `member.updated`, `member.state_changed`, `member.model_switched`, `task.updated`) carries both `previous` and `patch` (or a record snapshot) so the frontend can scrub **forward or backward** (`k -> k-1` and `k -> k+1`) in `O(1)` per step without rebuilding from scratch.
 
 ---
 
-### 6.2 Payload Schema & Ví dụ JSON cho từng trong 17 `EventType`
+### 6.2 Payload Schema & JSON Examples for Each of the 17 `EventType` Values
 
 #### 1. `swarm.created`
-- **Phát ra từ:** `swarm_init`
-- **Reducer effect:** Khởi tạo `state.swarm` từ `payload.swarm`, đặt `latest_event_seq = event_seq`.
+- **Emitted by:** `swarm_init`
+- **Reducer effect:** Initializes `state.swarm` from `payload.swarm`, sets `latest_event_seq = event_seq`.
 - **Payload Schema:**
   ```json
   {
@@ -2739,7 +2739,7 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     "properties": { "swarm": { "$ref": "#/$defs/SwarmDetail" } }
   }
   ```
-- **Ví dụ:**
+- **Example:**
   ```json
   {
     "event_seq": 1,
@@ -2777,8 +2777,8 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
   ```
 
 #### 2. `swarm.updated`
-- **Phát ra từ:** `swarm_update`
-- **Reducer effect:** Áp dụng `payload.patch` (forward) hoặc `payload.previous` (backward) lên `state.swarm`.
+- **Emitted by:** `swarm_update`
+- **Reducer effect:** Applies `payload.patch` (forward) or `payload.previous` (backward) to `state.swarm`.
 - **Payload Schema:**
   ```json
   {
@@ -2792,7 +2792,7 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:**
+- **Example:**
   ```json
   {
     "changed_fields": ["config", "title"],
@@ -2802,8 +2802,8 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
   ```
 
 #### 3. `swarm.paused`
-- **Phát ra từ:** `swarm_control(action="pause")`, `POST /control(action="pause")`
-- **Reducer effect:** Chuyển `state.swarm.status` -> `"paused"` (backward -> `previous_status`).
+- **Emitted by:** `swarm_control(action="pause")`, `POST /control(action="pause")`
+- **Reducer effect:** Sets `state.swarm.status` -> `"paused"` (backward -> `previous_status`).
 - **Payload Schema:**
   ```json
   {
@@ -2816,11 +2816,11 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:** `{ "previous_status": "active", "reason": "Waiting for user approval on schema contract." }`
+- **Example:** `{ "previous_status": "active", "reason": "Waiting for user approval on schema contract." }`
 
 #### 4. `swarm.resumed`
-- **Phát ra từ:** `swarm_control(action="resume")`, `POST /control(action="resume")`
-- **Reducer effect:** Chuyển `state.swarm.status` -> `"active"` (backward -> `"paused"`).
+- **Emitted by:** `swarm_control(action="resume")`, `POST /control(action="resume")`
+- **Reducer effect:** Sets `state.swarm.status` -> `"active"` (backward -> `"paused"`).
 - **Payload Schema:**
   ```json
   {
@@ -2834,11 +2834,11 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:** `{ "previous_status": "paused", "reason": "Contract approved, resume shards.", "reset_bounce_pairs": 1 }`
+- **Example:** `{ "previous_status": "paused", "reason": "Contract approved, resume shards.", "reset_bounce_pairs": 1 }`
 
 #### 5. `swarm.closed`
-- **Phát ra từ:** `swarm_control(action="close")`, `POST /control(action="close")`
-- **Reducer effect:** Đặt `state.swarm.status = final_status` (`"closed"` hoặc `"completed"`), `closed_at = occurred_at`.
+- **Emitted by:** `swarm_control(action="close")`, `POST /control(action="close")`
+- **Reducer effect:** Sets `state.swarm.status = final_status` (`"closed"` or `"completed"`), `closed_at = occurred_at`.
 - **Payload Schema:**
   ```json
   {
@@ -2853,11 +2853,11 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:** `{ "previous_status": "active", "final_status": "completed", "reason": "All specs verified.", "killed_member_ids": ["mem_01jfk8y22aaa", "mem_01jfk8y22bbb"] }`
+- **Example:** `{ "previous_status": "active", "final_status": "completed", "reason": "All specs verified.", "killed_member_ids": ["mem_01jfk8y22aaa", "mem_01jfk8y22bbb"] }`
 
 #### 6. `member.added`
-- **Phát ra từ:** `swarm_init` (cho `coordinator`), `swarm_add_member`
-- **Reducer effect:** Chèn `payload.member` vào `state.members[member_id]` (vẽ node mới trên Graph Visualize; backward -> xóa node).
+- **Emitted by:** `swarm_init` (for `coordinator`), `swarm_add_member`
+- **Reducer effect:** Inserts `payload.member` into `state.members[member_id]` (renders a new node on Graph Visualize; backward -> removes node).
 - **Payload Schema:**
   ```json
   {
@@ -2871,7 +2871,7 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:**
+- **Example:**
   ```json
   {
     "member": {
@@ -2902,8 +2902,8 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
   ```
 
 #### 7. `member.updated`
-- **Phát ra từ:** `swarm_update_member` (khi thay đổi các trường metadata/workspace/thread ngoài `state` và `provider`/`model`).
-- **Reducer effect:** Merge `payload.patch` (forward) hoặc `payload.previous` (backward) vào `state.members[member_id]`.
+- **Emitted by:** `swarm_update_member` (when metadata/workspace/thread fields other than `state` and `provider`/`model` change).
+- **Reducer effect:** Merges `payload.patch` (forward) or `payload.previous` (backward) into `state.members[member_id]`.
 - **Payload Schema:**
   ```json
   {
@@ -2919,7 +2919,7 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:**
+- **Example:**
   ```json
   {
     "member_id": "mem_01jfk8y22bbb",
@@ -2931,8 +2931,8 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
   ```
 
 #### 8. `member.state_changed`
-- **Phát ra từ:** `swarm_update_member`, `POST /control(action="switch_model", resume_from_quota=true)`
-- **Reducer effect:** Cập nhật `state.members[member_id].state = next_state` (backward -> `previous_state`).
+- **Emitted by:** `swarm_update_member`, `POST /control(action="switch_model", resume_from_quota=true)`
+- **Reducer effect:** Updates `state.members[member_id].state = next_state` (backward -> `previous_state`).
 - **Payload Schema:**
   ```json
   {
@@ -2948,11 +2948,11 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:** `{ "member_id": "mem_01jfk8y22ccc", "name": "worker-1", "previous_state": "active", "next_state": "paused_quota", "reason": "HTTP 429 rate limit exhausted." }`
+- **Example:** `{ "member_id": "mem_01jfk8y22ccc", "name": "worker-1", "previous_state": "active", "next_state": "paused_quota", "reason": "HTTP 429 rate limit exhausted." }`
 
 #### 9. `member.model_switched`
-- **Phát ra từ:** `swarm_update_member`, `POST /control(action="switch_model")`
-- **Reducer effect:** Cập nhật `provider` & `model` của `state.members[member_id]` (vẽ badge đổi model trên timeline/node).
+- **Emitted by:** `swarm_update_member`, `POST /control(action="switch_model")`
+- **Reducer effect:** Updates `provider` & `model` on `state.members[member_id]` (renders a model-switch badge on the timeline/node).
 - **Payload Schema:**
   ```json
   {
@@ -2970,7 +2970,7 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:**
+- **Example:**
   ```json
   {
     "member_id": "mem_01jfk8y22ccc",
@@ -2984,8 +2984,8 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
   ```
 
 #### 10. `member.killed`
-- **Phát ra từ:** `swarm_kill_member`, `swarm_control(action="close")`, `POST /control(action="kill_member"|"close")`
-- **Reducer effect:** Đặt `state.members[member_id].state = "killed"`, `killed_at = occurred_at` (backward -> `previous_state`, `killed_at = null`).
+- **Emitted by:** `swarm_kill_member`, `swarm_control(action="close")`, `POST /control(action="kill_member"|"close")`
+- **Reducer effect:** Sets `state.members[member_id].state = "killed"`, `killed_at = occurred_at` (backward -> `previous_state`, `killed_at = null`).
 - **Payload Schema:**
   ```json
   {
@@ -3001,11 +3001,11 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:** `{ "member_id": "mem_01jfk8y22ddd", "name": "worker-2", "previous_state": "waiting", "reason": "Shard completed.", "released_task_ids": [] }`
+- **Example:** `{ "member_id": "mem_01jfk8y22ddd", "name": "worker-2", "previous_state": "waiting", "reason": "Shard completed.", "released_task_ids": [] }`
 
 #### 11. `board.posted`
-- **Phát ra từ:** `swarm_init` (nếu có `initial_brief`), `swarm_add_member` (auto-brief), `swarm_post`, `swarm_control`, `swarm_kill_member`, `POST /control(action="user_post")`, và auto-alert hệ thống.
-- **Reducer effect:** Thêm `payload.post` vào `state.posts`, tạo animation message pulse trên cạnh `author -> target` của Graph Replay (backward -> pop bài theo `post_seq`).
+- **Emitted by:** `swarm_init` (if `initial_brief` is set), `swarm_add_member` (auto-brief), `swarm_post`, `swarm_control`, `swarm_kill_member`, `POST /control(action="user_post")`, and system auto-alerts.
+- **Reducer effect:** Appends `payload.post` to `state.posts` and triggers a message-pulse animation on each `author -> target` edge in Graph Replay (backward -> pops post by `post_seq`).
 - **Payload Schema:**
   ```json
   {
@@ -3019,7 +3019,7 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:**
+- **Example:**
   ```json
   {
     "post": {
@@ -3044,8 +3044,8 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
   ```
 
 #### 12. `task.created`
-- **Phát ra từ:** `swarm_task_create`, `swarm_add_member` (sharded `tasks` khi `auto_create_tasks: true`)
-- **Reducer effect:** Chèn `payload.task` vào `state.tasks[task_id]` (backward -> xóa task).
+- **Emitted by:** `swarm_task_create`, `swarm_add_member` (sharded `tasks` with `auto_create_tasks: true`)
+- **Reducer effect:** Inserts `payload.task` into `state.tasks[task_id]` (backward -> removes task).
 - **Payload Schema:**
   ```json
   {
@@ -3055,7 +3055,7 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     "properties": { "task": { "$ref": "#/$defs/TaskRecord" } }
   }
   ```
-- **Ví dụ:**
+- **Example:**
   ```json
   {
     "task": {
@@ -3081,8 +3081,8 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
   ```
 
 #### 13. `task.updated`
-- **Phát ra từ:** `swarm_task_update`, `swarm_add_member` (khi gán owner cho task sẵn có), `swarm_kill_member` (khi giải phóng task)
-- **Reducer effect:** Áp dụng `payload.patch` (forward) hoặc `payload.previous` (backward) lên `state.tasks[task_id]` và tính lại `is_ready` / `blocked_by` của các task downstream.
+- **Emitted by:** `swarm_task_update`, `swarm_add_member` (when assigning owner to an existing task), `swarm_kill_member` (when releasing tasks)
+- **Reducer effect:** Applies `payload.patch` (forward) or `payload.previous` (backward) to `state.tasks[task_id]` and recomputes `is_ready` / `blocked_by` for downstream tasks.
 - **Payload Schema:**
   ```json
   {
@@ -3098,7 +3098,7 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:**
+- **Example:**
   ```json
   {
     "task_id": "tsk_02",
@@ -3110,8 +3110,8 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
   ```
 
 #### 14. `task.dep_added`
-- **Phát ra từ:** `swarm_task_create` (khi có `depends_on`), `swarm_task_dep(action="add")`
-- **Reducer effect:** Thêm cạnh `(task_id, depends_on_task_id)` vào `state.dependencies` và cập nhật `depends_on`/`is_ready` (backward -> gỡ cạnh).
+- **Emitted by:** `swarm_task_create` (when `depends_on` is supplied), `swarm_task_dep(action="add")`
+- **Reducer effect:** Adds edge `(task_id, depends_on_task_id)` to `state.dependencies` and updates `depends_on`/`is_ready` (backward -> removes edge).
 - **Payload Schema:**
   ```json
   {
@@ -3124,11 +3124,11 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:** `{ "task_id": "tsk_05", "depends_on_task_id": "tsk_02" }`
+- **Example:** `{ "task_id": "tsk_05", "depends_on_task_id": "tsk_02" }`
 
 #### 15. `task.dep_removed`
-- **Phát ra từ:** `swarm_task_dep(action="remove")`
-- **Reducer effect:** Gỡ cạnh `(task_id, depends_on_task_id)` khỏi `state.dependencies` và tính lại `is_ready` (backward -> thêm lại cạnh).
+- **Emitted by:** `swarm_task_dep(action="remove")`
+- **Reducer effect:** Removes edge `(task_id, depends_on_task_id)` from `state.dependencies` and recomputes `is_ready` (backward -> re-adds edge).
 - **Payload Schema:**
   ```json
   {
@@ -3141,11 +3141,11 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:** `{ "task_id": "tsk_05", "depends_on_task_id": "tsk_02" }`
+- **Example:** `{ "task_id": "tsk_05", "depends_on_task_id": "tsk_02" }`
 
 #### 16. `monitor.nudged`
-- **Phát ra từ:** `@monitor` watchdog (`tokio` interval trong `t3-swarm-server`) hoặc `swarm_control(action="nudge")`
-- **Reducer effect:** Ghi nhận dấu hiệu pulse màu vàng trên node `target_member_id` và thêm entry vào event timeline (không thay đổi state CRUD).
+- **Emitted by:** `@monitor` watchdog (`tokio` interval in `t3-swarm-server`) or `swarm_control(action="nudge")`
+- **Reducer effect:** Triggers an amber pulse indicator on node `target_member_id` and appends an entry to the event timeline (no CRUD state change).
 - **Payload Schema:**
   ```json
   {
@@ -3162,11 +3162,11 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:** `{ "target_member_id": "mem_01jfk8y22bbb", "target_name": "spec-2", "trigger": "stale_timeout", "idle_secs": 210, "unread_count": 2, "reason": "No activity for 210s while state=active." }`
+- **Example:** `{ "target_member_id": "mem_01jfk8y22bbb", "target_name": "spec-2", "trigger": "stale_timeout", "idle_secs": 210, "unread_count": 2, "reason": "No activity for 210s while state=active." }`
 
 #### 17. `budget.exceeded`
-- **Phát ra từ:** Anti-ping-pong guard trong `swarm_post`
-- **Reducer effect:** Tăng `state.budget_alerts_count`, tô cảnh báo đỏ trên cạnh nối cặp `pair` trong Graph Replay, liên kết với `alert_post_seq` để người dùng nhảy nhanh tới bài cảnh báo trên Board.
+- **Emitted by:** Anti-ping-pong guard inside `swarm_post`
+- **Reducer effect:** Increments `state.budget_alerts_count`, highlights the edge connecting `pair` in red in Graph Replay, and links to `alert_post_seq` so users can jump straight to the alert on the Board.
 - **Payload Schema:**
   ```json
   {
@@ -3201,7 +3201,7 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
     }
   }
   ```
-- **Ví dụ:**
+- **Example:**
   ```json
   {
     "pair": ["verifier-1", "worker-1"],
@@ -3218,7 +3218,7 @@ Mỗi sự kiện ghi vào bảng `events` của SQLite và phát qua `GET /even
 
 ---
 
-### 6.3 Kiểu Discriminated Union sẵn dùng (TypeScript & Rust)
+### 6.3 Ready-to-Use Discriminated Union Types (TypeScript & Rust)
 
 #### TypeScript (`ui/src/types/events.ts`)
 
@@ -3399,37 +3399,37 @@ pub enum EventBody {
 
 ---
 
-## 7. Ma trận đối chiếu chuẩn hóa (Conformance Matrix)
+## 7. Conformance Matrix
 
-### 7.1 Toàn bộ 17 MCP Tools
+### 7.1 All 17 MCP Tools
 
-| # | Nhóm | Tool | Idempotent (`client_request_id`) | `EventType` phát ra | Người gọi chính |
+| # | Group | Tool | Idempotent (`client_request_id`) | `EventType` Emitted | Primary Callers |
 | :---: | --- | --- | :---: | --- | --- |
-| 1 | Lifecycle | `swarm_init` | Có | `swarm.created`, `member.added`, optional `board.posted` | Coordinator, CLI |
-| 2 | Lifecycle | `swarm_update` | Có | `swarm.updated` | Coordinator |
+| 1 | Lifecycle | `swarm_init` | Yes | `swarm.created`, `member.added`, optional `board.posted` | Coordinator, CLI |
+| 2 | Lifecycle | `swarm_update` | Yes | `swarm.updated` | Coordinator |
 | 3 | Lifecycle | `swarm_get` | Read-only | — | All, UI, CLI |
 | 4 | Lifecycle | `swarm_list` | Read-only | — | Coordinator, UI, CLI |
-| 5 | Lifecycle | `swarm_control` | Có | `swarm.paused` / `swarm.resumed` / `member.killed` + `swarm.closed` / `monitor.nudged`, optional `board.posted` | Coordinator, Monitor (`nudge`), UI/CLI |
-| 6 | Members | `swarm_add_member` | Có | `member.added`, optional `task.created`/`task.updated`, optional `board.posted` | Coordinator |
-| 7 | Members | `swarm_update_member` | Có | `member.model_switched`, `member.state_changed`, `member.updated` | Coordinator, Member, Monitor, UI |
-| 8 | Members | `swarm_kill_member` | Có | `member.killed`, optional `task.updated`, optional `board.posted` | Coordinator, UI |
+| 5 | Lifecycle | `swarm_control` | Yes | `swarm.paused` / `swarm.resumed` / `member.killed` + `swarm.closed` / `monitor.nudged`, optional `board.posted` | Coordinator, Monitor (`nudge`), UI/CLI |
+| 6 | Members | `swarm_add_member` | Yes | `member.added`, optional `task.created`/`task.updated`, optional `board.posted` | Coordinator |
+| 7 | Members | `swarm_update_member` | Yes | `member.model_switched`, `member.state_changed`, `member.updated` | Coordinator, Member, Monitor, UI |
+| 8 | Members | `swarm_kill_member` | Yes | `member.killed`, optional `task.updated`, optional `board.posted` | Coordinator, UI |
 | 9 | Members | `swarm_status` | Read-only | — | Coordinator, Monitor, Worker, CLI |
-| 10 | Shared Board | `swarm_post` | Có | `board.posted`, optional `budget.exceeded` + alert `board.posted` | All members, User/System |
+| 10 | Shared Board | `swarm_post` | Yes | `board.posted`, optional `budget.exceeded` + alert `board.posted` | All members, User/System |
 | 11 | Shared Board | `swarm_board_read` | Natural (cursor max) | — | All members, UI, CLI |
-| 12 | Task List & DAG | `swarm_task_create` | Có | `task.created`, `task.dep_added` | Coordinator, Worker |
-| 13 | Task List & DAG | `swarm_task_update` | Có | `task.updated` | Coordinator, Worker, Verifier |
+| 12 | Task List & DAG | `swarm_task_create` | Yes | `task.created`, `task.dep_added` | Coordinator, Worker |
+| 13 | Task List & DAG | `swarm_task_update` | Yes | `task.updated` | Coordinator, Worker, Verifier |
 | 14 | Task List & DAG | `swarm_task_list` | Read-only | — | All members, UI, CLI |
-| 15 | Task List & DAG | `swarm_task_dep` | Có | `task.dep_added` / `task.dep_removed` | Coordinator, Worker |
+| 15 | Task List & DAG | `swarm_task_dep` | Yes | `task.dep_added` / `task.dep_removed` | Coordinator, Worker |
 | 16 | Task List & DAG | `swarm_task_ready` | Read-only | — | Coordinator, Worker |
 | 17 | UI / MCP App | `swarm_open_ui` | Read-only | — | Coordinator, User, App |
 
-### 7.2 Kiểm tra khớp `00-conventions.md`
+### 7.2 Alignment Check with `00-conventions.md`
 
-| Hạng mục hợp đồng | Số lượng chuẩn | Trạng thái khớp trong `02-mcp-tools-and-api.md` |
+| Contract Item | Canonical Count | Status in `02-mcp-tools-and-api.md` |
 | --- | :---: | --- |
-| Crates (`t3-swarm-core`, `t3-swarm-server`, `t3-swarm-cli`) | 3 | Khớp 100% |
-| Canonical Enums (`SwarmStatus`, `MemberRole`, `MemberState`, `WorkspaceMode`, `PostKind`, `TaskStatus`) | 6 | Khớp 100% |
-| Canonical `EventType` (từ `swarm.created` đến `budget.exceeded`) | 17 | Khớp 100% (đủ schema + JSON + TS + Rust) |
-| Canonical MCP Tools | 17 | Khớp 100% (đủ input/output schema, error, idempotency, events) |
-| Canonical HTTP/WS Routes (`/mcp`, `/`, `/swarm/:swarm_id`, `/healthz`, `/api/v1/swarms`, `snapshot`, `events`, `control`, `inline-html`, `ws`) | 10 | Khớp 100% |
-| Canonical MCP Resource URIs (`ui://t3-swarm/dashboard`, `swarm://list`, `swarm://<swarm_id>/snapshot`) | 3 | Khớp 100% |
+| Crates (`t3-swarm-core`, `t3-swarm-server`, `t3-swarm-cli`) | 3 | 100% match |
+| Canonical Enums (`SwarmStatus`, `MemberRole`, `MemberState`, `WorkspaceMode`, `PostKind`, `TaskStatus`) | 6 | 100% match |
+| Canonical `EventType` (`swarm.created` through `budget.exceeded`) | 17 | 100% match (full schema + JSON + TS + Rust) |
+| Canonical MCP Tools | 17 | 100% match (full input/output schemas, errors, idempotency, events) |
+| Canonical HTTP/WS Routes (`/mcp`, `/`, `/swarm/:swarm_id`, `/healthz`, `/api/v1/swarms`, `snapshot`, `events`, `control`, `inline-html`, `ws`) | 10 | 100% match |
+| Canonical MCP Resource URIs (`ui://t3-swarm/dashboard`, `swarm://list`, `swarm://<swarm_id>/snapshot`) | 3 | 100% match |

@@ -1,40 +1,40 @@
-# `t3-swarm` — Đặc tả UI, Dual-Surface Transport, Graph Visualize & Deterministic Replay (`04-ui-and-graph-spec.md`)
+# `t3-swarm` — UI Specification, Dual-Surface Transport, Graph Visualization & Deterministic Replay (`04-ui-and-graph-spec.md`)
 
-> Tài liệu này tuân thủ 100% hợp đồng chung tại [00-conventions.md](./00-conventions.md). Mọi tên crate, đường dẫn, ID, enum, 17 `EventType`, 17 MCP tools, 10 HTTP/WS routes và 3 MCP URIs đều giữ nguyên chính xác theo nguồn sự thật duy nhất đó.
+> This document complies 100% with the shared contract in [00-conventions.md](./00-conventions.md). All crate names, paths, IDs, enums, 17 `EventType` values, 17 MCP tools, 10 HTTP/WS routes, and 3 MCP URIs match that single source of truth verbatim.
 
 ---
 
-## 1. Tổng quan Kiến trúc Frontend, Stack & Chiến lược Bundle (`ui/` + `rust-embed`)
+## 1. Frontend Architecture Overview, Stack & Bundle Strategy (`ui/` + `rust-embed`)
 
 ### 1.1 Tech Stack
 
-| Thành phần | Lựa chọn | Phiên bản tối thiểu | Lý do |
+| Component | Choice | Minimum Version | Rationale |
 | --- | --- | --- | --- |
-| Package manager & Runtime | `pnpm` + Node.js | Node `24+`, `pnpm 9+` | Khớp [00-conventions.md](./00-conventions.md), cài đặt nhanh, lockfile xác định |
-| Bundler | Vite | `6.x` | HMR cực nhanh, hỗ trợ dual-config (`SPA` + `singlefile` MCP App), tree-shaking tốt |
-| UI Library | Preact + `@preact/signals` | Preact `10.x` | ~4 KB gzipped (nhỏ hơn ~10x so với React), state reactivity dạng fine-grained không re-render toàn cây khi stream `board.posted` |
-| Ngôn ngữ | TypeScript | `5.8+` (`strict: true`) | Đảm bảo type-safety cho cả 17 `EventType` (exhaustive `never` check trong reducer) |
-| Graph Layout | `d3-force`, `d3-zoom`, `d3-drag`, `d3-selection` (ESM tree-shaken) | `d3-force 3.x` | Không import toàn bộ `d3`; chỉ lấy đúng 4 module (~18–22 KB gzipped) kết hợp Preact SVG |
-| Styling | CSS Modules + CSS Custom Properties (`tokens.css`) | CSS native | Zero runtime CSS-in-JS, đồng bộ tức thời Dark/Light mode và SEP-1865 `HostContext` |
-| Icons | Inline SVG sprite tối giản (20–30 icon `16x16`) | Custom (~2 KB) | Không kéo cả thư viện icon lớn |
-| Test stack | Vitest + `@testing-library/preact` + `happy-dom` + Playwright | Vitest `3.x` | Chạy nhanh trong CI, hỗ trợ unit reducer, mock `postMessage`, và responsive viewport check |
+| Package manager & Runtime | `pnpm` + Node.js | Node `24+`, `pnpm 9+` | Matches [00-conventions.md](./00-conventions.md), fast installs, deterministic lockfile |
+| Bundler | Vite | `6.x` | Fast HMR, dual-config support (`SPA` + `singlefile` MCP App), strong tree-shaking |
+| UI Library | Preact + `@preact/signals` | Preact `10.x` | ~4 KB gzipped (~10x smaller than React), fine-grained reactivity avoids full-tree re-renders on `board.posted` streams |
+| Language | TypeScript | `5.8+` (`strict: true`) | Enforces type safety across all 17 `EventType` values (exhaustive `never` check in reducer) |
+| Graph Layout | `d3-force`, `d3-zoom`, `d3-drag`, `d3-selection` (ESM tree-shaken) | `d3-force 3.x` | Imports only the 4 needed modules (~18-22 KB gzipped) instead of all of `d3`, paired with Preact SVG |
+| Styling | CSS Modules + CSS Custom Properties (`tokens.css`) | Native CSS | Zero runtime CSS-in-JS, instant Dark/Light mode and SEP-1865 `HostContext` sync |
+| Icons | Minimal inline SVG sprite (20-30 `16x16` icons) | Custom (~2 KB) | Avoids pulling in a heavy icon library |
+| Test stack | Vitest + `@testing-library/preact` + `happy-dom` + Playwright | Vitest `3.x` | Fast CI runs covering unit reducer tests, mocked `postMessage`, and responsive viewport checks |
 
-### 1.2 Ngân sách Bundle (Mục tiêu ~100–150 KB gzipped)
+### 1.2 Bundle Budget (Target ~100-150 KB gzipped)
 
-Tổng kích thước **gzipped** cho lần tải đầu của Dashboard SPA (`ui/dist/`):
+Total **gzipped** initial load size for the Dashboard SPA (`ui/dist/`):
 
-| Hạng mục | Ngân sách mục tiêu (gzip) | Trần cứng CI (`check:size`) |
+| Item | Target Budget (gzip) | Hard CI Ceiling (`check:size`) |
 | --- | --- | --- |
 | Preact + `@preact/signals` + runtime | ~7 KB | 12 KB |
 | `d3-force` + `d3-zoom` + `d3-drag` + `d3-selection` | ~20 KB | 28 KB |
-| Application code (Header, 4 Tabs, Replay Engine, Transport) | ~55–75 KB | 85 KB |
-| CSS (`tokens.css` + CSS Modules) | ~8–12 KB | 15 KB |
-| Inline SVG icon sprite & helpers | ~4–6 KB | 10 KB |
-| **Tổng cộng (SPA `ui/dist/`)** | **~94–120 KB** | **≤ 150 KB** |
+| Application code (Header, 4 Tabs, Replay Engine, Transport) | ~55-75 KB | 85 KB |
+| CSS (`tokens.css` + CSS Modules) | ~8-12 KB | 15 KB |
+| Inline SVG icon sprite & helpers | ~4-6 KB | 10 KB |
+| **Total (SPA `ui/dist/`)** | **~94-120 KB** | **<= 150 KB** |
 
-> **Dual-build cho MCP App:** Ngoài bundle SPA chuẩn (`ui/dist/index.html` + `/assets/*`), bước `build:mcp-app` dùng `vite-plugin-singlefile` xuất **1 file HTML self-contained** tại `ui/dist/mcp-app.html` (CSS + JS inline hoàn toàn, không tham chiếu tài nguyên ngoài) phục vụ MCP resource `ui://t3-swarm/dashboard` (`text/html;profile=mcp-app`). Ngân sách trần của `ui/dist/mcp-app.html` là **≤ 155 KB gzipped**.
+> **Dual-build for MCP App:** Alongside the standard SPA bundle (`ui/dist/index.html` + `/assets/*`), `build:mcp-app` uses `vite-plugin-singlefile` to output **one self-contained HTML file** at `ui/dist/mcp-app.html` (fully inlined CSS + JS, zero external asset references) served for MCP resource `ui://t3-swarm/dashboard` (`text/html;profile=mcp-app`). Hard ceiling for `ui/dist/mcp-app.html` is **<= 155 KB gzipped**.
 
-### 1.3 Cấu trúc thư mục `ui/`
+### 1.3 Directory Structure of `ui/`
 
 ```text
 ui/
@@ -43,16 +43,16 @@ ui/
 ├── tsconfig.json
 ├── vite.config.ts                     # Build 1: SPA -> ui/dist/index.html + assets/
 ├── vite.mcp-app.config.ts             # Build 2: Single-file -> ui/dist/mcp-app.html
-├── index.html                         # Entry HTML cho Browser / T3 Preview Panel
-├── mcp-app.html                       # Entry HTML cho SEP-1865 McpAppFrame
+├── index.html                         # Entry HTML for Browser / T3 Preview Panel
+├── mcp-app.html                       # Entry HTML for SEP-1865 McpAppFrame
 ├── scripts/
-│   └── check-size.mjs                 # Kiểm tra trần gzip SPA & mcp-app.html trong CI
+│   └── check-size.mjs                 # Enforces gzip ceilings for SPA & mcp-app.html in CI
 ├── src/
 │   ├── main.tsx                       # Bootstrap SPA (WebTransport)
 │   ├── mcp-app-main.tsx               # Bootstrap MCP App (McpAppTransport)
 │   ├── app.tsx                        # Root AppShell, theme sync, tab router
 │   ├── styles/
-│   │   ├── tokens.css                 # CSS custom properties khớp T3 Code (Light/Dark)
+│   │   ├── tokens.css                 # CSS custom properties matching T3 Code (Light/Dark)
 │   │   ├── reset.css                  # Minimal reset, typography, scrollbar
 │   │   └── app.module.css             # Layout shell & responsive grid
 │   ├── types/
@@ -68,7 +68,7 @@ ui/
 │   │   ├── store.ts                   # Preact signals store (activeSwarm, tab, filters, theme)
 │   │   ├── replay-engine.ts           # Pure reduceEvents(events, targetSeq) + checkpoint cache
 │   │   ├── replay-controller.ts       # Playback timer (1x/2x/5x), step, scrub, live toggle
-│   │   └── dag-layout.ts              # Kahn layering + barycenter ordering cho Task DAG
+│   │   └── dag-layout.ts              # Kahn layering + barycenter ordering for Task DAG
 │   ├── components/
 │   │   ├── Shared/
 │   │   │   ├── Icons.tsx              # 16x16 inline SVG icons
@@ -101,8 +101,8 @@ ui/
 │   │   └── Graph/
 │   │       ├── GraphTab.tsx
 │   │       ├── SwarmGraphCanvas.tsx   # D3-force simulation + Preact SVG nodes/edges/pulses
-│   │       ├── NodeGlyph.tsx          # 4 shapes theo MemberRole + 4 state rings
-│   │       ├── DirectedEdge.tsx       # Quadratic Bézier + weight + badge + packet pulse
+│   │       ├── NodeGlyph.tsx          # 4 shapes per MemberRole + 4 state rings
+│   │       ├── DirectedEdge.tsx       # Quadratic Bezier + weight + badge + packet pulse
 │   │       ├── ReplayScrubber.tsx     # Play/Pause/Step/Speed/Live + event markers
 │   │       └── GraphInspectorDrawer.tsx
 │   └── utils/
@@ -110,12 +110,12 @@ ui/
 │       ├── format.ts                  # Relative time, seq formatting, path truncation
 │       └── theme.ts                   # Theme precedence resolver (HostContext > query > system)
 └── tests/
-    ├── replay-engine.test.ts          # Unit tests determinism cho cả 17 EventType
+    ├── replay-engine.test.ts          # Unit tests for determinism across all 17 EventType
     ├── task-views.test.tsx            # Smoke tests Checklist / Kanban / DAG
     ├── board-and-members.test.tsx     # Filter, virtualizer, diff, KillMemberModal guard
     ├── mcp-app-transport.test.ts      # Mock window.postMessage harness (zero fetch/WS)
     ├── web-transport.test.ts          # Gap catch-up, dedup, reconnect backoff
-    ├── inline-html.test.ts            # Contract test cho HTML tĩnh html_render
+    ├── inline-html.test.ts            # Contract test for static html_render HTML
     └── responsive.spec.ts             # Playwright viewports 360/420/520/1280/1440px
 ```
 
@@ -140,11 +140,11 @@ ui/
 }
 ```
 
-### 1.5 Quy trình `build.rs` & Nhúng qua `rust-embed` vào `t3-swarm-server`
+### 1.5 `build.rs` Workflow & Embedding via `rust-embed` into `t3-swarm-server`
 
-Cả hai bản build (`ui/dist/index.html` + `assets/*` và `ui/dist/mcp-app.html`) được nhúng trực tiếp vào binary `t3-swarm` thông qua crate `rust-embed` trong `crates/t3-swarm-server`.
+Both builds (`ui/dist/index.html` + `assets/*` and `ui/dist/mcp-app.html`) are embedded directly into the `t3-swarm` binary via `rust-embed` in `crates/t3-swarm-server`.
 
-#### Thiết kế `crates/t3-swarm-server/build.rs`
+#### `crates/t3-swarm-server/build.rs` Design
 
 ```rust
 use std::env;
@@ -158,7 +158,7 @@ fn main() {
     let spa_index = dist_dir.join("index.html");
     let mcp_app_html = dist_dir.join("mcp-app.html");
 
-    // Theo dõi thay đổi UI khi cargo build lại
+    // Track UI changes so cargo rebuilds when frontend sources change
     println!("cargo:rerun-if-changed={}", ui_dir.join("src").display());
     println!("cargo:rerun-if-changed={}", ui_dir.join("index.html").display());
     println!("cargo:rerun-if-changed={}", ui_dir.join("mcp-app.html").display());
@@ -179,21 +179,21 @@ fn main() {
             .args(["run", "build"])
             .current_dir(&ui_dir)
             .status()
-            .expect("Không tìm thấy pnpm. Cài đặt Node 24+ và pnpm hoặc đặt T3_SWARM_SKIP_UI_BUILD=1");
+            .expect("pnpm not found. Install Node 24+ and pnpm or set T3_SWARM_SKIP_UI_BUILD=1");
         if !status.success() {
-            panic!("Build UI frontend thất bại (exit: {:?})", status.code());
+            panic!("UI frontend build failed (exit: {:?})", status.code());
         }
     }
 
     if is_release && (!spa_index.is_file() || !mcp_app_html.is_file()) {
-        panic!("Release build yêu cầu đủ ui/dist/index.html và ui/dist/mcp-app.html");
+        panic!("Release build requires both ui/dist/index.html and ui/dist/mcp-app.html");
     }
 }
 ```
 
-> **Lưu ý dev mode:** Khi phát triển UI, lập trình viên chạy `pnpm dev` trong `ui/` và đặt biến môi trường `T3_SWARM_UI_DEV_URL=http://127.0.0.1:5173` cùng `T3_SWARM_SKIP_UI_BUILD=1` khi chạy `cargo run -p t3-swarm-cli -- serve`. Khi `T3_SWARM_UI_DEV_URL` được đặt, `ui_assets.rs` chuyển hướng/proxy yêu cầu HTML/asset sang Vite dev server để có HMR.
+> **Dev mode note:** During UI development, run `pnpm dev` inside `ui/` and set `T3_SWARM_UI_DEV_URL=http://127.0.0.1:5173` together with `T3_SWARM_SKIP_UI_BUILD=1` when invoking `cargo run -p t3-swarm-cli -- serve`. When `T3_SWARM_UI_DEV_URL` is set, `ui_assets.rs` forwards/proxies HTML and asset requests to the Vite dev server for HMR.
 
-#### Thiết kế `crates/t3-swarm-server/src/ui_assets.rs`
+#### `crates/t3-swarm-server/src/ui_assets.rs` Design
 
 ```rust
 use axum::http::{header, HeaderValue, StatusCode, Uri};
@@ -207,14 +207,14 @@ struct UiAssets;
 pub const MCP_APP_MIME: &str = "text/html;profile=mcp-app";
 pub const MCP_APP_URI: &str = "ui://t3-swarm/dashboard";
 
-/// Phục vụ asset tĩnh; mọi route không khớp file (như `/` và `/swarm/:swarm_id`) fallback về `index.html`.
+/// Serves static assets; non-file routes (such as `/` and `/swarm/:swarm_id`) fall back to `index.html`.
 pub async fn serve_spa_or_asset(uri: Uri) -> Response {
     let raw = uri.path().trim_start_matches('/');
     let is_asset = raw.starts_with("assets/") || raw.contains('.');
     let key = if raw.is_empty() || !is_asset { "index.html" } else { raw };
 
     if key == "mcp-app.html" {
-        return StatusCode::NOT_FOUND.into_response(); // Chỉ expose qua MCP resource ui://t3-swarm/dashboard
+        return StatusCode::NOT_FOUND.into_response(); // Exposed only via MCP resource ui://t3-swarm/dashboard
     }
 
     match UiAssets::get(key) {
@@ -241,14 +241,14 @@ pub async fn serve_spa_or_asset(uri: Uri) -> Response {
     }
 }
 
-/// Trả nội dung HTML self-contained cho MCP resource `ui://t3-swarm/dashboard`.
+/// Returns self-contained HTML for MCP resource `ui://t3-swarm/dashboard`.
 pub fn get_mcp_app_html() -> Option<String> {
     UiAssets::get("mcp-app.html")
         .and_then(|f| std::str::from_utf8(&f.data).ok().map(str::to_owned))
 }
 ```
 
-**Thứ tự ưu tiên route trong Axum Router (`t3-swarm-server`):**
+**Route precedence in the Axum Router (`t3-swarm-server`):**
 1. `/mcp` (`POST / GET / DELETE`)
 2. `/healthz` (`GET`)
 3. `/api/v1/swarms` (`GET`)
@@ -257,19 +257,19 @@ pub fn get_mcp_app_html() -> Option<String> {
 6. `/api/v1/swarms/:id/control` (`POST`)
 7. `/api/v1/swarms/:id/inline-html` (`GET`)
 8. `/api/v1/swarms/:id/ws` (`WS`, query `since_seq=<n>`)
-9. `/` và `/swarm/:swarm_id` (`GET` → `serve_spa_or_asset`)
-10. Fallback `/assets/*` (`GET` → `serve_spa_or_asset`)
+9. `/` and `/swarm/:swarm_id` (`GET` -> `serve_spa_or_asset`)
+10. Fallback `/assets/*` (`GET` -> `serve_spa_or_asset`)
 
 ---
 
-## 2. Hệ thống Design Tokens & Dark/Light Theme (Khớp T3 Code)
+## 2. Design Tokens & Dark/Light Theme System (Matching T3 Code)
 
 ### 2.1 `ui/src/styles/tokens.css`
 
-Toàn bộ component và SVG node/edge **bắt buộc** dùng CSS custom properties bên dưới (không hard-code mã hex trong component TSX) để tự động thích ứng Light/Dark mode và kế thừa theme từ T3 Code khi chạy trong `McpAppFrame`.
+All components and SVG nodes/edges **must** use the CSS custom properties below (never hard-code hex values in TSX components) to adapt automatically to Light/Dark mode and inherit T3 Code's theme inside `McpAppFrame`.
 
 ```css
-/* ===== Light Mode (mặc định khi prefers-color-scheme: light) ===== */
+/* ===== Light Mode (default when prefers-color-scheme: light) ===== */
 :root,
 [data-theme="light"] {
   color-scheme: light;
@@ -297,7 +297,7 @@ Toàn bộ component và SVG node/edge **bắt buộc** dùng CSS custom propert
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
 
-  /* Data visualization palette (6 màu tách biệt tương phản cao) */
+  /* Data visualization palette (6 distinct high-contrast colors) */
   --chart-1: #2563eb; /* coordinator / blue */
   --chart-2: #0d9488; /* worker / teal */
   --chart-3: #7c3aed; /* verifier / violet */
@@ -315,7 +315,7 @@ Toàn bộ component và SVG node/edge **bắt buộc** dùng CSS custom propert
   --surface-overlay: rgba(15, 23, 42, 0.45);
 }
 
-/* ===== Dark Mode (tự động hoặc [data-theme="dark"]) ===== */
+/* ===== Dark Mode (automatic or [data-theme="dark"]) ===== */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
@@ -385,15 +385,15 @@ Toàn bộ component và SVG node/edge **bắt buộc** dùng CSS custom propert
 }
 ```
 
-### 2.2 Thứ tự ưu tiên đồng bộ Theme (3 tầng)
+### 2.2 Theme Synchronization Precedence (3 Layers)
 
-1. **SEP-1865 `HostContext` (chỉ trong MCP App):** Khi nhận `ui/initialize` response hoặc `ui/notifications/host-context-changed`, áp dụng `hostContext.theme` lên `document.documentElement.dataset.theme` và ghi đè trực tiếp các biến CSS tồn tại trong `hostContext.styles.variables` (allowlist chỉ các token hợp lệ bắt đầu bằng `--` ở mục 2.1 để chặn injection).
-2. **Override người dùng (Preview Panel / Browser):** Query param `?theme=dark|light` (ưu tiên cho link mở từ T3 Code), sau đó `localStorage.getItem("t3-swarm:theme")`.
-3. **Hệ điều hành:** `window.matchMedia("(prefers-color-scheme: dark)")` (lắng nghe event `change` khi ở chế độ `system`).
+1. **SEP-1865 `HostContext` (MCP App only):** Upon receiving the `ui/initialize` response or `ui/notifications/host-context-changed`, apply `hostContext.theme` to `document.documentElement.dataset.theme` and override CSS variables present in `hostContext.styles.variables` (allowlisting only valid `--` tokens from Section 2.1 to block injection).
+2. **User override (Preview Panel / Browser):** Query param `?theme=dark|light` (takes precedence for links opened from T3 Code), then `localStorage.getItem("t3-swarm:theme")`.
+3. **Operating system:** `window.matchMedia("(prefers-color-scheme: dark)")` (subscribing to `change` events when in `system` mode).
 
-### 2.3 Bảng ánh xạ Semantic màu sắc
+### 2.3 Semantic Color Mapping Table
 
-| Enum / Khái niệm | Giá trị | Token màu |
+| Enum / Concept | Value | Color Token |
 | --- | --- | --- |
 | `MemberRole` | `coordinator` | `--chart-1` |
 | `MemberRole` | `worker` | `--chart-2` |
@@ -402,7 +402,7 @@ Toàn bộ component và SVG node/edge **bắt buộc** dùng CSS custom propert
 | `MemberState` | `active` | `--success` |
 | `MemberState` | `waiting` | `--muted-foreground` |
 | `MemberState` | `paused_quota` | `--warning` |
-| `MemberState` | `killed` | `--destructive` (kèm opacity `0.45` & nét đứt) |
+| `MemberState` | `killed` | `--destructive` (with `0.45` opacity & dashed stroke) |
 | `TaskStatus` | `pending` | `--muted-foreground` |
 | `TaskStatus` | `in_progress` | `--primary` |
 | `TaskStatus` | `in_review` | `--chart-3` |
@@ -413,7 +413,7 @@ Toàn bộ component và SVG node/edge **bắt buộc** dùng CSS custom propert
 | `PostKind` | `update` | `--chart-2` |
 | `PostKind` | `question` | `--chart-5` |
 | `PostKind` | `review` | `--chart-3` |
-| `PostKind` | `verdict` | `--success` / `--destructive` (tùy nội dung pass/fail) |
+| `PostKind` | `verdict` | `--success` / `--destructive` (depending on pass/fail content) |
 | `PostKind` | `alert` | `--warning` |
 | `PostKind` | `user` | `--chart-6` |
 | `PostKind` | `system` | `--muted-foreground` |
@@ -425,16 +425,16 @@ Toàn bộ component và SVG node/edge **bắt buộc** dùng CSS custom propert
 ### 3.1 `ui/src/types/domain.ts`
 
 ```ts
-// Branded IDs & Monotonic Clocks (khớp 00-conventions.md Mục 3)
+// Branded IDs & Monotonic Clocks (matches 00-conventions.md Section 3)
 export type SwarmId = `swm_${string}`;   // swm_<12-char-lowercase-alnum>
 export type MemberId = `mem_${string}`;  // mem_<12-char-lowercase-alnum>
 export type MemberName = string;         // ^[a-z0-9][a-z0-9_-]{0,23}$ (reserved: all, system)
 export type TaskId = `tsk_${string}`;    // tsk_<short>
-export type PostSeq = number;            // i64 đơn điệu tăng per swarm (1, 2, 3, ...)
-export type EventSeq = number;           // i64 đơn điệu tăng per swarm — authoritative clock
+export type PostSeq = number;            // monotonically increasing i64 per swarm (1, 2, 3, ...)
+export type EventSeq = number;           // monotonically increasing i64 per swarm — authoritative clock
 export type IsoTimestamp = string;       // RFC3339 UTC
 
-// 6 Canonical Enums (JSON snake_case — khớp 00-conventions.md Mục 4)
+// 6 Canonical Enums (JSON snake_case — matches 00-conventions.md Section 4)
 export type SwarmStatus = 'active' | 'paused' | 'completed' | 'closed';
 export type MemberRole = 'coordinator' | 'worker' | 'verifier' | 'monitor';
 export type MemberState = 'active' | 'waiting' | 'paused_quota' | 'killed';
@@ -477,14 +477,14 @@ export interface MemberRecord {
   name: MemberName;
   role: MemberRole;
   state: MemberState;
-  provider: string;            // vd: "openai", "anthropic", "google"
-  model: string;               // vd: "gpt-5", "claude-sonnet-4", "gemini-2.5-pro"
+  provider: string;            // e.g., "openai", "anthropic", "google"
+  model: string;               // e.g., "gpt-5", "claude-sonnet-4", "gemini-2.5-pro"
   workspace_mode: WorkspaceMode;
   worktree_path?: string | null;
   branch?: string | null;
-  has_unlanded_changes?: boolean; // phục vụ cảnh báo khi kill member
+  has_unlanded_changes?: boolean; // drives confirmation guard when killing a member
   t3_thread_id?: string | null;
-  t3_thread_link?: string | null; // verbatim link từ T3 Code
+  t3_thread_link?: string | null; // verbatim link from T3 Code
   current_task_id?: TaskId | null;
   last_post_seq: PostSeq;
   pending_approvals: number;
@@ -503,9 +503,9 @@ export interface BoardPostRecord {
   author_model?: string | null;
   kind: PostKind;
   body: string;
-  mentions: MemberName[];      // đã parse ở core, có thể chứa 'all'
+  mentions: MemberName[];      // parsed in core, may include 'all'
   task_id?: TaskId | null;
-  diff_patch?: string | null;  // unified diff hoặc code block tùy chọn
+  diff_patch?: string | null;  // optional unified diff or code block
   reply_to_seq?: PostSeq | null;
   created_at: IsoTimestamp;
 }
@@ -528,8 +528,8 @@ export interface TaskRecord {
 
 export interface TaskDependency {
   swarm_id: SwarmId;
-  task_id: TaskId;             // task bị phụ thuộc (downstream)
-  depends_on_task_id: TaskId;  // task tiên quyết (upstream)
+  task_id: TaskId;             // dependent (downstream) task
+  depends_on_task_id: TaskId;  // prerequisite (upstream) task
   created_at?: IsoTimestamp;
 }
 
@@ -544,7 +544,7 @@ export interface SwarmSnapshot {
   server_time: IsoTimestamp;
 }
 
-// 17 Canonical EventType (khớp 00-conventions.md Mục 4)
+// 17 Canonical EventType values (matches 00-conventions.md Section 4)
 export type EventType =
   | 'swarm.created'
   | 'swarm.updated'
@@ -658,7 +658,7 @@ export interface EventsPageResponse {
   has_more: boolean;
 }
 
-// Payload gửi tới POST /api/v1/swarms/:id/control (và ánh xạ sang MCP tool swarm_control)
+// Payload sent to POST /api/v1/swarms/:id/control (mapped to MCP tool swarm_control)
 export type ControlAction =
   | { action: 'pause_all'; reason?: string }
   | { action: 'resume_all'; reason?: string }
@@ -685,7 +685,7 @@ export interface ControlResponse {
   message?: string;
 }
 
-// WebSocket server -> client frames trên WS /api/v1/swarms/:id/ws?since_seq=<n>
+// WebSocket server -> client frames on WS /api/v1/swarms/:id/ws?since_seq=<n>
 export type WsServerFrame =
   | { type: 'event'; event: SwarmEvent }
   | { type: 'batch'; events: SwarmEvent[]; latest_event_seq: EventSeq }
@@ -703,9 +703,9 @@ export type WsClientFrame =
 
 ## 4. Dual-Surface Transport Adapter (`src/transport/`) & Inline Chat Snapshot
 
-### 4.1 Interface thống nhất (`src/transport/interface.ts`) & Auto-Detect (`src/transport/detect.ts`)
+### 4.1 Unified Interface (`src/transport/interface.ts`) & Auto-Detect (`src/transport/detect.ts`)
 
-Mọi component UI chỉ tương tác với interface `SwarmTransport`, không bao giờ gọi `fetch`, `WebSocket`, hay `postMessage` trực tiếp.
+UI components interact exclusively with the `SwarmTransport` interface and never call `fetch`, `WebSocket`, or `postMessage` directly.
 
 ```ts
 export type TransportSurface = 'web' | 'mcp-app';
@@ -726,7 +726,7 @@ export interface SwarmTransport {
   sendControl(swarmId: SwarmId, command: ControlAction): Promise<ControlResponse>;
   subscribe(swarmId: SwarmId, sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe;
   openExternalLink(url: string): Promise<void>;
-  notifySizeChanged?(heightPx: number): void; // chỉ dùng trong MCP App
+  notifySizeChanged?(heightPx: number): void; // MCP App only
   dispose(): void;
 }
 
@@ -740,10 +740,10 @@ export interface TransportHandlers {
 }
 ```
 
-Quy tắc `detectSurface()` trong `src/transport/detect.ts`:
-1. Nếu entrypoint là `mcp-app-main.tsx` (build flag `__T3_SWARM_SURFACE__ === 'mcp-app'`), luôn chọn `McpAppTransport`.
-2. Nếu build SPA chuẩn nhưng đang nằm trong iframe sandboxed không cùng origin (`window.parent !== window` và `?surface=mcp-app`), fallback sang `McpAppTransport`.
-3. Ngược lại chọn `WebTransport`.
+`detectSurface()` rules in `src/transport/detect.ts`:
+1. If the entrypoint is `mcp-app-main.tsx` (build flag `__T3_SWARM_SURFACE__ === 'mcp-app'`), always select `McpAppTransport`.
+2. If running the standard SPA build inside a cross-origin sandboxed iframe (`window.parent !== window` and `?surface=mcp-app`), fall back to `McpAppTransport`.
+3. Otherwise select `WebTransport`.
 
 ```mermaid
 sequenceDiagram
@@ -753,7 +753,7 @@ sequenceDiagram
     participant Srv as t3-swarm-server (axum + rmcp)
     participant Host as T3 Code Host (McpAppFrame)
 
-    Note over UI,Srv: Chế độ 1 — Preview Panel / Browser
+    Note over UI,Srv: Mode 1 — Preview Panel / Browser
     UI->>WT: getSnapshot(swarmId)
     WT->>Srv: GET /api/v1/swarms/:id/snapshot
     Srv-->>WT: SwarmSnapshot (latest_event_seq = N)
@@ -764,7 +764,7 @@ sequenceDiagram
     UI->>WT: sendControl(cmd)
     WT->>Srv: POST /api/v1/swarms/:id/control
 
-    Note over UI,Host: Chế độ 2 — MCP App (ui://t3-swarm/dashboard)
+    Note over UI,Host: Mode 2 — MCP App (ui://t3-swarm/dashboard)
     MT->>Host: postMessage ui/initialize (JSON-RPC 2.0)
     Host-->>MT: HostContext (theme, styles.variables)
     MT->>Host: postMessage ui/notifications/initialized
@@ -777,80 +777,80 @@ sequenceDiagram
     MT->>Host: tools/call swarm_control
 ```
 
-### 4.2 Chế độ 1 — Preview Panel / Browser (`src/transport/web-transport.ts`)
+### 4.2 Mode 1 — Preview Panel / Browser (`src/transport/web-transport.ts`)
 
-1. **Hydration ban đầu:**
-   - Gọi song song `GET /api/v1/swarms` (nạp Swarm Switcher) và `GET /api/v1/swarms/:id/snapshot` (nếu route là `/swarm/:swarm_id`; nếu `/` thì tự chọn swarm `active` cập nhật gần nhất).
-   - Nạp nền toàn bộ lịch sử sự kiện qua `GET /api/v1/swarms/:id/events?since_seq=0` (phân trang theo `has_more`) để sẵn sàng cho **Deterministic Replay** mà không chặn lần render đầu của Live view.
+1. **Initial hydration:**
+   - Call `GET /api/v1/swarms` (populates Swarm Switcher) and `GET /api/v1/swarms/:id/snapshot` in parallel (for `/swarm/:swarm_id`; on `/`, auto-select the most recently updated `active` swarm).
+   - Load full event history in the background via `GET /api/v1/swarms/:id/events?since_seq=0` (paginated by `has_more`) to prepare **Deterministic Replay** without blocking the initial Live render.
 2. **Realtime WebSocket:**
-   - Mở `ws://127.0.0.1:<port>/api/v1/swarms/:id/ws?since_seq=<latest_event_seq>` (tự đổi `wss:` nếu trang chạy qua `https:`).
-   - Bảo mật loopback: khi server phát hành phiên URL chứa token ngắn hạn (`?token=...`) hoặc `HttpOnly; SameSite=Strict` session cookie trên loopback, `WebTransport` đính kèm `Authorization: Bearer <token>` (hoặc cookie mặc định) cho `POST /api/v1/swarms/:id/control` và WS handshake; không lưu bearer token dài hạn vào `localStorage`.
-3. **Thuật toán phát hiện gap, buffering & catch-up (bắt buộc):**
-   - Duy trì `lastAppliedSeq` (khởi tạo từ `snapshot.latest_event_seq`) và `gapBuffer: SwarmEvent[]`.
-   - Khi nhận `event` với `e.event_seq`:
-     - Nếu `e.event_seq <= lastAppliedSeq`: **bỏ qua** (idempotent deduplication).
-     - Nếu `e.event_seq === lastAppliedSeq + 1`: apply ngay, tăng `lastAppliedSeq`, rồi xả liên tiếp các phần tử kế tiếp nếu có sẵn trong `gapBuffer`.
-     - Nếu `e.event_seq > lastAppliedSeq + 1`: đẩy `e` vào `gapBuffer`, chuyển trạng thái sang `catching_up`, và (nếu chưa có request catch-up đang chạy) gọi `GET /api/v1/swarms/:id/events?since_seq=<lastAppliedSeq>`. Khi về, gộp kết quả + `gapBuffer`, sắp xếp theo `event_seq`, deduplicate, apply tuần tự.
-   - Nếu nhận frame `resync_required` (vd event log quá cũ/bị trim), gọi lại `getSnapshot(swarmId)` và đặt lại `lastAppliedSeq`.
-4. **Auto-reconnect với Exponential Backoff + Jitter:**
-   - Công thức: `delay = min(15_000, 500 * 2^attempt) * (0.8 + random() * 0.4)` (tức ~`0.5s`, `1s`, `2s`, `4s`, `8s`, trần `15s` với jitter ±20%).
-   - Reset `attempt = 0` khi nhận được message hợp lệ đầu tiên sau kết nối.
-   - Lắng nghe `window.addEventListener('online')` và `document.addEventListener('visibilitychange')`: khi quay lại foreground hoặc có mạng, hủy timer backoff và reconnect ngay kèm `since_seq=<lastAppliedSeq>`.
-   - Sau 5 lần reconnect liên tiếp thất bại, tạm chuyển indicator sang `degraded_polling` (poll `events?since_seq=` mỗi 5s) trong khi vẫn tiếp tục thử WS mỗi 15s.
+   - Open `ws://127.0.0.1:<port>/api/v1/swarms/:id/ws?since_seq=<latest_event_seq>` (automatically switches to `wss:` under `https:`).
+   - Loopback security: when the server issues a short-lived URL token (`?token=...`) or an `HttpOnly; SameSite=Strict` loopback session cookie, `WebTransport` attaches `Authorization: Bearer <token>` (or default cookie) on `POST /api/v1/swarms/:id/control` and the WS handshake; long-lived bearer tokens are never stored in `localStorage`.
+3. **Gap detection, buffering & catch-up algorithm (mandatory):**
+   - Maintain `lastAppliedSeq` (seeded from `snapshot.latest_event_seq`) and `gapBuffer: SwarmEvent[]`.
+   - On receiving `event` with `e.event_seq`:
+     - If `e.event_seq <= lastAppliedSeq`: **ignore** (idempotent deduplication).
+     - If `e.event_seq === lastAppliedSeq + 1`: apply immediately, increment `lastAppliedSeq`, then drain consecutive subsequent events already in `gapBuffer`.
+     - If `e.event_seq > lastAppliedSeq + 1`: push `e` into `gapBuffer`, transition state to `catching_up`, and (if no catch-up request is in flight) call `GET /api/v1/swarms/:id/events?since_seq=<lastAppliedSeq>`. Once returned, merge results + `gapBuffer`, sort by `event_seq`, deduplicate, and apply sequentially.
+   - On receiving `resync_required` (e.g., event log trimmed/too old), re-call `getSnapshot(swarmId)` and reset `lastAppliedSeq`.
+4. **Auto-reconnect with Exponential Backoff + Jitter:**
+   - Formula: `delay = min(15_000, 500 * 2^attempt) * (0.8 + random() * 0.4)` (~`0.5s`, `1s`, `2s`, `4s`, `8s`, capped at `15s` with +/-20% jitter).
+   - Reset `attempt = 0` after the first valid message on a new connection.
+   - Listen to `window.addEventListener('online')` and `document.addEventListener('visibilitychange')`: on return to foreground or connectivity, cancel the backoff timer and reconnect immediately with `since_seq=<lastAppliedSeq>`.
+   - After 5 consecutive failed reconnect attempts, switch the status indicator to `degraded_polling` (poll `events?since_seq=` every 5s) while continuing WS attempts every 15s.
 
-### 4.3 Chế độ 2 — MCP App (`src/transport/mcp-app-transport.ts`, `ui://t3-swarm/dashboard`)
+### 4.3 Mode 2 — MCP App (`src/transport/mcp-app-transport.ts`, `ui://t3-swarm/dashboard`)
 
-Hoạt động hoàn toàn an toàn bên trong `McpAppFrame` sandboxed iframe với CSP nghiêm ngặt:
+Runs safely inside the `McpAppFrame` sandboxed iframe under a strict CSP:
 
 ```http
 Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-ancestors *
 ```
 
-- **Tuyệt đối không** gọi `fetch()`, `XMLHttpRequest`, hay `new WebSocket()` tới `127.0.0.1` trong chế độ này (tránh lỗi bị sandbox/CSP chặn và không rò rỉ yêu cầu mạng).
-- Giao tiếp duy nhất: `window.parent.postMessage(jsonRpcMessage, hostOrigin)` (chỉ chấp nhận message từ `event.source === window.parent`; khóa `hostOrigin` ngay sau response `ui/initialize` hợp lệ đầu tiên).
+- **Never** call `fetch()`, `XMLHttpRequest`, or `new WebSocket()` against `127.0.0.1` in this mode (avoids sandbox/CSP violations and leaked network requests).
+- Single communication channel: `window.parent.postMessage(jsonRpcMessage, hostOrigin)` (accept messages only where `event.source === window.parent`; pin `hostOrigin` upon the first valid `ui/initialize` response).
 
-#### Bắt tay & Notification chuẩn SEP-1865 (`io.modelcontextprotocol/ui`)
+#### SEP-1865 Handshake & Notifications (`io.modelcontextprotocol/ui`)
 
-| Chiều | Method | Mục đích |
+| Direction | Method | Purpose |
 | --- | --- | --- |
-| App → Host | `ui/initialize` | Khai báo `appInfo: { name: "t3-swarm-dashboard", version: "1.0.0" }`, `protocolVersion`, `capabilities: {}` |
-| Host → App | *(response)* | Trả `hostContext` (`theme`, `styles.variables`, `viewport`, `platform`) |
-| App → Host | `ui/notifications/initialized` | Báo app đã sẵn sàng nhận dữ liệu |
-| Host → App | `ui/notifications/tool-input` | Nhận tham số gọi `swarm_open_ui` (vd `{ swarm_id }`) |
-| Host → App | `ui/notifications/tool-result` | Nhận structuredContent ban đầu từ `swarm_open_ui` (render tức thì, 0 round-trip thêm) |
-| Host → App | `ui/notifications/host-context-changed` | Cập nhật live Dark/Light theme, CSS variables, kích thước container |
-| App → Host | `ui/notifications/size-changed` | Báo chiều cao nội dung (debounce `120ms`, giới hạn tối đa để tránh layout thrash) |
-| App → Host | `ui/open-link` | Yêu cầu T3 Code mở liên kết ngoài hoặc deep-link thread T3 an toàn |
+| App -> Host | `ui/initialize` | Declares `appInfo: { name: "t3-swarm-dashboard", version: "1.0.0" }`, `protocolVersion`, `capabilities: {}` |
+| Host -> App | *(response)* | Returns `hostContext` (`theme`, `styles.variables`, `viewport`, `platform`) |
+| App -> Host | `ui/notifications/initialized` | Signals that the app is ready to receive data |
+| Host -> App | `ui/notifications/tool-input` | Delivers arguments passed to `swarm_open_ui` (e.g., `{ swarm_id }`) |
+| Host -> App | `ui/notifications/tool-result` | Delivers initial `structuredContent` from `swarm_open_ui` (instant render, 0 extra round-trips) |
+| Host -> App | `ui/notifications/host-context-changed` | Pushes live Dark/Light theme, CSS variables, and container size updates |
+| App -> Host | `ui/notifications/size-changed` | Reports content height (`120ms` debounce, capped to avoid layout thrash) |
+| App -> Host | `ui/open-link` | Requests T3 Code to open an external link or T3 thread deep-link safely |
 
-#### Bảng ánh xạ thao tác UI ↔ MCP Tool Calls (`tools/call`) / Resource Read (`resources/read`)
+#### UI Operation <-> MCP Tool Calls (`tools/call`) / Resource Read (`resources/read`) Mapping
 
-| Thao tác trên `SwarmTransport` | Lệnh gửi qua JSON-RPC `postMessage` | Ghi chú |
+| `SwarmTransport` Operation | JSON-RPC `postMessage` Call | Notes |
 | --- | --- | --- |
-| `listSwarms()` | `tools/call` → `swarm_list` | Dùng cho Swarm Switcher |
-| `getSnapshot(swarmId)` | `resources/read` → `swarm://<swarm_id>/snapshot` *(fallback: gọi song song `swarm_get` + `swarm_board_read` + `swarm_task_list`)* | Đảm bảo tương thích host chỉ hỗ trợ `tools/call` |
-| `getEvents(swarmId, sinceSeq)` | `tools/call` → `swarm_get` với `{ swarm_id, include_events: true, since_seq }` *(nếu server trả events trong `_meta` hoặc field `events`)* | Khi không có delta event riêng, dùng `swarm_board_read(since_seq)` + `swarm_task_list` để tạo event tổng hợp cục bộ; hiển thị badge `"Replay (snapshot)"` nếu thiếu event log chi tiết |
-| `sendControl(swarmId, { action: 'pause_all' \| 'resume_all' \| 'close' \| 'kill_member' \| 'switch_model' \| 'user_post' })` | `tools/call` → `swarm_control` *(riêng `user_post` có thể dùng trực tiếp `swarm_control` với `action: "user_post"` để đồng nhất)* | Luôn gửi qua host để kế thừa cơ chế xác nhận/approval của T3 Code |
-| Refresh nhanh trạng thái | `tools/call` → `swarm_status` + `swarm_board_read` + `swarm_task_list` | Adaptive polling |
+| `listSwarms()` | `tools/call` -> `swarm_list` | Populates Swarm Switcher |
+| `getSnapshot(swarmId)` | `resources/read` -> `swarm://<swarm_id>/snapshot` *(fallback: parallel `swarm_get` + `swarm_board_read` + `swarm_task_list`)* | Works with hosts supporting only `tools/call` |
+| `getEvents(swarmId, sinceSeq)` | `tools/call` -> `swarm_get` with `{ swarm_id, include_events: true, since_seq }` *(if server returns events in `_meta` or `events`)* | When no dedicated delta endpoint is exposed, synthesizes events locally from `swarm_board_read(since_seq)` + `swarm_task_list` and displays a `"Replay (snapshot)"` badge |
+| `sendControl(swarmId, { action: 'pause_all' \| 'resume_all' \| 'close' \| 'kill_member' \| 'switch_model' \| 'user_post' })` | `tools/call` -> `swarm_control` *(using `action: "user_post"` consistently for user posts)* | Routes through the host so T3 Code confirmation/approval policies apply |
+| Quick state refresh | `tools/call` -> `swarm_status` + `swarm_board_read` + `swarm_task_list` | Adaptive polling |
 
-**Chính sách Adaptive Polling & Circuit Breaker (trong MCP App):**
-- Khi swarm `active` và tab iframe visible (`document.visibilityState === 'visible'`): poll mỗi `2_000 ms`.
-- Khi tab hidden hoặc swarm ở trạng thái `paused`: giãn lên `10_000 ms`.
-- Khi swarm `completed` hoặc `closed`: **dừng polling**, chỉ refresh thủ công hoặc khi host gửi notification mới.
-- **In-flight guard:** không phát request poll mới nếu request cùng loại trước đó chưa hoàn tất.
-- **Timeout & Circuit breaker:** mỗi JSON-RPC request timeout sau `8_000 ms`; nếu 3 chu kỳ poll liên tiếp lỗi thì chuyển sang `disconnected` và hiển thị nút `Retry`.
+**Adaptive Polling & Circuit Breaker Policy (inside MCP App):**
+- Active swarm and visible iframe (`document.visibilityState === 'visible'`): poll every `2_000 ms`.
+- Hidden tab or `paused` swarm: back off to `10_000 ms`.
+- `completed` or `closed` swarm: **stop polling**; refresh only manually or on incoming host notifications.
+- **In-flight guard:** never dispatch a new poll of the same kind while the previous one is still pending.
+- **Timeout & circuit breaker:** each JSON-RPC call times out after `8_000 ms`; 3 consecutive failed poll cycles transition to `disconnected` and display a `Retry` button.
 
-### 4.4 Chế độ 3 — Inline Chat Snapshot (`GET /api/v1/swarms/:id/inline-html` cho `html_render`)
+### 4.4 Mode 3 — Inline Chat Snapshot (`GET /api/v1/swarms/:id/inline-html` for `html_render`)
 
-Endpoint `GET /api/v1/swarms/:id/inline-html` do `t3-swarm-server` render server-side thành **HTML tĩnh self-contained** tương thích trực tiếp với tool `html_render` của T3 Code.
+`GET /api/v1/swarms/:id/inline-html` is rendered server-side by `t3-swarm-server` as **self-contained static HTML** directly compatible with T3 Code's `html_render` tool.
 
-**Ràng buộc bắt buộc của `html_render`:**
-- **Không external assets:** zero `<script src>`, `<link href>`, webfont, hay ảnh remote; inline toàn bộ CSS trong `<style>`.
-- **Zero JS required:** hiển thị đầy đủ chỉ bằng HTML + CSS + inline `<svg>`.
-- **Không background ngoài:** `html, body { background: transparent; margin: 0; padding: 0; }`.
-- **Fluid width & không overflow ngang:** `.swarm-card { width: 100%; max-width: 100%; box-sizing: border-box; }` hoạt động đẹp từ `360px` đến `900px+`.
-- **Chiều cao tự giãn:** tuyệt đối không dùng `height: 100vh`, `max-height` kèm `overflow-y: auto` tạo scroll trap trong khung chat.
-- **Dark/Light tự động:** nhúng `@media (prefers-color-scheme: dark)` dùng đúng tên CSS tokens ở Mục 2.1.
-- **Escaping XSS nghiêm ngặt:** escape HTML toàn bộ `title`, `goal`, `body`, `owned_files`, `branch`.
+**Mandatory `html_render` constraints:**
+- **No external assets:** zero `<script src>`, `<link href>`, webfonts, or remote images; inline all CSS inside `<style>`.
+- **Zero JS required:** renders completely with HTML + CSS + inline `<svg>`.
+- **No outer background:** `html, body { background: transparent; margin: 0; padding: 0; }`.
+- **Fluid width & no horizontal overflow:** `.swarm-card { width: 100%; max-width: 100%; box-sizing: border-box; }` works cleanly from `360px` to `900px+`.
+- **Auto-growing height:** never use `height: 100vh` or `max-height` with `overflow-y: auto` scroll traps inside chat frames.
+- **Automatic Dark/Light:** embeds `@media (prefers-color-scheme: dark)` using the exact CSS tokens from Section 2.1.
+- **Strict XSS escaping:** HTML-escape all `title`, `goal`, `body`, `owned_files`, and `branch` values.
 
 ```text
 +------------------------------------------------------------------------+
@@ -866,27 +866,27 @@ Endpoint `GET /api/v1/swarms/:id/inline-html` do `t3-swarm-server` render server
 |       \     /                     | ◌ tsk_04 E2E tests   @qa  [0/3]    |
 +-----------------------------------+------------------------------------+
 | Recent Board Posts (latest 3–5)                                        |
-| #42 [verdict]  @verifier -> @api: LGTM sau khi sửa nil check.          |
-| #41 [review]   @api -> @verifier: Đã push patch trên branch feat/auth. |
-| #40 [update]   @coordinator -> @all: Hoàn tất Phase 1, chuyển Phase 2. |
+| #42 [verdict]  @verifier -> @api: LGTM after fixing the nil check.       |
+| #41 [review]   @api -> @verifier: Pushed patch on branch feat/auth.      |
+| #40 [update]   @coordinator -> @all: Phase 1 complete, moving to Phase 2.|
 +------------------------------------------------------------------------+
-| Snapshot at 2026-12-28T15:20:00Z · Mở Dashboard: http://127.0.0.1:4731 |
+| Snapshot at 2026-12-28T15:20:00Z · Dashboard: http://127.0.0.1:4731    |
 +------------------------------------------------------------------------+
 ```
 
 ---
 
-## 5. Đặc tả UI/UX & TypeScript Component Interfaces (Layout, Global Header, Tab 1–3)
+## 5. UI/UX & TypeScript Component Interfaces (Layout, Global Header, Tabs 1-3)
 
-### 5.1 Responsive Breakpoints & Wireframe Tổng thể
+### 5.1 Responsive Breakpoints & Overall Wireframes
 
-| Breakpoint | Chiều rộng | Bối cảnh sử dụng | Bố cục |
+| Breakpoint | Width | Usage Context | Layout |
 | --- | --- | --- | --- |
-| `narrow` | `< 560px` | T3 Preview Panel hẹp (`360–520px`), inline iframe | Header xếp 2 hàng gọn; 4 tab dạng underline cuộn ngang; Kanban xếp dọc/swipe; Graph Inspector mở thành bottom sheet |
-| `medium` | `560–959px` | Split pane vừa | Header 1–2 hàng linh hoạt; Kanban 2 cột; Inspector dạng drawer chồng cạnh phải |
-| `wide` | `>= 960px` | Browser / Desktop rộng (`1280px+`) | Header 1 hàng đầy đủ; Kanban 6 cột (hoặc ẩn cột rỗng có toggle); Graph 70% + Inspector Drawer 30% |
+| `narrow` | `< 560px` | Narrow T3 Preview Panel (`360-520px`), inline iframe | Compact 2-row header; horizontally scrollable underline tabs; vertical/swipe Kanban; Graph Inspector opens as a bottom sheet |
+| `medium` | `560-959px` | Medium split pane | Flexible 1-2 row header; 2-column Kanban; right-edge overlay drawer Inspector |
+| `wide` | `>= 960px` | Wide Browser / Desktop (`1280px+`) | Full 1-row header; 6-column Kanban (toggle to hide empty columns); 70% Graph + 30% Inspector Drawer |
 
-#### Wireframe — Desktop rộng (`>= 960px`)
+#### Wireframe — Wide Desktop (`>= 960px`)
 
 ```text
 +---------------------------------------------------------------------------------------------------+
@@ -894,11 +894,11 @@ Endpoint `GET /api/v1/swarms/:id/inline-html` do `t3-swarm-server` render server
 +---------------------------------------------------------------------------------------------------+
 |  [Overview & Tasks]   [Shared Board (3)]   [Members (5)]   [Graph & Replay]                       |
 +---------------------------------------------------------------------------------------------------+
-|  (Nội dung Tab đang chọn — chiếm toàn bộ chiều rộng, cuộn độc lập trong vùng main)                |
+|  (Selected tab content — full width, scrolls independently inside the main region)                |
 +---------------------------------------------------------------------------------------------------+
 ```
 
-#### Wireframe — T3 Preview Panel hẹp (`360–520px`)
+#### Wireframe — Narrow T3 Preview Panel (`360-520px`)
 
 ```text
 +--------------------------------------------------+
@@ -907,25 +907,25 @@ Endpoint `GET /api/v1/swarms/:id/inline-html` do `t3-swarm-server` render server
 +--------------------------------------------------+
 | Overview | Board (3) | Members | Graph           |
 +--------------------------------------------------+
-| (Nội dung xếp 1 cột, font compact, touch >=36px) |
-| (Inspector Graph & modal mở dạng Bottom Sheet)   |
+| (Single-column, compact font, touch >=36px)      |
+| (Graph Inspector & modals open as Bottom Sheets) |
 +--------------------------------------------------+
 ```
 
 ### 5.2 Global Header (`src/components/Header/`)
 
-**Yêu cầu chức năng:**
-- **Swarm Switcher:** dropdown liệt kê mọi swarm từ `listSwarms()`, hiển thị badge `SwarmStatus`, `done/total` tasks và số `pending_approvals`. Chuyển swarm cập nhật URL `/swarm/:swarm_id` (trên Web) hoặc state + re-subscribe (trên MCP App).
+**Functional requirements:**
+- **Swarm Switcher:** dropdown listing every swarm from `listSwarms()`, showing `SwarmStatus` badge, `done/total` tasks, and `pending_approvals`. Switching updates `/swarm/:swarm_id` (Web) or state + re-subscribe (MCP App).
 - **Mode Pill (`Live` / `Replay (#seq)`):**
-  - Ở live mode: chấm xanh `--success` nhấp nháy nhẹ (tôn trọng `prefers-reduced-motion`) + chữ `Live`.
-  - Khi user đang scrub trên Tab 4 hoặc xem sự kiện quá khứ: pill chuyển sang màu `--warning` hiển thị `Replay (#<seq>)` kèm nút bấm `Go Live` ngay bên cạnh để tránh hiểu nhầm trạng thái cũ là live.
-- **Status Counters:** hiển thị 4 pill đếm `active`, `waiting`, `paused_quota`, `killed` (desktop hiện nhãn đầy đủ; `narrow` hiện dạng `A:2 W:1 Q:0 K:0` kèm `title` tooltip). Bấm vào pill bất kỳ sẽ nhảy sang Tab 3 và lọc nhóm tương ứng.
-- **Pending Approvals Badge:** chỉ nổi bật (màu `--warning`, icon `!`) khi tổng `sum(member.pending_approvals) > 0`; bấm vào mở Tab 3 lọc member có approval đang chờ.
+  - Live mode: softly pulsing `--success` dot (respects `prefers-reduced-motion`) + `Live` label.
+  - While scrubbing on Tab 4 or inspecting past events: turns `--warning` showing `Replay (#<seq>)` with an adjacent `Go Live` button so stale state is never mistaken for live.
+- **Status Counters:** 4 count pills for `active`, `waiting`, `paused_quota`, `killed` (full labels on desktop; `A:2 W:1 Q:0 K:0` with `title` tooltips on `narrow`). Clicking any pill jumps to Tab 3 filtered to that group.
+- **Pending Approvals Badge:** highlighted (`--warning`, `!` icon) only when `sum(member.pending_approvals) > 0`; clicking opens Tab 3 filtered to members awaiting approval.
 - **Emergency Controls:**
-  - Nếu `swarm.status === 'active'`: nút **Pause All** (gửi `pause_all`).
-  - Nếu `swarm.status === 'paused'`: nút **Resume** (gửi `resume_all`).
-  - Nút **Close**: luôn mở `ConfirmModal` cho chọn `completed` hoặc `closed` kèm ghi chú tóm tắt tùy chọn; cảnh báo nếu còn member có `has_unlanded_changes === true`.
-  - Trên `narrow`, gộp `Close` vào menu `•••` để giữ header gọn.
+  - When `swarm.status === 'active'`: **Pause All** button (sends `pause_all`).
+  - When `swarm.status === 'paused'`: **Resume** button (sends `resume_all`).
+  - **Close** button: always opens `ConfirmModal` to choose `completed` or `closed` with an optional summary note; warns if any member has `has_unlanded_changes === true`.
+  - On `narrow`, collapses `Close` into the `•••` menu to keep the header compact.
 
 ```ts
 export interface GlobalHeaderProps {
@@ -973,26 +973,26 @@ export interface EmergencyControlsProps {
 
 ### 5.3 Tab 1 — Overview & Task List (`src/components/Overview/`)
 
-**Thành phần chính:**
-1. **Goal Card (`GoalCard.tsx`):** hiển thị `swarm.goal`, `repo_path` + `default_branch`, đồng hồ `bounce_count / max_bounce_budget` (chuyển `--warning`/`--destructive` khi đạt ≥ 80% / 100%), và thời gian cập nhật gần nhất.
-2. **Overall Progress Bar:** thanh tiến độ phân đoạn (segmented) hiển thị tỉ lệ `done` (`--success`), `in_review` (`--chart-3`), `in_progress` (`--primary`), `blocked` (`--warning`), `cancelled` (`--destructive`), `pending` (`--muted`).
-3. **Segmented Switcher cho 3 chế độ xem (`TaskViewMode = 'checklist' | 'kanban' | 'dag'`):**
-   - **Checklist:** danh sách phẳng sắp theo `task_id` hoặc nhóm theo `TaskStatus`. Mỗi dòng hiển thị: status icon, `task_id`, title, chips `owner` & `verifier` (bấm để focus node trên Tab 4 Graph), tags `owned_files` (rút gọn đường dẫn + cảnh báo `overlap` nếu 2 task chưa `done`/`cancelled` có chung file/glob), bộ đếm `attempt / max_attempts` (highlight `--warning` khi `attempt === max_attempts`), và nút liên kết chéo `Board` (nhảy sang Tab 2 lọc theo `task_id`).
-   - **Kanban:** chia cột theo đúng 6 giá trị `TaskStatus` (`pending`, `in_progress`, `in_review`, `blocked`, `done`, `cancelled`). Cột `cancelled` có thể thu gọn mặc định khi rỗng. Trên `wide`: cuộn ngang nếu cần; trên `narrow`: hiện thanh pill chọn cột hoặc danh sách accordion theo trạng thái. Hỗ trợ read-only phản ánh chuẩn xác trạng thái từ sự kiện (không drag-drop giả lạc quan khi chưa có MCP mutation tool cho UI ngoài `swarm_control`).
-   - **Dependency DAG (mini-graph):** layout phân tầng tĩnh từ `src/state/dag-layout.ts` bằng **thuật toán Kahn layering** (gán `layer = max(layer(dep)) + 1`) + **barycenter heuristic** sắp xếp thứ tự nút trong mỗi layer để giảm cắt cạnh. Vẽ bằng SVG (`<rect>` bo góc `--radius`, cạnh Bézier có mũi tên từ `depends_on_task_id` → `task_id`), đánh dấu nổi bật chuỗi phụ thuộc của task đang hover/chọn, và cảnh báo đỏ nếu dữ liệu chứa cycle.
+**Key components:**
+1. **Goal Card (`GoalCard.tsx`):** shows `swarm.goal`, `repo_path` + `default_branch`, the `bounce_count / max_bounce_budget` gauge (shifts to `--warning`/`--destructive` at >= 80% / 100%), and last updated time.
+2. **Overall Progress Bar:** segmented progress bar showing proportions for `done` (`--success`), `in_review` (`--chart-3`), `in_progress` (`--primary`), `blocked` (`--warning`), `cancelled` (`--destructive`), and `pending` (`--muted`).
+3. **Segmented Switcher for 3 View Modes (`TaskViewMode = 'checklist' | 'kanban' | 'dag'`):**
+   - **Checklist:** flat list sorted by `task_id` or grouped by `TaskStatus`. Each row displays: status icon, `task_id`, title, `owner` & `verifier` chips (click to focus node on Tab 4 Graph), `owned_files` tags (truncated paths + `overlap` warning if 2 non-`done`/non-`cancelled` tasks share a file/glob), `attempt / max_attempts` counter (highlighted `--warning` when `attempt === max_attempts`), and a cross-link `Board` button (jumps to Tab 2 filtered by `task_id`).
+   - **Kanban:** columns for all 6 `TaskStatus` values (`pending`, `in_progress`, `in_review`, `blocked`, `done`, `cancelled`). Empty `cancelled` collapses by default. Horizontal scroll on `wide` if needed; pill selector or status accordions on `narrow`. Read-only reflection of event state (no fake optimistic drag-and-drop without a dedicated UI mutation MCP tool beyond `swarm_control`).
+   - **Dependency DAG (mini-graph):** static layered layout from `src/state/dag-layout.ts` using **Kahn layering** (`layer = max(layer(dep)) + 1`) + a **barycenter heuristic** to order nodes per layer and reduce crossings. Rendered in SVG (rounded `<rect>` with `--radius`, Bezier arrows from `depends_on_task_id` -> `task_id`), highlighting the hovered/selected task's dependency chain and showing a red warning if a cycle exists.
 
-#### Wireframe 3 chế độ xem Tab 1
+#### Wireframe of the 3 Tab 1 Views
 
 ```text
-[Goal] Hoàn tất refactor auth middleware & test E2E        Bounce: 3/12
+[Goal] Complete auth middleware refactor & E2E tests       Bounce: 3/12
 [████████████████░░░░░░░░░░░░] 2/5 done · 1 review · 1 in_progress · 1 blocked
 
 View: (•) Checklist   ( ) Kanban   ( ) Dependency DAG     Filter: [All v]
 
 --- Checklist ---
-[✓] tsk_01  Thiết kế schema token    @db   [v:@verif]  [schema.sql]          1/3  [Board] [Graph]
-[◎] tsk_02  Cập nhật auth guard      @api  [v:@verif]  [auth.rs !overlap]    2/3  [Board] [Graph]
-[!] tsk_03  Cập nhật UI login        @ui   [v:@verif]  [auth.rs !overlap]    1/3  [Board] [Graph]
+[✓] tsk_01  Design token schema      @db   [v:@verif]  [schema.sql]          1/3  [Board] [Graph]
+[◎] tsk_02  Update auth guard        @api  [v:@verif]  [auth.rs !overlap]    2/3  [Board] [Graph]
+[!] tsk_03  Update login UI          @ui   [v:@verif]  [auth.rs !overlap]    1/3  [Board] [Graph]
 
 --- Kanban ---
 | PENDING (0) | IN_PROGRESS (1) | IN_REVIEW (1) | BLOCKED (1) | DONE (2) | CANCELLED (0) |
@@ -1046,30 +1046,30 @@ export interface TaskDagMiniGraphProps {
 
 ### 5.4 Tab 2 — Shared Board (`src/components/Board/`)
 
-**Yêu cầu chức năng:**
+**Functional requirements:**
 - **Incremental / Virtualized Feed (`VirtualPostList.tsx`):**
-  - Tự viết variable-height virtualizer nhẹ (~120 dòng, zero heavy dependency) dùng `ResizeObserver` lưu cache chiều cao thực tế từng `post_seq` (mặc định ước lượng `96px`, cập nhật lại khi mở/đóng `CollapsibleDiff`).
-  - Duy trì `overscan = 5` bài đăng trên/dưới viewport để cuộn mượt ở 60fps với `1.000+` bài đăng.
-  - Khi thêm bài mới lúc `follow === false`, **không** làm nhảy vị trí cuộn (`scroll anchoring`).
-- **Nội dung mỗi `PostCard`:**
-  - Header: `#<post_seq>` (`--font-mono`), `PostKind` pill, `author_name`, badge `MemberRole` (`--chart-1..4`), chip `provider/model` nhỏ gọn, liên kết `task_id` (nếu có), timestamp tương đối (`title` = ISO UTC).
-  - Body: render markdown nhẹ an toàn (code inline, list, fenced code block — không dùng `dangerouslySetInnerHTML` với HTML thô từ agent).
-  - **`@mention` chips bấm được:** click chuột trái để **lọc Board** theo `to = name`; Shift+click (hoặc nút nhỏ trên tooltip) để **nhảy sang Tab 4 Graph và focus node** đó.
-  - **Vạch ngăn `New` (Unread divider):** lưu `lastReadPostSeq` theo từng `swarm_id` (khởi tạo bằng `latest_post_seq` khi lần đầu mở swarm, hoặc cập nhật khi người dùng cuộn chạm đáy lúc live và tab visible). Chèn đường kẻ ngang màu `--primary` nhãn `New` ngay trước bài đăng đầu tiên có `post_seq > lastReadPostSeq`.
-  - **Khối diff/code thu gọn được (`CollapsibleDiff.tsx`):** thu gọn mặc định nếu > 12 dòng, hiển thị số dòng `+added / -removed` và nút `Copy`; tô màu xanh/đỏ dựa trên `--success` / `--destructive` pha alpha nhẹ.
-- **Thanh tìm kiếm & Bộ lọc (`BoardFilterBar.tsx`):** ô search toàn văn (`body` + `diff_patch` + `task_id`, debounce `150ms`), dropdown `from` (`author_name`), dropdown `to` (`@mention`), multi-select `kind` (`PostKind`), dropdown `task` (`TaskId`), nút `Clear filters`.
-- **Nút bật/tắt `Follow` auto-scroll:** mặc định bật (`true`). Tự động tắt ngay khi người dùng cuộn ngược lên cách đáy `> 64px` và hiện floating pill `↓ N new` góc dưới phải; bấm pill hoặc bật lại `Follow` sẽ cuộn xuống đáy và cập nhật `lastReadPostSeq`.
-- **Ô nhập User Quick-Post / Steer (`QuickSteerComposer.tsx`):**
-  - Gửi lệnh `{ action: 'user_post', body, mentions, kind, task_id }` qua `transport.sendControl()` (`POST /api/v1/swarms/:id/control` trên Web, `swarm_control` trên MCP App).
-  - Hỗ trợ autocomplete `@mention` khi gõ `@` (gồm mọi member hiện có + `@all`), tùy chọn `kind` (`user`, `brief`, `alert`), liên kết `task_id` tùy chọn, phím tắt `Ctrl/Cmd+Enter` gửi ngay.
-  - Vô hiệu hóa gửi nếu `swarm.status === 'closed'` (giữ placeholder giải thích rõ).
+  - Lightweight custom variable-height virtualizer (~120 LOC, zero heavy dependencies) using `ResizeObserver` to cache actual row heights per `post_seq` (default estimate `96px`, refreshed when toggling `CollapsibleDiff`).
+  - Maintains `overscan = 5` posts above/below the viewport for smooth 60fps scrolling across `1,000+` posts.
+  - Preserves scroll position (`scroll anchoring`) when new posts arrive while `follow === false`.
+- **Each `PostCard` displays:**
+  - Header: `#<post_seq>` (`--font-mono`), `PostKind` pill, `author_name`, `MemberRole` badge (`--chart-1..4`), compact `provider/model` chip, `task_id` link (if present), relative timestamp (`title` = ISO UTC).
+  - Body: safe lightweight markdown (inline code, lists, fenced code blocks — never `dangerouslySetInnerHTML` with raw agent HTML).
+  - **Clickable `@mention` chips:** left-click to **filter Board** by `to = name`; Shift+click (or tooltip action) to **jump to Tab 4 Graph and focus that node**.
+  - **`New` unread divider:** tracks `lastReadPostSeq` per `swarm_id` (initialized to `latest_post_seq` on first open, advanced when scrolled to bottom while live and tab visible). Renders a horizontal `--primary` line labeled `New` right before the first post with `post_seq > lastReadPostSeq`.
+  - **Collapsible diff/code blocks (`CollapsibleDiff.tsx`):** collapsed by default when > 12 lines, showing `+added / -removed` counts and a `Copy` button; subtle alpha-tinted `--success` / `--destructive` highlighting.
+- **Search & Filter Bar (`BoardFilterBar.tsx`):** full-text search (`body` + `diff_patch` + `task_id`, `150ms` debounce), `from` (`author_name`), `to` (`@mention`), multi-select `kind` (`PostKind`), `task` (`TaskId`), and `Clear filters`.
+- **`Follow` auto-scroll toggle:** enabled (`true`) by default. Automatically disables when scrolling `> 64px` above the bottom, showing a floating `v N new` pill in the bottom-right corner; clicking the pill or re-enabling `Follow` scrolls to the bottom and updates `lastReadPostSeq`.
+- **User Quick-Post / Steer Composer (`QuickSteerComposer.tsx`):**
+  - Sends `{ action: 'user_post', body, mentions, kind, task_id }` via `transport.sendControl()` (`POST /api/v1/swarms/:id/control` on Web, `swarm_control` on MCP App).
+  - Supports `@mention` autocomplete on `@` (all current members + `@all`), optional `kind` (`user`, `brief`, `alert`), optional `task_id` link, and `Ctrl/Cmd+Enter` submit.
+  - Disabled when `swarm.status === 'closed'` (with an explanatory placeholder).
 
 ```ts
 export interface BoardFilterState {
   query: string;
   from: string | null;       // MemberName | 'user' | 'system' | null
   to: string | null;         // MemberName | 'all' | null
-  kinds: PostKind[];         // rỗng = tất cả
+  kinds: PostKind[];         // empty = all
   taskId: TaskId | null;
 }
 
@@ -1112,7 +1112,7 @@ export interface VirtualPostListProps {
 export interface CollapsibleDiffProps {
   patch: string;
   defaultExpanded?: boolean;
-  maxPreviewLines?: number; // mặc định: 12
+  maxPreviewLines?: number; // default: 12
 }
 
 export interface QuickSteerComposerProps {
@@ -1131,27 +1131,27 @@ export interface QuickSteerComposerProps {
 
 ### 5.5 Tab 3 — Members (`src/components/Members/`)
 
-**Quy tắc gom nhóm 5 section (ẩn nhóm rỗng trừ khi user đang lọc trực tiếp):**
-1. **Coordinator:** member có `role === 'coordinator'` và `state !== 'killed'`.
-2. **Active:** member `state === 'active'` (không phải coordinator).
-3. **Waiting (0-token):** member `state === 'waiting'` — hiển thị nhãn nhấn mạnh `0-token sleep`.
-4. **Paused (Quota):** member `state === 'paused_quota'` — hiển thị `quota_reason` và CTA nhanh `Switch Model`.
-5. **Retired / Killed:** member `state === 'killed'` — hiển thị mờ kèm timestamp `killed_at`.
+**5-section grouping rules (empty sections hidden unless directly filtered):**
+1. **Coordinator:** members with `role === 'coordinator'` and `state !== 'killed'`.
+2. **Active:** non-coordinator members with `state === 'active'`.
+3. **Waiting (0-token):** members with `state === 'waiting'` — displays a prominent `0-token sleep` label.
+4. **Paused (Quota):** members with `state === 'paused_quota'` — shows `quota_reason` and a quick `Switch Model` CTA.
+5. **Retired / Killed:** members with `state === 'killed'` — dimmed with `killed_at` timestamp.
 
-**Thông tin hiển thị trên mỗi `MemberCard`:**
-- `name`, badge `MemberRole`, pill `MemberState`.
-- Badge `provider / model` (`--font-mono`).
-- Pill `workspace_mode` (`shared` hoặc `worktree`) + tên `branch` + icon cảnh báo `--warning` nếu `has_unlanded_changes === true`.
-- `#post_seq` mới nhất của member (bấm để nhảy sang Tab 2 lọc `from = member.name`).
-- `current_task_id` hiện tại (bấm để mở Tab 1 focus task đó).
-- Badge `pending_approvals` nếu `> 0`.
+**Details shown on each `MemberCard`:**
+- `name`, `MemberRole` badge, `MemberState` pill.
+- `provider / model` badge (`--font-mono`).
+- `workspace_mode` pill (`shared` or `worktree`) + `branch` name + `--warning` alert icon when `has_unlanded_changes === true`.
+- Latest `#post_seq` authored by the member (click to jump to Tab 2 filtered by `from = member.name`).
+- Current `current_task_id` (click to open Tab 1 focusing that task).
+- `pending_approvals` badge when `> 0`.
 
-**Hành động trên mỗi `MemberCard`:**
-- **Open / Copy T3 Thread Link:** hiển thị link verbatim `t3_thread_link` (không rút gọn thành plain title hay bare ID khi copy); nút Open gọi `transport.openExternalLink(t3_thread_link)`.
-- **Switch Model (`SwitchModelModal`):** form nhập/chọn `provider`, `model`, `reason` và gọi `sendControl({ action: 'switch_model', ... })`. Không cho dùng trên member đã `killed`.
+**Actions on each `MemberCard`:**
+- **Open / Copy T3 Thread Link:** renders the verbatim `t3_thread_link` (never abbreviated to a plain title or bare ID when copying); Open calls `transport.openExternalLink(t3_thread_link)`.
+- **Switch Model (`SwitchModelModal`):** form for `provider`, `model`, `reason` dispatching `sendControl({ action: 'switch_model', ... })`. Disabled for `killed` members.
 - **Kill Member (`KillMemberModal`):**
-  - Với member `shared` hoặc `worktree` sạch: modal xác nhận chuẩn kèm ô nhập `reason`.
-  - **Cảnh báo bắt buộc khi `has_unlanded_changes === true`:** hiển thị alert box màu `--destructive` ghi rõ `worktree_path`, `branch`, và cảnh báo mất commit/thay đổi chưa land; **khóa nút xác nhận Kill** cho tới khi người dùng tick checkbox *"Tôi hiểu worktree này còn thay đổi chưa land và vẫn muốn dừng member"* (`force_unlanded: true`).
+  - Clean `shared` or `worktree` member: standard confirmation modal with optional `reason`.
+  - **Mandatory warning when `has_unlanded_changes === true`:** displays a `--destructive` alert box listing `worktree_path`, `branch`, and warning of lost unlanded commits/changes; **disables the Kill confirm button** until the user ticks *"I understand this worktree has unlanded changes and still want to terminate this member"* (`force_unlanded: true`).
 
 ```ts
 export type MemberGroupKey = 'coordinator' | 'active' | 'waiting' | 'paused_quota' | 'killed';
@@ -1200,64 +1200,64 @@ export interface KillMemberModalProps {
 
 ---
 
-## 6. Tab 4 — Graph Visualize (Engine, Visual Grammar, Cạnh & Packet Pulse)
+## 6. Tab 4 — Graph Visualization (Engine, Visual Grammar, Edges & Packet Pulses)
 
-### 6.1 Lựa chọn Graph Engine: **D3-force + Preact SVG** vs Cytoscape.js
+### 6.1 Graph Engine Selection: **D3-force + Preact SVG** vs Cytoscape.js
 
-| Tiêu chí | D3-force + Preact SVG *(Được chọn)* | Cytoscape.js |
+| Criterion | D3-force + Preact SVG *(Selected)* | Cytoscape.js |
 | --- | --- | --- |
-| Kích thước bundle (gzip) | **~18–22 KB** (chỉ import `d3-force`, `d3-zoom`, `d3-drag`, `d3-selection`) | ~110–145 KB (vượt riêng ngân sách cả ứng dụng) |
-| Độ sắc nét SVG ring / badge / text | **Vector sắc nét tuyệt đối** ở mọi DPI; hỗ trợ CSS custom properties, pulse ring CSS `@keyframes`, `<title>` a11y, crisp pill badge | Mặc định render Canvas 2D; custom SVG ring phức tạp và text badge bị phụ thuộc raster DPR |
-| Đồng bộ Dark/Light & SEP-1865 theme | **Tự động 0ms** qua `var(--chart-1)`, `var(--border)`, `var(--warning)` | Phải gọi `cy.style().update()` thủ công khi HostContext đổi biến CSS |
-| Hiệu năng ở quy mô swarm thực tế | Rất mượt cho **3–25 nodes, 10–150 edges** (dễ dàng 60fps với SVG) | Tối ưu cho 500–5.000+ nodes (quá thừa cho `t3-swarm`) |
-| Chia sẻ visual grammar với `inline-html` | **Dùng chung cùng công thức hình dạng & Bézier** với SVG tĩnh server-side | Không tái sử dụng được cho HTML tĩnh zero-JS |
-| Kiểm thử & bảo trì | Pure layout coordinates, dễ snapshot test SVG DOM bằng Vitest/happy-dom | Khó test Canvas DOM trong `happy-dom` |
+| Bundle size (gzip) | **~18-22 KB** (imports only `d3-force`, `d3-zoom`, `d3-drag`, `d3-selection`) | ~110-145 KB (exceeds the entire app budget alone) |
+| SVG ring / badge / text crispness | **Razor-sharp vectors** at all DPIs; native CSS custom properties, `@keyframes` pulse rings, `<title>` a11y, crisp pill badges | Defaults to 2D Canvas; complex SVG rings and text badges depend on raster DPR |
+| Dark/Light & SEP-1865 theme sync | **Instant (0ms)** via `var(--chart-1)`, `var(--border)`, `var(--warning)` | Requires manual `cy.style().update()` calls when HostContext updates CSS vars |
+| Performance at swarm scale | Silky smooth for **3-25 nodes, 10-150 edges** (easy 60fps in SVG) | Built for 500-5,000+ nodes (overkill for `t3-swarm`) |
+| Shared visual grammar with `inline-html` | **Shares exact shape & Bezier math** with server-side static SVG | Cannot be reused for zero-JS static HTML |
+| Testing & maintenance | Pure layout coordinates, easy SVG DOM snapshots in Vitest/happy-dom | Hard to test Canvas DOM in `happy-dom` |
 
-**Kết luận chọn:** Dùng **D3-force** tính toán vị trí `(x, y)` ổn định (seed xác định theo hash `member_id` + cố định `coordinator` ở gần tâm `(0, 0)`) và **Preact SVG** render nodes, rings, badges, edges và packet pulse. Cho phép user kéo thả node (`d3-drag`), zoom/pan (`d3-zoom`), nút `Fit` và nút `Reset layout`.
+**Decision:** Use **D3-force** to compute stable `(x, y)` coordinates (deterministic seed hashed from `member_id` + pinning `coordinator` near `(0, 0)`) and **Preact SVG** to render nodes, rings, badges, edges, and packet pulses. Supports node dragging (`d3-drag`), zoom/pan (`d3-zoom`), `Fit`, and `Reset layout`.
 
-### 6.2 Visual Grammar: 4 `MemberRole` × 4 `MemberState`
+### 6.2 Visual Grammar: 4 `MemberRole` x 4 `MemberState`
 
-| `MemberRole` | Hình dạng SVG (bán kính chuẩn `R = 24px`) | Màu viền / điểm nhấn |
+| `MemberRole` | SVG Shape (base radius `R = 24px`) | Stroke / Accent Color |
 | --- | --- | --- |
-| `coordinator` | **Hexagon** (lục giác đều, `R = 28px`, đặt ở lực hút tâm mạnh hơn) | `--chart-1` |
-| `worker` | **Circle** (hình tròn, `R = 24px`) | `--chart-2` |
-| `verifier` | **Diamond / Shield** (tứ giác xoay / khiên bảo vệ, `R = 26px`) | `--chart-3` |
-| `monitor` | **Octagon** (bát giác đều, `R = 22px`) | `--chart-4` |
+| `coordinator` | **Hexagon** (regular hexagon, `R = 28px`, stronger centering pull) | `--chart-1` |
+| `worker` | **Circle** (`R = 24px`) | `--chart-2` |
+| `verifier` | **Diamond / Shield** (rotated diamond / shield, `R = 26px`) | `--chart-3` |
+| `monitor` | **Octagon** (regular octagon, `R = 22px`) | `--chart-4` |
 
-| `MemberState` | Biểu diễn trực quan trên node | Animation (tắt khi `prefers-reduced-motion: reduce`) |
+| `MemberState` | Visual Representation on Node | Animation (disabled under `prefers-reduced-motion: reduce`) |
 | --- | --- | --- |
-| `active` | Vòng ngoài đồng tâm (pulse ring) màu `--success` | Scale `1.0 → 1.38`, opacity `0.75 → 0.0`, chu kỳ `1.8s ease-out infinite` |
-| `waiting` | Mờ tĩnh (`opacity: 0.62`), badge góc nhỏ `0t` (0-token sleep) | Không animation |
-| `paused_quota` | Viền kép màu hổ phách `--warning` + icon tạm dừng / đồng hồ cát ở góc trên phải | Không nhấp nháy gắt (chỉ tĩnh nổi bật) |
-| `killed` | `stroke-dasharray: "4 3"`, `opacity: 0.42`, màu `--destructive` + gạch chéo nhỏ | Không animation |
+| `active` | Concentric outer pulse ring in `--success` | Scale `1.0 -> 1.38`, opacity `0.75 -> 0.0`, `1.8s ease-out infinite` |
+| `waiting` | Static dimmed (`opacity: 0.62`), small `0t` corner badge (0-token sleep) | None |
+| `paused_quota` | Double amber border `--warning` + pause/hourglass icon top-right | None (static high-visibility) |
+| `killed` | `stroke-dasharray: "4 3"`, `opacity: 0.42`, `--destructive` + small cross | None |
 
-**Thông tin kèm trên node:**
-- Nhãn tên `@<name>` phía dưới node (`--font-mono`, 11px).
-- Badge `unreadCount` góc trên phải nếu `> 0` (vòng tròn `--primary` chữ số trắng).
-- Dot cảnh báo `--warning` góc dưới trái nếu `pending_approvals > 0`.
-- Ring glow `--chart-6` thoáng qua `800ms` khi node là đối tượng được `monitor.nudged` hoặc liên quan `budget.exceeded`.
+**Node overlays:**
+- `@<name>` label beneath the node (`--font-mono`, 11px).
+- Top-right `unreadCount` badge when `> 0` (`--primary` circle, white count).
+- Bottom-left `--warning` dot when `pending_approvals > 0`.
+- Transient `800ms` `--chart-6` ring glow when targeted by `monitor.nudged` or involved in `budget.exceeded`.
 
-### 6.3 Cạnh cong có hướng (`@mention`), Trọng số & Packet Pulse
+### 6.3 Curved Directed Edges (`@mention`), Weighting & Packet Pulses
 
-1. **Quadratic Bézier chống chồng chéo cạnh 2 chiều (`A→B` và `B→A`):**
-   - Cho điểm đầu `S(x1, y1)` và điểm cuối `T(x2, y2)` đã cắt ngắn chạm biên hình dạng node (`R + 6px` để đầu mũi tên không lấp dưới node).
-   - Vector pháp tuyến đơn vị: `nx = -(y2 - y1) / dist`, `ny = (x2 - x1) / dist`.
-   - Độ cong `offset`:
-     - Nếu **chỉ có 1 chiều**: `offset = clamp(dist * 0.12, 16, 40)`.
-     - Nếu **có cạnh ngược chiều `B→A`**: mỗi cạnh lệch theo dấu chiều của cặp `(S→T)` với `offset = clamp(dist * 0.22, 24, 56)` để 2 cung tách hẳn nhau.
+1. **Quadratic Bezier preventing bidirectional overlap (`A->B` and `B->A`):**
+   - Given start `S(x1, y1)` and end `T(x2, y2)` clipped to each node's shape boundary (`R + 6px` so arrowheads are never occluded).
+   - Unit normal vector: `nx = -(y2 - y1) / dist`, `ny = (x2 - x1) / dist`.
+   - Curve `offset`:
+     - **One-way edge only:** `offset = clamp(dist * 0.12, 16, 40)`.
+     - **Reverse edge `B->A` exists:** offset each arc opposite ways by `(S->T)` direction with `offset = clamp(dist * 0.22, 24, 56)` so both curves separate cleanly.
    - Control point `C = ((x1 + x2)/2 + nx * offset, (y1 + y2)/2 + ny * offset)`.
-   - Điểm đặt pill badge số lượng (`t = 0.5`): `M = 0.25*S + 0.5*C + 0.25*T`.
-2. **Độ dày theo trọng số số bài đăng:**
+   - Count pill anchor (`t = 0.5`): `M = 0.25*S + 0.5*C + 0.25*T`.
+2. **Stroke width scaled by post count:**
    ```ts
    export function edgeStrokeWidth(postCount: number): number {
      return Math.min(6.5, Math.max(1.5, 1.5 + Math.log2(1 + postCount) * 1.4));
    }
    ```
-   - Mặc định màu `--chart-5` (độ mờ `0.55`); tăng lên `1.0` + highlight khi hover/chọn node hoặc cạnh, hoặc khi `lastPostSeq` khớp `highlightedPost`.
-   - **Trường hợp `@all`:** không vẽ hàng chục cạnh chéo gây rối; phát 1 **broadcast ring** lan tỏa từ node gửi (`R → R*4.5`, opacity `0.6 → 0` trong `700ms`) và ghi nhận số lượng broadcast vào Inspector của node.
-3. **Packet Pulse khi có `board.posted`:**
-   - Khi nhận event `board.posted` (live hoặc replay step/play), tạo `ActivePulse` cho mỗi cạnh `author → target` trong `mentions` (tối đa 12 pulse đồng thời để bảo toàn hiệu năng).
-   - Vẽ `<circle r="4.5" fill="var(--chart-5)">` di chuyển dọc `SVGPathElement.getPointAtLength(progress * totalLength)` qua `requestAnimationFrame` trong `650ms` (ease-out). Với cạnh từ `user` (không phải member node) hoặc `system`, chỉ làm sáng ring của các node nhận.
+   - Default stroke `--chart-5` (`0.55` opacity); rises to `1.0` + highlight on hover/selection or when `lastPostSeq` matches `highlightedPost`.
+   - **`@all` broadcasts:** instead of cluttering the canvas with dozens of crossing edges, emit one expanding **broadcast ring** from the sender (`R -> R*4.5`, opacity `0.6 -> 0` over `700ms`) and record the broadcast count in the node Inspector.
+3. **Packet pulses on `board.posted`:**
+   - When `board.posted` arrives (live or replay step/play), spawn an `ActivePulse` per `author -> target` edge in `mentions` (capped at 12 concurrent pulses for performance).
+   - Animates `<circle r="4.5" fill="var(--chart-5)">` along `SVGPathElement.getPointAtLength(progress * totalLength)` via `requestAnimationFrame` over `650ms` (ease-out). Posts from `user` (not a member node) or `system` highlight recipient node rings instead.
 
 ### 6.4 Wireframe Graph + Scrubber + Inspector Drawer
 
@@ -1307,14 +1307,14 @@ export interface GraphTabProps {
 
 ## 7. Deterministic Replay Engine (`reduceEvents(events, targetSeq)`) & Scrubber UI
 
-### 7.1 Nguyên tắc Determinism & Checkpoint Cache
+### 7.1 Determinism Principles & Checkpoint Cache
 
-- **Pure function tuyệt đối:** `reduceEvents(events, targetSeq)` không đọc `Date.now()`, không gọi `Math.random()`, không phụ thuộc thứ tự object key ngoài `event_seq`, không mutate mảng `events` hoặc payload đầu vào.
-- **Autoritative clock:** chỉ dùng `event_seq` (đơn điệu tăng `1..N`). Bất kỳ event trùng lặp hoặc có `event_seq > targetSeq` đều bị bỏ qua.
-- **Thứ tự sắp xếp chuẩn:** trước khi reduce, đảm bảo event đã sắp xếp tăng dần theo `event_seq` và loại trùng (giữ bản đầu tiên cho mỗi `event_seq`).
-- **Checkpoint cache (hiệu năng `< 1ms` khi scrub):** lưu bản snapshot bất biến (`structuredClone` hoặc immutable persistent copy) mỗi `CHECKPOINT_INTERVAL = 100` events (`seq = 100, 200, 300, ...`). Khi scrub tới `targetSeq`, engine lấy checkpoint lớn nhất `<= targetSeq` rồi chỉ fold tối đa 99 events tiếp theo. Khi chạy forward từng bước (`targetSeq = prev + 1`), có thể apply trực tiếp `applyEvent(prevState, nextEvent)`.
+- **Strictly pure function:** `reduceEvents(events, targetSeq)` never reads `Date.now()`, never calls `Math.random()`, never depends on object key order beyond `event_seq`, and never mutates the input `events` array or payloads.
+- **Authoritative clock:** uses only `event_seq` (monotonically increasing `1..N`). Duplicate events or events with `event_seq > targetSeq` are ignored.
+- **Canonical ordering:** before folding, sort events ascending by `event_seq` and deduplicate (keeping the first entry per `event_seq`).
+- **Checkpoint cache (`< 1ms` scrubbing):** stores an immutable snapshot (`structuredClone` or persistent copy) every `CHECKPOINT_INTERVAL = 100` events (`seq = 100, 200, 300, ...`). When scrubbing to `targetSeq`, fetch the largest checkpoint `<= targetSeq` and fold at most 99 remaining events. Single-stepping forward (`targetSeq = prev + 1`) calls `applyEvent(prevState, nextEvent)` directly.
 
-### 7.2 TypeScript Interfaces cho `ReplayState` (`ui/src/state/replay-engine.ts`)
+### 7.2 TypeScript Interfaces for `ReplayState` (`ui/src/state/replay-engine.ts`)
 
 ```ts
 export interface MemberSnapshotState {
@@ -1334,7 +1334,7 @@ export interface GraphEdgeState {
   count: number;
   lastPostSeq: PostSeq;
   lastEventSeq: EventSeq;
-  postSeqs: PostSeq[];         // danh sách để mở nhanh trong Edge Inspector
+  postSeqs: PostSeq[];         // list of post_seqs for quick opening in Edge Inspector
 }
 
 export interface HighlightedPostState {
@@ -1378,29 +1378,29 @@ export interface ReplayState {
 }
 ```
 
-### 7.3 Bảng chuyển đổi trạng thái cho đầy đủ **17 `EventType`**
+### 7.3 State Transition Table for All **17 `EventType` Values**
 
-| # | `EventType` | Thay đổi trên `ReplayState` |
+| # | `EventType` | Mutation on `ReplayState` |
 | --- | --- | --- |
-| 1 | `swarm.created` | Khởi tạo `state.swarm = { ...payload.swarm }` |
-| 2 | `swarm.updated` | Merge `payload.patch` vào `state.swarm` |
-| 3 | `swarm.paused` | Đặt `state.swarm.status = 'paused'`, `updated_at = event.ts` |
-| 4 | `swarm.resumed` | Đặt `state.swarm.status = 'active'`, `updated_at = event.ts` |
-| 5 | `swarm.closed` | Đặt `state.swarm.status = payload.status`, `closed_at = event.ts` |
-| 6 | `member.added` | Thêm `members[name]`, ánh xạ `memberIdToName[member_id] = name`, đặt `unreadCounts[name] = 0` |
-| 7 | `member.updated` | Merge `payload.patch` vào `members[name].member` |
-| 8 | `member.state_changed` | Cập nhật `member.state = to_state`; nếu `to_state === 'waiting'` thì reset `unreadCounts[name] = 0` (đã đọc hết trước khi sleep 0-token) |
-| 9 | `member.model_switched` | Cập nhật `member.provider = to_provider`, `member.model = to_model` |
-| 10 | `member.killed` | Đặt `member.state = 'killed'`, `isAlive = false`, `killed_at = event.ts`, `unreadCounts[name] = 0` |
-| 11 | `board.posted` | Push `post` vào `posts`; cập nhật `highlightedPost`; nếu `author` là member: tăng `sentCount`, cập nhật `last_post_seq`, reset `unreadCounts[author] = 0`; với mỗi `target` trong `post.mentions`: nếu `'all'` thì tăng `broadcastCount` cho author & tăng `unreadCounts` cho mọi member còn sống khác author; ngược lại nếu `target` là member còn sống khác author thì upsert cạnh `author->target`, tăng `receivedCount`, tăng `unreadCounts[target]`, thêm `ActivePulse` |
-| 12 | `task.created` | Thêm `tasks[task.task_id] = { ...payload.task }` |
-| 13 | `task.updated` | Merge `payload.patch` vào `tasks[task_id]` |
-| 14 | `task.dep_added` | Thêm cặp `{ swarm_id, task_id, depends_on_task_id }` vào `task_dependencies` nếu chưa tồn tại |
-| 15 | `task.dep_removed` | Xóa cặp tương ứng khỏi `task_dependencies` |
-| 16 | `monitor.nudged` | Tăng `nudgedCount` cho mỗi `target` trong `target_names`, append vào `alerts` |
-| 17 | `budget.exceeded` | Nếu `scope === 'swarm'` cập nhật `state.swarm.bounce_count = payload.current`, append vào `alerts` |
+| 1 | `swarm.created` | Initializes `state.swarm = { ...payload.swarm }` |
+| 2 | `swarm.updated` | Merges `payload.patch` into `state.swarm` |
+| 3 | `swarm.paused` | Sets `state.swarm.status = 'paused'`, `updated_at = event.ts` |
+| 4 | `swarm.resumed` | Sets `state.swarm.status = 'active'`, `updated_at = event.ts` |
+| 5 | `swarm.closed` | Sets `state.swarm.status = payload.status`, `closed_at = event.ts` |
+| 6 | `member.added` | Adds `members[name]`, maps `memberIdToName[member_id] = name`, sets `unreadCounts[name] = 0` |
+| 7 | `member.updated` | Merges `payload.patch` into `members[name].member` |
+| 8 | `member.state_changed` | Sets `member.state = to_state`; when `to_state === 'waiting'`, resets `unreadCounts[name] = 0` (caught up before 0-token sleep) |
+| 9 | `member.model_switched` | Sets `member.provider = to_provider`, `member.model = to_model` |
+| 10 | `member.killed` | Sets `member.state = 'killed'`, `isAlive = false`, `killed_at = event.ts`, `unreadCounts[name] = 0` |
+| 11 | `board.posted` | Pushes `post` to `posts`; updates `highlightedPost`; if `author` is a member, increments `sentCount`, updates `last_post_seq`, resets `unreadCounts[author] = 0`; for each `target` in `post.mentions`: `'all'` increments `broadcastCount` and `unreadCounts` for all other live members; otherwise a live non-self `target` upserts edge `author->target`, increments `receivedCount` and `unreadCounts[target]`, and appends an `ActivePulse` |
+| 12 | `task.created` | Adds `tasks[task.task_id] = { ...payload.task }` |
+| 13 | `task.updated` | Merges `payload.patch` into `tasks[task_id]` |
+| 14 | `task.dep_added` | Inserts `{ swarm_id, task_id, depends_on_task_id }` into `task_dependencies` if absent |
+| 15 | `task.dep_removed` | Removes the matching pair from `task_dependencies` |
+| 16 | `monitor.nudged` | Increments `nudgedCount` for each `target` in `target_names`, appends to `alerts` |
+| 17 | `budget.exceeded` | If `scope === 'swarm'`, sets `state.swarm.bounce_count = payload.current`; appends to `alerts` |
 
-### 7.4 Pseudocode `reduceEvents(events, targetSeq)` (Hoàn chỉnh, exhaustive 17 cases)
+### 7.4 `reduceEvents(events, targetSeq)` Pseudocode (Complete, Exhaustive 17 Cases)
 
 ```ts
 export function createEmptyReplayState(targetSeq: EventSeq): ReplayState {
@@ -1433,7 +1433,7 @@ export function normalizeEvents(events: readonly SwarmEvent[]): SwarmEvent[] {
 
 export function applyEvent(state: ReplayState, event: SwarmEvent): void {
   state.appliedSeq = event.event_seq;
-  state.recentPulses = []; // pulses chỉ gắn với event vừa step/apply
+  state.recentPulses = []; // pulses apply only to the just-stepped/applied event
 
   switch (event.type) {
     case 'swarm.created':
@@ -1696,7 +1696,7 @@ export function applyEvent(state: ReplayState, event: SwarmEvent): void {
       break;
 
     default: {
-      // Exhaustive compile-time guard cho đúng 17 EventType
+      // Exhaustive compile-time guard covering all 17 EventType values
       const _exhaustive: never = event;
       throw new Error(`Unhandled EventType: ${JSON.stringify(_exhaustive)}`);
     }
@@ -1711,7 +1711,7 @@ export function reduceEvents(
   const ordered = normalizeEvents(events);
   const clampedTarget = Math.max(0, targetSeq);
 
-  // Tìm checkpoint hợp lệ lớn nhất <= clampedTarget (nếu có cache)
+  // Find the largest valid checkpoint <= clampedTarget (if cached)
   let baseSeq = 0;
   let state: ReplayState = createEmptyReplayState(clampedTarget);
 
@@ -1738,38 +1738,38 @@ export function reduceEvents(
 }
 ```
 
-### 7.5 Thanh Replay Scrubber UI & Inspector Drawer
+### 7.5 Replay Scrubber UI Bar & Inspector Drawer
 
-- **Điều khiển Scrubber:**
-  - Nút `Step Back` (`|<` — `event_seq - 1`, phím tắt `ArrowLeft`).
-  - Nút `Play` / `Pause` (phím tắt `Space`). Khoảng nghỉ giữa các sự kiện: `1x = 900ms`, `2x = 450ms`, `5x = 180ms`. Tự dừng khi chạm `latestEventSeq`.
-  - Nút `Step Forward` (`>|` — `event_seq + 1`, phím tắt `ArrowRight`).
-  - Bộ chọn tốc độ `1x / 2x / 5x`.
-  - Thanh `<input type="range" min="1" max={latestEventSeq} value={replaySeq}>` kèm tick markers màu sắc (`board.posted`, `member.state_changed`, `task.*`, `monitor.nudged`/`budget.exceeded`).
-  - Nút `Live`: thoát Replay mode, bật lại Live view ngay lập tức và đồng bộ `replaySeq = latestEventSeq`.
-- **Đồng bộ xuyên suốt 4 tabs:** khi `mode === 'replay'`, cả Overview/Tasks, Shared Board, Members và Graph đều đọc từ `replayState` tại `replaySeq` (Header hiển thị pill `--warning` `Replay (#<seq>)`), và vô hiệu hóa tạm thời các mutation buttons trong `QuickSteerComposer`/`MembersTab` cho tới khi bấm `Go Live`.
-- **Ngăn kéo Inspector (`GraphInspectorDrawer.tsx`):**
-  - Bấm **node**: hiển thị role, state, provider/model, worktree/branch, `current_task_id`, `unreadCounts[name]`, `sent/received/broadcast/nudgedCount`, danh sách cạnh vào/ra, nút `View Board` và `Open T3 Thread`.
-  - Bấm **cạnh (`from->to`)**: hiển thị tổng số bài `@mention`, danh sách các `#post_seq` (bấm vào mở đúng bài đăng trên Board), và thời điểm gần nhất.
-  - Trên `narrow (< 560px)`: tự chuyển thành bottom sheet kéo đóng/mở được với nút `Close`.
+- **Scrubber controls:**
+  - `Step Back` (`|<` — `event_seq - 1`, shortcut `ArrowLeft`).
+  - `Play` / `Pause` (shortcut `Space`). Step interval: `1x = 900ms`, `2x = 450ms`, `5x = 180ms`. Auto-stops at `latestEventSeq`.
+  - `Step Forward` (`>|` — `event_seq + 1`, shortcut `ArrowRight`).
+  - Speed selector `1x / 2x / 5x`.
+  - `<input type="range" min="1" max={latestEventSeq} value={replaySeq}>` with color-coded tick markers (`board.posted`, `member.state_changed`, `task.*`, `monitor.nudged`/`budget.exceeded`).
+  - `Live` button: exits Replay mode immediately and snaps `replaySeq = latestEventSeq`.
+- **Cross-tab sync:** while `mode === 'replay'`, Overview/Tasks, Shared Board, Members, and Graph all read from `replayState` at `replaySeq` (Header shows `--warning` pill `Replay (#<seq>)`), temporarily disabling mutation buttons in `QuickSteerComposer`/`MembersTab` until `Go Live` is clicked.
+- **Inspector Drawer (`GraphInspectorDrawer.tsx`):**
+  - Click a **node**: displays role, state, provider/model, worktree/branch, `current_task_id`, `unreadCounts[name]`, `sent/received/broadcast/nudgedCount`, inbound/outbound edges, `View Board`, and `Open T3 Thread`.
+  - Click an **edge (`from->to`)**: displays total `@mention` count, clickable `#post_seq` list (jumps to that post on Board), and latest timestamp.
+  - On `narrow (< 560px)`: automatically renders as a dismissible bottom sheet with a `Close` button.
 
 ---
 
-## 8. Chiến lược Kiểm thử & Quality Gates (`ui/tests/`)
+## 8. Testing Strategy & Quality Gates (`ui/tests/`)
 
-### 8.1 Bộ kiểm thử bắt buộc
+### 8.1 Mandatory Test Suite
 
-| File test | Phạm vi | Tiêu chí PASS |
+| Test File | Scope | Pass Criteria |
 | --- | --- | --- |
-| `replay-engine.test.ts` | Determinism cho cả 17 `EventType` | Scrub tiến/lùi/trực tiếp tới cùng `targetSeq` trả `toEqual` giống hệt nhau; `Object.freeze` toàn bộ `events` không ném lỗi (purity); checkpoint cache (`100` interval) cho kết quả trùng khớp full fold; verify invariants `unreadCounts`, `edges`, `task_dependencies`, và exhaustive error nếu event không hợp lệ |
-| `task-views.test.tsx` | Smoke tests cho 3 views của Overview/Tasks | Render `Checklist`, `Kanban` (đủ 6 cột `TaskStatus`), `Dependency DAG` (layering Kahn + cảnh báo cycle khi cố tình tạo chu trình), phát hiện `owned_files` overlap, callback liên kết chéo sang Board & Graph |
-| `board-and-members.test.tsx` | Board filter, diff, quick-steer & Kill guard | `@mention` chip lọc đúng `to`, vạch `New` đặt đúng sau `lastReadPostSeq`, `CollapsibleDiff` thu gọn khi > 12 dòng, `QuickSteerComposer` gửi `ControlAction`, `KillMemberModal` **khóa nút xác nhận** nếu `has_unlanded_changes: true` mà chưa tick checkbox |
-| `mcp-app-transport.test.ts` | Mock `window.postMessage` harness cho `McpAppTransport` | Giả lập `MockMcpHost`: kiểm tra handshake `ui/initialize` → `ui/notifications/initialized`, nhận `tool-result` & `host-context-changed` (đổi theme dark/light + CSS vars), mapping `sendControl` → `tools/call swarm_control`, adaptive polling, circuit breaker sau 3 lỗi; **assert `globalThis.fetch` và `WebSocket` có `0` calls** |
-| `web-transport.test.ts` | `WebTransport` reliability | Gap detection (`seq 1, 2, 5` → buffer `5`, fetch `events?since_seq=2`, apply `3, 4, 5` đúng thứ tự), deduplication (`seq <= lastAppliedSeq`), `resync_required` gọi snapshot, exponential backoff reconnect + jitter ±20%, chuyển `degraded_polling` sau 5 lần fail |
-| `inline-html.test.ts` | Contract HTML tĩnh cho `html_render` | Khẳng định output từ `/api/v1/swarms/:id/inline-html` không chứa `<script>`, `<link rel="stylesheet">`, `http://` external assets, `100vh`, có `background: transparent`, có `<svg>`, có `@media (prefers-color-scheme: dark)`, và escape `<script>` độc hại trong `post.body` |
-| `responsive.spec.ts` | Playwright viewports hẹp & rộng | Kiểm tra tại `360x720`, `420x720`, `520x720` (T3 Preview Panel) và `1280x800`, `1440x900` (desktop): `document.documentElement.scrollWidth <= window.innerWidth` (không horizontal overflow ở shell), header không đè chồng nút, Inspector mở bottom sheet ở `< 560px` |
+| `replay-engine.test.ts` | Determinism across all 17 `EventType` values | Scrubbing forward/backward/directly to the same `targetSeq` yields `toEqual` identical state; `Object.freeze` on all `events` throws zero errors (purity); checkpoint cache (`100` interval) matches full fold; validates `unreadCounts`, `edges`, `task_dependencies`, and exhaustive error on invalid event |
+| `task-views.test.tsx` | Smoke tests for the 3 Overview/Tasks views | Renders `Checklist`, `Kanban` (all 6 `TaskStatus` columns), `Dependency DAG` (Kahn layering + cycle warning when a cycle is injected), detects `owned_files` overlap, and verifies cross-link callbacks to Board & Graph |
+| `board-and-members.test.tsx` | Board filters, diff, quick-steer & Kill guard | `@mention` chip filters `to` correctly, `New` divider sits right after `lastReadPostSeq`, `CollapsibleDiff` collapses at > 12 lines, `QuickSteerComposer` sends `ControlAction`, `KillMemberModal` **disables confirm button** when `has_unlanded_changes: true` without checkbox ticked |
+| `mcp-app-transport.test.ts` | Mock `window.postMessage` harness for `McpAppTransport` | Simulates `MockMcpHost`: checks `ui/initialize` -> `ui/notifications/initialized` handshake, `tool-result` & `host-context-changed` (dark/light theme + CSS vars), `sendControl` -> `tools/call swarm_control`, adaptive polling, circuit breaker after 3 errors; **asserts `0` calls to `globalThis.fetch` and `WebSocket`** |
+| `web-transport.test.ts` | `WebTransport` reliability | Gap detection (`seq 1, 2, 5` -> buffers `5`, fetches `events?since_seq=2`, applies `3, 4, 5` in order), deduplication (`seq <= lastAppliedSeq`), `resync_required` triggers snapshot, exponential backoff + +/-20% jitter, transitions to `degraded_polling` after 5 failures |
+| `inline-html.test.ts` | Static HTML contract for `html_render` | Asserts `/api/v1/swarms/:id/inline-html` contains no `<script>`, `<link rel="stylesheet">`, external `http://` assets, or `100vh`; includes `background: transparent`, `<svg>`, `@media (prefers-color-scheme: dark)`; escapes malicious `<script>` in `post.body` |
+| `responsive.spec.ts` | Playwright narrow & wide viewports | Verifies at `360x720`, `420x720`, `520x720` (T3 Preview Panel) and `1280x800`, `1440x900` (desktop): `document.documentElement.scrollWidth <= window.innerWidth` (no shell horizontal overflow), no overlapping header controls, Inspector opens as a bottom sheet below `560px` |
 
-### 8.2 Mẫu Harness `MockMcpHost` (`ui/tests/mcp-app-transport.test.ts`)
+### 8.2 Sample `MockMcpHost` Harness (`ui/tests/mcp-app-transport.test.ts`)
 
 ```ts
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1826,7 +1826,7 @@ class MockMcpHost {
 describe('McpAppTransport sandbox isolation', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('giao tiếp hoàn toàn qua postMessage và không gọi fetch/WebSocket', async () => {
+  it('communicates exclusively via postMessage without calling fetch/WebSocket', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const wsSpy = vi.spyOn(globalThis, 'WebSocket' as any);
     const host = new MockMcpHost();
@@ -1847,7 +1847,7 @@ describe('McpAppTransport sandbox isolation', () => {
 });
 ```
 
-### 8.3 Lệnh CI Quality Gates
+### 8.3 CI Quality Gate Commands
 
 ```bash
 cd ui && pnpm install --frozen-lockfile
@@ -1856,20 +1856,20 @@ pnpm run test               # vitest run (replay + smoke + transport + inline-ht
 pnpm run build              # build:spa + build:mcp-app -> ui/dist/
 pnpm run check:size         # assert SPA <= 150 KB gzip & mcp-app.html <= 155 KB gzip
 pnpm run test:e2e           # playwright responsive 360/420/520/1280/1440px
-cargo check -p t3-swarm-server --release   # xác nhận rust-embed đóng gói đủ ui/dist/
+cargo check -p t3-swarm-server --release   # verify rust-embed packages ui/dist/
 ```
 
 ---
 
-## 9. Bảng đối chiếu tuân thủ `00-conventions.md`
+## 9. `00-conventions.md` Compliance Matrix
 
-| Hạng mục | Hợp đồng chuẩn | Trạng thái trong `04-ui-and-graph-spec.md` |
+| Item | Canonical Contract | Status in `04-ui-and-graph-spec.md` |
 | --- | --- | --- |
-| Crates & Frontend | `t3-swarm-core`, `t3-swarm-server`, `t3-swarm-cli`, `ui/` (`pnpm`, `rust-embed`) | Đúng 100% (Mục 1) |
-| HTTP / WS Routes (10) | `POST/GET/DELETE /mcp`, `GET /`, `GET /swarm/:swarm_id`, `GET /healthz`, `GET /api/v1/swarms`, `GET /api/v1/swarms/:id/snapshot`, `GET /api/v1/swarms/:id/events?since_seq=<n>`, `POST /api/v1/swarms/:id/control`, `GET /api/v1/swarms/:id/inline-html`, `WS /api/v1/swarms/:id/ws?since_seq=<n>` | Đúng 100% (Mục 1.5, 4) |
-| MCP URIs (3) | `ui://t3-swarm/dashboard` (`text/html;profile=mcp-app`), `swarm://list`, `swarm://<swarm_id>/snapshot` | Đúng 100% (Mục 1.5, 4.3) |
-| IDs & Clocks | `swarm_id` (`swm_`), `member_id` (`mem_`), `member.name`, `task_id` (`tsk_`), `post_seq`, `event_seq` | Đúng 100% (Mục 3.1) |
-| Enums (6) | `SwarmStatus`, `MemberRole`, `MemberState`, `WorkspaceMode`, `PostKind`, `TaskStatus` | Đúng 100% (Mục 3.1) |
-| `EventType` (17) | `swarm.created`, `swarm.updated`, `swarm.paused`, `swarm.resumed`, `swarm.closed`, `member.added`, `member.updated`, `member.state_changed`, `member.model_switched`, `member.killed`, `board.posted`, `task.created`, `task.updated`, `task.dep_added`, `task.dep_removed`, `monitor.nudged`, `budget.exceeded` | Đúng đủ 17/17 (Mục 3.1, 7.3, 7.4) |
-| MCP Tools (17) | Lifecycle: `swarm_init`, `swarm_update`, `swarm_get`, `swarm_list`, `swarm_control`; Members: `swarm_add_member`, `swarm_update_member`, `swarm_kill_member`, `swarm_status`; Board: `swarm_post`, `swarm_board_read`; Tasks: `swarm_task_create`, `swarm_task_update`, `swarm_task_list`, `swarm_task_dep`, `swarm_task_ready`; UI: `swarm_open_ui` | Đúng đủ 17/17 *(UI gọi subset đọc/điều khiển: `swarm_list`, `swarm_get`, `swarm_status`, `swarm_board_read`, `swarm_task_list`, `swarm_control`; `swarm_open_ui` mở iframe)* |
-| CSS Tokens (19) | `--background`, `--foreground`, `--muted`, `--card`, `--border`, `--primary`, `--accent`, `--warning`, `--success`, `--destructive`, `--chart-1..6`, `--radius`, `--font-sans`, `--font-mono` | Đúng 100% Light & Dark (Mục 2.1) |
+| Crates & Frontend | `t3-swarm-core`, `t3-swarm-server`, `t3-swarm-cli`, `ui/` (`pnpm`, `rust-embed`) | 100% match (Section 1) |
+| HTTP / WS Routes (10) | `POST/GET/DELETE /mcp`, `GET /`, `GET /swarm/:swarm_id`, `GET /healthz`, `GET /api/v1/swarms`, `GET /api/v1/swarms/:id/snapshot`, `GET /api/v1/swarms/:id/events?since_seq=<n>`, `POST /api/v1/swarms/:id/control`, `GET /api/v1/swarms/:id/inline-html`, `WS /api/v1/swarms/:id/ws?since_seq=<n>` | 100% match (Sections 1.5, 4) |
+| MCP URIs (3) | `ui://t3-swarm/dashboard` (`text/html;profile=mcp-app`), `swarm://list`, `swarm://<swarm_id>/snapshot` | 100% match (Sections 1.5, 4.3) |
+| IDs & Clocks | `swarm_id` (`swm_`), `member_id` (`mem_`), `member.name`, `task_id` (`tsk_`), `post_seq`, `event_seq` | 100% match (Section 3.1) |
+| Enums (6) | `SwarmStatus`, `MemberRole`, `MemberState`, `WorkspaceMode`, `PostKind`, `TaskStatus` | 100% match (Section 3.1) |
+| `EventType` (17) | `swarm.created`, `swarm.updated`, `swarm.paused`, `swarm.resumed`, `swarm.closed`, `member.added`, `member.updated`, `member.state_changed`, `member.model_switched`, `member.killed`, `board.posted`, `task.created`, `task.updated`, `task.dep_added`, `task.dep_removed`, `monitor.nudged`, `budget.exceeded` | All 17/17 match (Sections 3.1, 7.3, 7.4) |
+| MCP Tools (17) | Lifecycle: `swarm_init`, `swarm_update`, `swarm_get`, `swarm_list`, `swarm_control`; Members: `swarm_add_member`, `swarm_update_member`, `swarm_kill_member`, `swarm_status`; Board: `swarm_post`, `swarm_board_read`; Tasks: `swarm_task_create`, `swarm_task_update`, `swarm_task_list`, `swarm_task_dep`, `swarm_task_ready`; UI: `swarm_open_ui` | All 17/17 match *(UI calls read/control subset: `swarm_list`, `swarm_get`, `swarm_status`, `swarm_board_read`, `swarm_task_list`, `swarm_control`; `swarm_open_ui` opens iframe)* |
+| CSS Tokens (19) | `--background`, `--foreground`, `--muted`, `--card`, `--border`, `--primary`, `--accent`, `--warning`, `--success`, `--destructive`, `--chart-1..6`, `--radius`, `--font-sans`, `--font-mono` | 100% match Light & Dark (Section 2.1) |

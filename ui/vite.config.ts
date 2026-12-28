@@ -1,9 +1,10 @@
+import tailwindcss from '@tailwindcss/vite';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 
 export default defineConfig({
-  plugins: [preact()],
+  plugins: [tailwindcss(), preact()],
   define: {
     __T3_SWARM_SURFACE__: JSON.stringify('web'),
   },

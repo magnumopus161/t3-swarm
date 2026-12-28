@@ -1,5 +1,6 @@
 import './styles/tokens.css';
 import './styles/reset.css';
+import './styles/utilities.css';
 import { render } from 'preact';
 import { App } from './app';
 import { bootstrapTransport, disposeStore, selectSwarm } from './state/store';

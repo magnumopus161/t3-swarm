@@ -1,17 +1,12 @@
+import { Button } from '../controls/Button';
+import { Badge } from '../controls/Badge';
 import { useEffect, useState } from 'preact/hooks';
 import type { ControlAction, SwarmSummary } from '../../types/api';
 import type { EventSeq, Swarm, SwarmId, SwarmStats } from '../../types/domain';
 import type { ConnectionState } from '../../transport/interface';
 import type { MemberFilterGroup } from '../../state/store';
 import { BeeAvatar } from '../Shared/BeeAvatar';
-import {
-  AlertIcon,
-  ChevronDownIcon,
-  CloseIcon,
-  MoreIcon,
-  PauseIcon,
-  PlayIcon,
-} from '../Shared/Icons';
+import { TriangleAlert, ChevronDown, X, Ellipsis, Pause, Play } from 'lucide-preact';
 import { SwarmStatusBadge } from '../Shared/Badges';
 import { ConfirmModal } from '../Shared/ConfirmModal';
 import styles from '../../styles/app.module.css';
@@ -122,9 +117,10 @@ export function GlobalHeader({
           class={styles.switcherWrap}
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            class={styles.switcherBtn}
+          <Button
+            variant="plain"
+            size="plain"
+            className={styles.switcherBtn}
             aria-haspopup="listbox"
             aria-expanded={switcherOpen}
             onClick={() => {
@@ -135,8 +131,8 @@ export function GlobalHeader({
             <span class={styles.switcherTitle}>
               {activeSwarm ? activeSwarm.title : 'No swarm selected'}
             </span>
-            <ChevronDownIcon size={14} />
-          </button>
+            <ChevronDown aria-hidden="true" size={14} />
+          </Button>
 
           {switcherOpen && (
             <div class={styles.switcherMenu} role="listbox" aria-label="Switch swarm">
@@ -148,12 +144,14 @@ export function GlobalHeader({
                 swarms.map((item) => {
                   const selected = item.swarm.swarm_id === activeSwarm?.swarm_id;
                   return (
-                    <button
+                    <Button
+                      variant="plain"
+                      size="plain"
                       key={item.swarm.swarm_id}
                       type="button"
                       role="option"
                       aria-selected={selected}
-                      class={`${styles.switcherOption} ${selected ? styles.switcherOptionActive : ''}`}
+                      className={`${styles.switcherOption} ${selected ? styles.switcherOptionActive : ''}`}
                       onClick={() => {
                         setSwitcherOpen(false);
                         onSelectSwarm(item.swarm.swarm_id);
@@ -174,7 +172,7 @@ export function GlobalHeader({
                           </span>
                         )}
                       </div>
-                    </button>
+                    </Button>
                   );
                 })
               )}
@@ -182,71 +180,76 @@ export function GlobalHeader({
           )}
         </div>
 
-        <span class={pillClass} title={`Latest event #${latestEventSeq}`}>
+        <Badge variant="outline" className={pillClass} title={`Latest event #${latestEventSeq}`}>
           {!isReplay && !isDisconnected && <span class={styles.liveDot} />}
           {pillLabel}
-        </span>
+        </Badge>
 
         {isReplay && (
-          <button
-            type="button"
-            class={`${styles.btn} ${styles.btnSm} ${styles.btnWarning}`}
+          <Button
+            variant="outline"
+            size="sm"
             onClick={onExitReplay}
           >
             Go Live
-          </button>
+          </Button>
         )}
       </div>
 
       {activeSwarm && (
         <div class={styles.headerCounters}>
-          <button
-            type="button"
-            class={styles.counterPill}
+          <Button
+            variant="plain"
+            size="plain"
+            className={styles.counterPill}
             title={`Active members: ${stats.members_active}`}
             onClick={() => onJumpToMembersFilter('active')}
           >
             <span class={styles.counterDot} style={{ background: 'var(--success)' }} />
             {narrow ? `A:${stats.members_active}` : `active ${stats.members_active}`}
-          </button>
-          <button
-            type="button"
-            class={styles.counterPill}
+          </Button>
+          <Button
+            variant="plain"
+            size="plain"
+            className={styles.counterPill}
             title={`Waiting (0-token sleep): ${stats.members_waiting}`}
             onClick={() => onJumpToMembersFilter('waiting')}
           >
             <span class={styles.counterDot} style={{ background: 'var(--muted-foreground)' }} />
             {narrow ? `W:${stats.members_waiting}` : `waiting ${stats.members_waiting}`}
-          </button>
-          <button
-            type="button"
-            class={styles.counterPill}
+          </Button>
+          <Button
+            variant="plain"
+            size="plain"
+            className={styles.counterPill}
             title={`Paused (Quota): ${stats.members_paused_quota}`}
             onClick={() => onJumpToMembersFilter('paused_quota')}
           >
             <span class={styles.counterDot} style={{ background: 'var(--warning)' }} />
             {narrow ? `Q:${stats.members_paused_quota}` : `quota ${stats.members_paused_quota}`}
-          </button>
-          <button
-            type="button"
-            class={styles.counterPill}
+          </Button>
+          <Button
+            variant="plain"
+            size="plain"
+            className={styles.counterPill}
             title={`Retired / Killed: ${stats.members_killed}`}
             onClick={() => onJumpToMembersFilter('killed')}
           >
             <span class={styles.counterDot} style={{ background: 'var(--destructive)' }} />
             {narrow ? `K:${stats.members_killed}` : `killed ${stats.members_killed}`}
-          </button>
+          </Button>
           {stats.pending_approvals_total > 0 && (
-            <button
-              type="button"
-              class={styles.approvalPill}
+            <Button
+              variant="plain"
+              size="plain"
+              className={styles.approvalPill}
               title="Members waiting for approval"
               onClick={() => onJumpToMembersFilter('approvals')}
             >
-              <AlertIcon size={12} />
+              <TriangleAlert aria-hidden="true" size={12} />
               {stats.pending_approvals_total}
               {!narrow && (stats.pending_approvals_total === 1 ? ' approval' : ' approvals')}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -254,70 +257,71 @@ export function GlobalHeader({
       {activeSwarm && activeSwarm.status !== 'closed' && (
         <div class={styles.headerActions}>
           {activeSwarm.status === 'active' && (
-            <button
-              type="button"
-              class={`${styles.btn} ${styles.btnWarning}`}
+            <Button
+              variant="outline"
+              size="sm"
               disabled={busy || isReplay}
               onClick={() => void onControlAction({ type: 'pause', reason: 'Paused from UI' })}
               title="Pause all members"
             >
-              <PauseIcon size={13} />
+              <Pause aria-hidden="true" size={13} />
               {narrow ? 'Pause' : 'Pause All'}
-            </button>
+            </Button>
           )}
           {activeSwarm.status === 'paused' && (
-            <button
-              type="button"
-              class={`${styles.btn} ${styles.btnPrimary}`}
+            <Button
+              variant="default"
+              size="sm"
               disabled={busy || isReplay}
               onClick={() => void onControlAction({ type: 'resume' })}
               title="Resume swarm"
             >
-              <PlayIcon size={13} />
+              <Play aria-hidden="true" size={13} />
               Resume
-            </button>
+            </Button>
           )}
 
           {narrow ? (
             <div class={styles.overflowWrap} onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                class={styles.iconBtn}
+              <Button
+                variant="ghost"
+                size="icon"
                 aria-label="More swarm controls"
+                aria-expanded={overflowOpen}
                 onClick={() => {
                   setSwitcherOpen(false);
                   setOverflowOpen((v) => !v);
                 }}
               >
-                <MoreIcon size={14} />
-              </button>
+                <Ellipsis aria-hidden="true" size={14} />
+              </Button>
               {overflowOpen && (
                 <div class={styles.overflowMenu}>
-                  <button
-                    type="button"
-                    class={`${styles.btn} ${styles.btnDangerOutline}`}
+                  <Button
+                    variant="destructive"
+                    size="sm"
                     disabled={busy || isReplay}
                     onClick={() => {
                       setOverflowOpen(false);
                       setCloseModalOpen(true);
                     }}
                   >
-                    <CloseIcon size={13} />
+                    <X aria-hidden="true" size={13} />
                     Close Swarm
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
           ) : (
-            <button
-              type="button"
-              class={`${styles.btn} ${styles.btnDangerOutline}`}
+            <Button
+              variant="destructive"
+              size="sm"
               disabled={busy || isReplay}
               onClick={() => setCloseModalOpen(true)}
             >
-              <CloseIcon size={13} />
+              <X aria-hidden="true" size={13} />
               Close
-            </button>
+            </Button>
           )}
         </div>
       )}

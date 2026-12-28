@@ -1,4 +1,6 @@
-import { LayoutDashboard, MessagesSquare, Users, Network } from 'lucide-preact';
+import { Button } from './components/controls/Button';
+import { Badge } from './components/controls/Badge';
+import { LayoutDashboard, MessagesSquare, Users, Network, SunMoon } from 'lucide-preact';
 import { useEffect, useRef } from 'preact/hooks';
 import {
   activeStats,
@@ -48,10 +50,35 @@ import { BoardTab } from './components/Board/BoardTab';
 import { MembersTab } from './components/Members/MembersTab';
 import { GraphTab } from './components/Graph/GraphTab';
 import { BeeAvatar } from './components/Shared/BeeAvatar';
-import { SunMoonIcon } from './components/Shared/Icons';
 import styles from './styles/app.module.css';
 
+const sectionIcons = { overview: LayoutDashboard, board: MessagesSquare, members: Users, graph: Network };
+
+function readSection() {
+  const section = new URLSearchParams(window.location.search).get('tab');
+  if (section && Object.hasOwn(sectionIcons, section)) activeTab.value = section as ActiveTab;
+  else if (!section) activeTab.value = 'overview';
+}
+
 export function App() {
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('tab')) readSection();
+    window.addEventListener('popstate', readSection);
+    return () => window.removeEventListener('popstate', readSection);
+  }, []);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const section = activeTab.value;
+    if ((url.searchParams.get('tab') ?? 'overview') === section) return;
+    url.searchParams.set('tab', section);
+    try {
+      window.history.replaceState(window.history.state, '', url);
+    } catch {
+      // Embedded dashboards may have an opaque origin.
+    }
+  }, [activeTab.value]);
+
   const shellRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -110,39 +137,42 @@ export function App() {
 
       <nav class={styles.tabBar} aria-label="Dashboard sections">
         {tabs.map((t) => (
-          <button
+          <Button
+            variant="ghost"
+            size="plain"
             key={t.key}
             type="button"
-            class={`${styles.tabBtn} ${tab === t.key ? styles.tabBtnActive : ''}`}
+            className={`${styles.tabBtn} ${tab === t.key ? styles.tabBtnActive : ''}`}
             aria-current={tab === t.key ? 'page' : undefined}
             onClick={() => {
               activeTab.value = t.key;
             }}
           >
             {(() => {
-              const Icon = {overview: LayoutDashboard, board: MessagesSquare, members: Users, graph: Network}[t.key];
+              const Icon = sectionIcons[t.key];
               return <Icon size={16} aria-hidden="true" />;
             })()}
             <span>{t.label}</span>
             {t.badge !== undefined && (
-              <span class={`${styles.tabCount} ${t.unread ? styles.tabCountUnread : ''}`}>
+              <Badge variant={t.unread ? 'default' : 'secondary'} className={`${styles.tabCount} ${t.unread ? styles.tabCountUnread : ''}`}>
                 {t.badge}
-              </span>
+                {t.unread && <span class="sr-only"> unread</span>}
+              </Badge>
             )}
-          </button>
+          </Button>
         ))}
 
         <div class={styles.tabSpacer} />
 
-        <button
-          type="button"
-          class={styles.iconBtn}
+        <Button
+          variant="ghost"
+          size="icon"
           onClick={cycleTheme}
           title={`Theme: ${themePreference.value} (click to cycle)`}
           aria-label={`Cycle theme (current: ${themePreference.value})`}
         >
-          <SunMoonIcon size={14} />
-        </button>
+          <SunMoon aria-hidden="true" size={15} />
+        </Button>
       </nav>
 
       {errorMessage.value && (
@@ -152,15 +182,15 @@ export function App() {
           role="alert"
         >
           <span>{errorMessage.value}</span>
-          <button
-            type="button"
-            class={`${styles.btn} ${styles.btnSm} ${styles.btnGhost}`}
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => {
               errorMessage.value = null;
             }}
           >
             Dismiss
-          </button>
+          </Button>
         </div>
       )}
 
@@ -173,13 +203,13 @@ export function App() {
             Viewing historical snapshot at event #{replaySeq.value} / #{latestEventSeq.value}.
             Controls are paused until you return to Live.
           </span>
-          <button
-            type="button"
-            class={`${styles.btn} ${styles.btnSm} ${styles.btnWarning}`}
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => replayController.goLive()}
           >
             Go Live
-          </button>
+          </Button>
         </div>
       )}
 

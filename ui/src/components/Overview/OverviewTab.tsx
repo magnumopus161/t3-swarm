@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import {
   TASK_STATUSES,
   type Member,
@@ -17,7 +17,8 @@ import { formatRelativeTime, taskStatusColorVar, truncatePath } from '../../util
 import { BeeAvatar } from '../Shared/BeeAvatar';
 import { TaskStatusBadge } from '../Shared/Badges';
 import { AlertIcon, CheckIcon } from '../Shared/Icons';
-import styles from '../../styles/app.module.css';
+import shared from '../../styles/app.module.css';
+import styles from './Overview.module.css';
 
 export interface OverviewTabProps {
   swarm: Swarm;
@@ -31,6 +32,17 @@ export interface OverviewTabProps {
   onSelectTask(taskId: TaskId | null): void;
   onOpenBoardForTask(taskId: TaskId): void;
   onFocusMemberOnGraph(name: MemberName): void;
+}
+
+function updateQuery(key: 'taskView' | 'taskStatus', value: string) {
+  const url = new URL(window.location.href);
+  if (value === 'all') url.searchParams.delete(key);
+  else url.searchParams.set(key, value);
+  try {
+    window.history.replaceState(window.history.state, '', url);
+  } catch {
+    // Embedded dashboards may have an opaque origin.
+  }
 }
 
 function computeOverlaps(tasks: readonly Task[]): Map<TaskId, Set<string>> {
@@ -72,6 +84,20 @@ export function OverviewTab({
   onFocusMemberOnGraph,
 }: OverviewTabProps) {
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
+
+  useEffect(() => {
+    const restore = () => {
+      const params = new URLSearchParams(window.location.search);
+      const mode = params.get('taskView');
+      if (mode === 'checklist' || mode === 'kanban' || mode === 'dag') {
+        onChangeViewMode(mode);
+      }
+      setStatusFilter(TASK_STATUSES.find((status) => status === params.get('taskStatus')) ?? 'all');
+    };
+    restore();
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
 
   const memberById = useMemo(() => {
     const map = new Map<MemberId, Member>();
@@ -128,12 +154,11 @@ export function OverviewTab({
   }, [selectedTaskId, dependencies]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div class={styles.overview}>
       {/* Goal Card */}
       <section class={styles.summary}>
         <div class={styles.goalHeader}>
           <div style={{ minWidth: 0, flex: '1 1 240px' }}>
-            <div class={styles.eyebrow}>Swarm overview</div>
             <h2 class={styles.goalTitle}>{swarm.title}</h2>
             <p class={styles.goalText}>{swarm.goal || 'No goal description provided.'}</p>
             <div class={styles.goalMeta}>
@@ -154,9 +179,9 @@ export function OverviewTab({
               <rect width="300" height="110" fill="url(#comb)"/>
               <path d="M2 79Q50 120 117 56T189 31C216 75 156 84 162 52S243 27 286 80" stroke="#ffd477" strokeWidth="1.6" strokeDasharray="4 5"/>
             </svg>
-            <span><BeeAvatar name="worker" role="worker" size={43} showTile={false}/></span>
-            <span><BeeAvatar name="coordinator" role="coordinator" size={76} showTile={false}/></span>
-            <span><BeeAvatar name="verifier" role="verifier" size={46} showTile={false}/></span>
+            <span><BeeAvatar name="worker" role="worker" size={35} showTile={false}/></span>
+            <span><BeeAvatar name="coordinator" role="coordinator" size={58} showTile={false}/></span>
+            <span><BeeAvatar name="verifier" role="verifier" size={36} showTile={false}/></span>
           </div>
         </div>
 
@@ -169,7 +194,7 @@ export function OverviewTab({
               </span>
             </div>
             <div class={styles.progressTrack} role="progressbar" aria-label="Task progress" aria-valuenow={donePct}>
-              <div style={{width: donePct + '%', background: '#ffca60'}} />
+              <div style={{width: donePct + '%', background: 'var(--primary)'}} />
             </div>
             <div class={styles.progressLegend}>
               <span>done: {counts.done}</span>
@@ -187,7 +212,7 @@ export function OverviewTab({
                 {bounceCurrent}/{swarm.max_bounce_budget} alerts
               </span>
             </div>
-            <div class={styles.progressTrack} aria-label="Bounce budget">
+            <div class={styles.progressTrack} role="progressbar" aria-label="Bounce budget" aria-valuenow={bouncePct}>
               <div
                 style={{
                   width: `${bouncePct}%`,
@@ -214,8 +239,16 @@ export function OverviewTab({
               role="tab"
               aria-selected={viewMode === m}
               class={`${styles.segBtn} ${viewMode === m ? styles.segBtnActive : ''}`}
-              onClick={() => onChangeViewMode(m)}
+              onClick={() => {
+                updateQuery('taskView', m);
+                onChangeViewMode(m);
+              }}
             >
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+                <path d={m === 'checklist' ? 'M1 4l1.5 1.5L5 2.5M7 4h8M1 11l1.5 1.5L5 9.5M7 11h8'
+                  : m === 'kanban' ? 'M2 2h3v11H2zM7 2h3v7H7zM12 2h3v9h-3z'
+                  : 'M6 1h4v4H6zM8 5v3M3 11V8h10v3M1 11h4v4H1zM11 11h4v4h-4z'} />
+              </svg>
               {m === 'checklist' ? 'Checklist' : m === 'kanban' ? 'Kanban' : 'Dependency DAG'}
             </button>
           ))}
@@ -226,7 +259,11 @@ export function OverviewTab({
             class={styles.select}
             aria-label="Filter tasks by status"
             value={statusFilter}
-            onChange={(e) => setStatusFilter((e.target as HTMLSelectElement).value as TaskStatus | 'all')}
+            onChange={(e) => {
+              const status = e.currentTarget.value as TaskStatus | 'all';
+              updateQuery('taskStatus', status);
+              setStatusFilter(status);
+            }}
           >
             <option value="all">All statuses ({tasks.length})</option>
             {TASK_STATUSES.map((st) => (
@@ -239,12 +276,13 @@ export function OverviewTab({
       </div>
 
       {tasks.length === 0 ? (
-        <div class={styles.emptyState}>
-          <div class={styles.emptyTitle}>No tasks yet</div>
+        <div class={shared.emptyState}>
+          <div class={shared.emptyTitle}>No tasks yet</div>
           <div>Tasks created by the coordinator will appear in Checklist, Kanban, and DAG views.</div>
         </div>
       ) : viewMode === 'checklist' ? (
         <div class={styles.taskList}>
+          {filteredTasks.length === 0 && <div class={shared.emptyState}>No tasks match this status.</div>}
           {filteredTasks.map((task) => {
             const owner = task.owner_member_id ? memberById.get(task.owner_member_id) : undefined;
             const reviewer = task.reviewer_member_id
@@ -271,12 +309,12 @@ export function OverviewTab({
                       {task.status === 'done' ? <CheckIcon size={14} /> : <span style={{ fontFamily: 'var(--font-mono)' }}>●</span>}
                     </span>
                     <span class={styles.taskId}>{task.task_id}</span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{task.title}</span>
+                    <button type="button" class={styles.taskTitle} aria-pressed={selected}>{task.title}</button>
                     <TaskStatusBadge status={task.status} />
                   </div>
 
                   {task.blocked_reason && (
-                    <div style={{ fontSize: '11px', color: 'var(--warning)' }}>
+                    <div style={{ fontSize: '13px', color: 'var(--warning)' }}>
                       Blocked: {task.blocked_reason}
                     </div>
                   )}
@@ -307,7 +345,7 @@ export function OverviewTab({
                       <BeeAvatar name={owner.name} role={owner.role} state={owner.state} size={30} />
                       <button
                         type="button"
-                        class={styles.mentionChip}
+                        class={shared.mentionChip}
                         onClick={() => onFocusMemberOnGraph(owner.name)}
                         title="Focus owner on Graph"
                       >
@@ -318,7 +356,7 @@ export function OverviewTab({
                   {reviewer && (
                     <button
                       type="button"
-                      class={`${styles.badge} ${styles.monoBadge}`}
+                      class={`${shared.badge} ${shared.monoBadge}`}
                       onClick={() => onFocusMemberOnGraph(reviewer.name)}
                       title="Focus reviewer on Graph"
                     >
@@ -326,7 +364,7 @@ export function OverviewTab({
                     </button>
                   )}
                   <span
-                    class={`${styles.badge} ${styles.monoBadge}`}
+                    class={`${shared.badge} ${shared.monoBadge}`}
                     style={
                       attemptWarn
                         ? {
@@ -342,7 +380,7 @@ export function OverviewTab({
                   </span>
                   <button
                     type="button"
-                    class={`${styles.btn} ${styles.btnSm}`}
+                    class={`${shared.btn} ${shared.btnSm}`}
                     onClick={() => onOpenBoardForTask(task.task_id)}
                   >
                     Board
@@ -350,7 +388,7 @@ export function OverviewTab({
                   {owner && (
                     <button
                       type="button"
-                      class={`${styles.btn} ${styles.btnSm}`}
+                      class={`${shared.btn} ${shared.btnSm}`}
                       onClick={() => onFocusMemberOnGraph(owner.name)}
                     >
                       Graph
@@ -399,14 +437,14 @@ export function OverviewTab({
                           {task.attempt_count}/{task.max_attempts}
                         </span>
                       </div>
-                      <div style={{ fontWeight: 600, fontSize: '12px' }}>{task.title}</div>
+                      <button type="button" class={styles.taskTitle} aria-pressed={task.task_id === selectedTaskId}>{task.title}</button>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
                         {owner && (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            <BeeAvatar name={owner.name} role={owner.role} state={owner.state} size={16} />
+                            <BeeAvatar name={owner.name} role={owner.role} state={owner.state} size={23} />
                             <button
                               type="button"
-                              class={styles.mentionChip}
+                              class={shared.mentionChip}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onFocusMemberOnGraph(owner.name);
@@ -421,7 +459,7 @@ export function OverviewTab({
                         )}
                         <button
                           type="button"
-                          class={`${styles.btn} ${styles.btnSm} ${styles.btnGhost}`}
+                          class={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`}
                           style={{ marginLeft: 'auto' }}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -442,7 +480,7 @@ export function OverviewTab({
         dag && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {dag.hasCycle && (
-              <div class={`${styles.banner} ${styles.bannerError}`}>
+              <div class={`${shared.banner} ${shared.bannerError}`}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                   <AlertIcon size={14} />
                   Cycle detected involving: {dag.cycleTaskIds.join(', ')}
@@ -522,6 +560,16 @@ export function OverviewTab({
                   return (
                     <g
                       key={node.taskId}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={node.task.title}
+                      aria-pressed={isSel}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          onSelectTask(isSel ? null : node.taskId);
+                        }
+                      }}
                       transform={`translate(${node.x}, ${node.y})`}
                       style={{ cursor: 'pointer', opacity: dim ? 0.35 : 1 }}
                       onClick={() => onSelectTask(isSel ? null : node.taskId)}
@@ -531,15 +579,15 @@ export function OverviewTab({
                         height={DAG_NODE_HEIGHT}
                         rx="8"
                         fill={isSel ? 'var(--accent)' : 'var(--background)'}
-                        stroke={node.inCycle ? 'var(--destructive)' : isSel ? 'var(--primary)' : color}
+                        stroke={node.inCycle ? 'var(--destructive)' : isSel ? 'var(--primary)' : 'var(--border)'}
                         stroke-width={isSel || node.inCycle ? 2 : 1.4}
                       />
-                      <rect width="5" height={DAG_NODE_HEIGHT} rx="2" fill={color} />
+                      <rect width="3" height={DAG_NODE_HEIGHT} rx="2" fill={color} />
                       <text
                         x="12"
                         y="18"
                         fill="var(--muted-foreground)"
-                        font-size="10"
+                        font-size="11"
                         font-family="var(--font-mono)"
                       >
                         {node.taskId} · {node.task.attempt_count}/{node.task.max_attempts}
@@ -548,7 +596,7 @@ export function OverviewTab({
                         x="12"
                         y="35"
                         fill="var(--foreground)"
-                        font-size="11.5"
+                        font-size="12"
                         font-weight="600"
                       >
                         {node.task.title.length > 21
@@ -559,7 +607,7 @@ export function OverviewTab({
                         x="12"
                         y="50"
                         fill="var(--muted-foreground)"
-                        font-size="10"
+                        font-size="11"
                         font-family="var(--font-mono)"
                       >
                         {node.task.status}

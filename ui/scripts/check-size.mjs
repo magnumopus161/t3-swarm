@@ -3,6 +3,9 @@ import { resolve, join, extname } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const DIST_DIR = resolve(import.meta.dirname, '..', 'dist');
+// Apply the same code and font budgets to both surfaces. The MCP build
+// embeds WOFF2 as data URLs, while the web build emits separate files.
+const FONT_LIMIT_KB = 60;
 const SPA_LIMIT_KB = 150;
 const MCP_APP_LIMIT_KB = 155;
 
@@ -24,6 +27,7 @@ const indexPath = join(DIST_DIR, 'index.html');
 const mcpAppPath = join(DIST_DIR, 'mcp-app.html');
 const assetsDir = join(DIST_DIR, 'assets');
 
+let fontBytes = 0;
 let spaTotalRaw = 0;
 let spaTotalGz = 0;
 const spaFiles = [];
@@ -43,6 +47,7 @@ if (existsSync(assetsDir)) {
     const full = join(assetsDir, name);
     if (!statSync(full).isFile()) continue;
     const ext = extname(name).toLowerCase();
+    if (ext === '.woff2') fontBytes += statSync(full).size;
     if (ext === '.js' || ext === '.mjs' || ext === '.css') {
       const s = gzipBytes(full);
       spaTotalRaw += s.raw;
@@ -65,17 +70,25 @@ if (!existsSync(mcpAppPath)) {
 }
 
 const mcpSize = gzipBytes(mcpAppPath);
+const html = readFileSync(mcpAppPath, 'utf8');
+const codeOnly = html.replace(/data:font\/woff2;base64,[A-Za-z0-9+/=]+/g, '');
+const mcpCodeGz = gzipSync(codeOnly, { level: 9 }).byteLength;
 console.log('MCP App single-file build:');
-console.log(`  - mcp-app.html: raw ${fmtKb(mcpSize.raw)} | gzip ${fmtKb(mcpSize.gz)} (limit <= ${MCP_APP_LIMIT_KB} KB)`);
-
+console.log(`  - mcp-app.html: raw ${fmtKb(mcpSize.raw)} | gzip ${fmtKb(mcpSize.gz)}`);
 let failed = false;
-if (spaTotalGz > SPA_LIMIT_KB * 1024) {
-  console.error(`FAIL: SPA gzip size ${fmtKb(spaTotalGz)} exceeds ${SPA_LIMIT_KB} KB`);
-  failed = true;
-}
-if (mcpSize.gz > MCP_APP_LIMIT_KB * 1024) {
-  console.error(`FAIL: mcp-app.html gzip size ${fmtKb(mcpSize.gz)} exceeds ${MCP_APP_LIMIT_KB} KB`);
-  failed = true;
+for (const [name, bytes, limit] of [
+  ['Web fonts', fontBytes, FONT_LIMIT_KB],
+  ['Web code', spaTotalGz, SPA_LIMIT_KB],
+  ['Web total', fontBytes + spaTotalGz, SPA_LIMIT_KB + FONT_LIMIT_KB],
+  ['MCP code', mcpCodeGz, MCP_APP_LIMIT_KB],
+  ['MCP embedded fonts', mcpSize.gz - mcpCodeGz, FONT_LIMIT_KB],
+  ['MCP total', mcpSize.gz, MCP_APP_LIMIT_KB + FONT_LIMIT_KB],
+]) {
+  console.log(`  ${name}: ${fmtKb(bytes)} (limit <= ${limit} KB)`);
+  if (bytes > limit * 1024) {
+    console.error(`FAIL: ${name} exceeds budget`);
+    failed = true;
+  }
 }
 
 if (failed) {

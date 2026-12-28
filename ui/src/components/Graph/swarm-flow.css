@@ -1,0 +1,113 @@
+.hive-stage {
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+  isolation: isolate;
+}
+
+.hive-stage .react-flow {
+  position: absolute !important;
+  inset: 0;
+  --xy-background-color: transparent;
+  --xy-attribution-background-color: var(--background);
+}
+
+.hive-stage .react-flow__attribution a { color: var(--muted-foreground); }
+
+.hive-agent {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--capsule-bg);
+  border: 1px solid var(--capsule-stroke);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--foreground) 8%, transparent);
+  font: 14px/1.35 var(--font-sans);
+  color: var(--foreground);
+}
+
+.hive-agent[data-role="coordinator"] {
+  outline: 1px dashed var(--primary);
+  outline-offset: 4px;
+  background: color-mix(in srgb, var(--primary) 8%, var(--capsule-bg));
+}
+
+.hive-agent[data-state="killed"] { border-style: dashed; opacity: .72; }
+.hive-agent[data-state="paused_quota"] { border-color: var(--warning); }
+.hive-agent:hover, .hive-agent[data-selected] { border-color: var(--primary); }
+.hive-agent[data-selected], .hive-stage .react-flow__node:focus-visible .hive-agent {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.hive-stage .react-flow__handle.hive-port {
+  top: 50%;
+  left: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hive-identity { min-width: 0; }
+.hive-identity strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 650;
+}
+.hive-identity small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  text-transform: capitalize;
+}
+.hive-identity i { width: 7px; height: 7px; flex: none; border-radius: 50%; }
+.hive-flags { position: absolute; top: -10px; right: 7px; display: flex; gap: 3px; }
+.hive-flags span {
+  padding: 2px 6px;
+  border-radius: 12px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px var(--background);
+}
+
+.hive-arc { cursor: pointer; color: var(--edge-stroke); }
+.hive-arc-active { color: var(--primary); }
+.hive-arc text {
+  fill: var(--foreground);
+  stroke: var(--edge-halo);
+  stroke-width: 6px;
+  paint-order: stroke;
+  font: 600 12px var(--font-mono);
+}
+.hive-stage .react-flow__edge:focus-visible .hive-arc {
+  color: var(--primary);
+  opacity: 1;
+  filter: drop-shadow(0 0 3px var(--primary));
+}
+.hive-ripple {
+  position: absolute;
+  inset: -5px;
+  border: 2px solid var(--primary);
+  border-radius: 20px;
+  pointer-events: none;
+  animation: hive-broadcast 750ms ease-out forwards;
+}
+.hive-pollen { pointer-events: none; animation: hive-packet 700ms forwards; }
+@keyframes hive-broadcast { to { transform: scale(1.24); opacity: 0; } }
+@keyframes hive-packet { 0%, 85% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .hive-ripple, .hive-pollen { display: none; }
+}

@@ -1,39 +1,49 @@
 # t3-swarm
 
-Antigravity-style multi-agent `/swarm` orchestrator plugin for **T3 Code**, built as a single fast, self-contained **Rust binary** with an embedded dashboard UI (`Preact` + `TypeScript` + `React Flow` + `Inter`), **SQLite WAL** state, **MCP Server (`rmcp`)**, **SEP-1865 MCP App (`ui://`)**, and zero core coupling to T3 Code.
+[![CI](https://github.com/magnumopus161/t3-swarm/actions/workflows/ci.yml/badge.svg)](https://github.com/magnumopus161/t3-swarm/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Rust Edition](https://img.shields.io/badge/Rust-2024%20Edition-orange.svg)](https://www.rust-lang.org/)
+[![Release](https://img.shields.io/badge/version-v2.0-emerald.svg)](https://github.com/magnumopus161/t3-swarm)
 
-## Key Features
+Universal multi-agent `/swarm` orchestrator and **Software Factory** plugin for **T3 Code**, built as a single fast, self-contained **Rust binary** with an embedded dashboard UI (`Preact` + `TypeScript` + `React Flow` + `Inter`), **SQLite WAL + FTS5** durable state, **MCP Server (`rmcp`)**, **SEP-1865 MCP App (`ui://`)**, and zero core coupling to T3 Code.
 
-- **17 MCP Tools** covering swarm lifecycle, member management (including pools & sharded tasks), shared board messaging, task DAG operations, and UI opening (`ui://t3-swarm/dashboard`).
-- **Shared Board** with `@mention`, `@all` broadcast expansion, group mentions, idempotency keys, and an anti-ping-pong bounce guard (`max_bounce_budget = 6` reversals = 3 rounds).
-- **Task DAG & 3 Views** — Checklist (with quick detail & status controls), 6-column Kanban board, and Kahn/DFS Dependency DAG visualization with cycle detection and `owned_paths` overlap warnings.
-- **Interactive Topology Graph & Deterministic Replay** — React Flow graph with pixel-art bee avatars per role/worker, curved mention arcs, broadcast ripple effects, inspector drawer, and deterministic event-sourced replay (`reduceEvents(events, targetSeq)`).
-- **`@monitor` Zero-Token Watchdog** — background `tokio` stall detector with exponential backoff (quota-blocked tasks, stale pending approvals, all-waiting deadlock), optionally forwarding nudges directly into Mode B Wake Bridge.
-- **Dual Wake Modes** — Mode A (Coordinator-driven via T3 Code tools, default) and Mode B (Direct Wake Bridge via `T3_SWARM_WAKE_RPC_URL` or `T3_ACP_MCP_CALL`/`T3_ACP_MCP_NODE` with debounce, cooldown, rate limit, depth limit, and circuit breaker).
-- **Three UI Surfaces** — Live Preview Panel WebSocket dashboard (`/swarm/:id`), SEP-1865 MCP App (`ui://t3-swarm/dashboard`), and static inline HTML snapshot (`/api/v1/swarms/:id/inline-html`).
-- **Single Self-Contained Binary** — embeds the web UI, MCP App bundle, fonts, and `SKILL.md` (`t3-swarm install-skill` and `t3-swarm doctor`).
+## What's New in v2.0
+
+- **29 MCP Tools** - 17 core lifecycle/member/board/DAG/UI tools plus **12 v2 Factory tools** (`swarm_artifact_add`, `swarm_usage_report`, `swarm_telemetry`, `swarm_critique`, `swarm_checkpoint`, `swarm_memory_put`, `swarm_memory_search`, `swarm_skill_search`, `swarm_skill_upsert`, `swarm_quota_route`, `swarm_factory_init`, `swarm_factory_gate`).
+- **16 Built-in Specialist Profiles** - seeded idempotently on daemon startup across architecture, Rust backend, frontend UI, database/perf, security auditing, QA/E2E, DevOps/CI, adversarial red-team review (`profile-critic`), arbitration (`profile-judge`), token optimization (`profile-optimizer`), formal verification (`profile-prover`), quantitative finance (`profile-quant-analyst`, `profile-risk-officer`), content (`profile-content-strategist`, `profile-fact-checker`), and mathematics (`profile-math-researcher`).
+- **Software Factory & 4 Multi-Domain Pipeline Presets** - built-in stage-gate workflows for `software_factory` (8 stages), `trading_quant` (7 stages), `content_automation` (7 stages), and `math_research` (6 stages), plus custom stages.
+- **DB-Enforced Human Approval Gates** - sensitive gates (`human_approval_gate` for live orders and public publishing) cannot be self-approved by agents (`swarm_factory_gate` hardcodes `human_approved: false`); only the CSRF-guarded dashboard endpoint `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` unlocks them.
+- **GitHub Next `pdd-kit` Proof-Driven Development** - workflows for `pdd-plan`, `pdd-prove` (Verus, Lean 4, TLA+, Pulse-C/C#), mutant killing, and `proof_report` Trust Trail artifacts (**Proven** / **Tested** / **Trusted Assumptions**) surfaced directly in the dashboard.
+- **Mathematical Reliability Engine** - pure-Rust statistical verification architecture covering Blind Commit-Reveal, Beta-Binomial Dawid-Skene judge calibration, Kish `n_eff` correlation discounting, Wald-SPRT stopping, Split-Conformal abstention, and Absorbing DTMC modeling ([docs/spec/06-mathematical-reliability-engine.md](./docs/spec/06-mathematical-reliability-engine.md)).
+- **Token Telemetry, Cache-Hit Tracking & Budget Watchdog** - per-member fresh/cache-read/cache-write/output/reasoning token and USD tracking, automatic optimization hints (`<40%` cache hit, compact handoff prompts), `>=90%` budget watchdog alerts, and idempotent local transcript sync (`t3-swarm sync-usage`).
+- **Adversarial Critique Protocol** - evidence-backed `critique` / `rebuttal` / `ruling` threads with mandatory non-empty `evidence_ref` integrated with the anti-ping-pong bounce guard (`max_bounce_budget = 6` reversals = 3 rounds).
+- **Persistent FTS5 Memory, Checkpoints & Self-Harvesting Skills** - cross-swarm SQLite FTS5 (`bm25`) knowledge base (`semantic`, `episodic`, `lesson`, `decision`), compact `[Compact Handoff Checkpoint]` prompts for `freshContext: true`, and CLI commands `harvest-skills` / `skill-import`.
+- **Quota-Aware Auto-Failover & Auto-Mode-B Wake Bridge** - `swarm_quota_route` selects the next healthy model or returns a `schedule_task` payload for zero-polling reset resume; Mode B automatically activates when `T3_SWARM_WAKE_RPC_URL`, `T3_ACP_MCP_CALL`, or `T3_ACP_MCP_NODE` is present.
+- **Recursive Helper Spawning Guardrails** - atomic enforcement of `max_spawn_depth`, `max_active_members`, `can_spawn_helpers`, pre-spawn budget caps, and parent-scoped `actor_member` kill ownership.
+- **5-Tab Mission & Factory Dashboard UI** - Overview (Stage-Gate Strip with Human Approval button, Screenshot Timeline with zoom modal, PDD `proof_report` badge), Task List (Checklist / Kanban / DAG), Shared Board, Members (profile, spawn depth, telemetry/cache-hit pills), Graph Visualize + Deterministic Replay (17 canonical events), and the **Factory Tab** (Telemetry & Budget, Debate & Critiques, FTS5 Memory & Skills Search, Quotas & Failover).
 
 ## Architecture
 
 ```text
 T3 Code Agent(s)
-   │  stdio (JSON-RPC)
-   ▼
-t3-swarm mcp  ──(auto-spawn & bearer token reload)──▶  t3-swarm serve (127.0.0.1:4731)
-                                                          ├─ Streamable HTTP MCP (/mcp)
-                                                          ├─ REST & WS API (/api/v1/swarms/*)
-                                                          ├─ Embedded UI (/, /swarm/:id)
-                                                          ├─ Static Snapshot (/inline-html)
-                                                          ├─ @monitor Watchdog + Wake Bridge
-                                                          └─ SQLite WAL (swarm.db)
+   |  stdio (JSON-RPC)
+   v
+t3-swarm mcp  --(auto-spawn & bearer token reload)-->  t3-swarm serve (127.0.0.1:4731)
+                                                          |-- Streamable HTTP MCP (/mcp, 29 tools)
+                                                          |-- REST & WS API (/api/v1/*, v1 + v2)
+                                                          |-- Embedded 5-Tab UI (/, /swarm/:id)
+                                                          |-- Static Snapshot (/inline-html)
+                                                          |-- @monitor Watchdog + >=90% Budget Guard
+                                                          |-- Auto-Mode-B Wake Bridge
+                                                          +-- SQLite WAL + FTS5 (swarm.db)
 ```
 
 - **Workspace crates:**
-  - `crates/t3-swarm-core`: SQLite WAL schema & repository, IDs, domain structs, state machines, `@mention` parser, DAG cycle detector, bounce guard.
-  - `crates/t3-swarm-server`: `rmcp` MCP server & resources, `axum` REST/WS server, loopback security & CSRF checks, `@monitor` watchdog, Wake Bridge Mode B, `rust-embed` assets.
-  - `crates/t3-swarm-cli`: `t3-swarm` binary (`mcp`, `serve`, `status`, `open`, `stop`, `install-skill`, `doctor`) with Windows detached daemon & handle-inheritance guards.
-- **Frontend:** `ui/` (`Vite` + `Preact` + `TypeScript` + `@xyflow/react` + `lucide-preact` + embedded `Inter` Variable with Vietnamese subset).
-- **Skill protocol:** `skill/SKILL.md` (`name: t3-swarm`).
+  - `crates/t3-swarm-core`: SQLite WAL + FTS5 schema (`0001_init.sql`, `0002_v2_factory.sql`), 16 built-in profiles, pricing table, skill harvester, transcript sync, IDs, state machines, `@mention` parser, DAG cycle detector, bounce guard, and recursive spawn guardrails.
+  - `crates/t3-swarm-server`: `rmcp` MCP server (29 tools) & resources, `axum` REST/WS server (v1 + v2 routes, safe screenshot streaming, CSRF-guarded human gate approval), loopback security, `@monitor` watchdog, Auto-Mode-B Wake Bridge, `rust-embed` assets.
+  - `crates/t3-swarm-cli`: `t3-swarm` binary (`mcp`, `serve`, `status`, `open`, `stop`, `install-skill`, `harvest-skills`, `sync-usage`, `skill-import`, `doctor`).
+- **Frontend:** `ui/` (`Vite` + `Preact` + `TypeScript` + `@xyflow/react` + `lucide-preact` + embedded `Inter` Variable font).
+- **Agent protocol skill:** [skill/SKILL.md](./skill/SKILL.md) (`name: t3-swarm`).
 
 ## Quickstart & Installation
 
@@ -61,7 +71,7 @@ Register `t3-swarm` in T3 Code using `t3_mcp_server_update` (do not edit `settin
 - **Command:** `<installed path to t3-swarm / t3-swarm.exe>`
 - **Args:** `["mcp"]`
 
-Then run diagnostics:
+Verify health, effective wake mode, and installed proof/math backends:
 
 ```sh
 t3-swarm doctor
@@ -71,13 +81,16 @@ t3-swarm doctor
 
 | Command | Description |
 | --- | --- |
-| `t3-swarm mcp` | Run thin `stdio` ↔ Streamable HTTP MCP proxy (auto-starts daemon if needed; reloads token on HTTP 401) |
+| `t3-swarm mcp` | Run thin `stdio` <-> Streamable HTTP MCP proxy (auto-starts daemon if needed; reloads token on HTTP 401) |
 | `t3-swarm serve [--daemon] [--port <port>] [--no-idle-exit]` | Run the HTTP/WS/MCP daemon on loopback |
 | `t3-swarm status` | Print JSON status of the running daemon |
 | `t3-swarm open [swarm_id] [--print-only]` | Ensure daemon is running and open/print dashboard URL |
 | `t3-swarm stop` | Gracefully shut down the running daemon |
-| `t3-swarm install-skill [--dir <path>] [--force]` | Write embedded `SKILL.md` to `~/.claude`, `~/.codex`, and `~/.agents` skill directories |
-| `t3-swarm doctor` | Emit structured JSON health report (daemon, SQLite WAL, wake mode, installed skills) |
+| `t3-swarm install-skill [--dir <path>] [--force]` | Write embedded `SKILL.md` to Claude, Codex, and Agents skill directories |
+| `t3-swarm harvest-skills [path] [--dry-run]` | Scan repo manifests, recent git-fix lessons, and local `SKILL.md` files into `skills_catalog` and memory |
+| `t3-swarm sync-usage [--swarm <id>] [--member <name>] [--path <path>] [--dry-run]` | Parse local Claude/Codex/Antigravity JSONL transcripts and record token/cache usage idempotently |
+| `t3-swarm skill-import <path> [--domain <domain>] [--tags <csv>]` | Import a `SKILL.md` file or directory of skills into `skills_catalog` |
+| `t3-swarm doctor` | Emit structured JSON diagnostics (daemon, SQLite WAL, `wake_effective_mode`, `pdd_and_math_backends`, installed skills) |
 
 ## Environment Variables
 
@@ -86,7 +99,7 @@ t3-swarm doctor
 | `T3_SWARM_HOME` | Platform local data dir + `/t3-swarm` | Directory storing `swarm.db`, `daemon.json`, and `daemon.lock` |
 | `T3_SWARM_PORT` | `4731` | Preferred loopback port (falls back to ephemeral port `0` if busy) |
 | `T3_SWARM_IDLE_TIMEOUT_SECS` | `1800` (in `--daemon` mode) | Auto-exit after idle period with no active swarms or WS clients (`0` disables) |
-| `T3_SWARM_WAKE_MODE` | `coordinator` | `coordinator` (Mode A) or `bridge` (Mode B direct wakeups) |
+| `T3_SWARM_WAKE_MODE` | `auto` | `auto` enables Mode B when `T3_SWARM_WAKE_RPC_URL`, `T3_ACP_MCP_CALL`, or `T3_ACP_MCP_NODE` is present; set `coordinator` to force Mode A |
 | `T3_SWARM_WAKE_RPC_URL` | *(unset)* | Loopback JSON-RPC endpoint for Mode B (`127.0.0.1`, `localhost`, or `::1` only) |
 | `T3_SWARM_WAKE_RPC_TOKEN` | *(unset)* | Optional bearer token for `T3_SWARM_WAKE_RPC_URL` |
 
@@ -114,9 +127,12 @@ cargo build --release
 
 ## Documentation
 
-- Technical specs: [docs/spec/README.md](./docs/spec/README.md)
-- Agent protocol skill: [skill/SKILL.md](./skill/SKILL.md)
+- Technical specifications index: [docs/spec/README.md](./docs/spec/README.md)
+- v2.0 Software Factory & PDD Kit spec: [docs/spec/05-v2-software-factory-and-pdd.md](./docs/spec/05-v2-software-factory-and-pdd.md)
+- Mathematical Reliability Engine spec & roadmap: [docs/spec/06-mathematical-reliability-engine.md](./docs/spec/06-mathematical-reliability-engine.md)
+- Agent protocol skill (v2.0): [skill/SKILL.md](./skill/SKILL.md)
+- Source repository: [github.com/magnumopus161/t3-swarm](https://github.com/magnumopus161/t3-swarm)
 
 ## License
 
-[MIT](./LICENSE) © 2026 magnumopus161
+[MIT](./LICENSE) (c) 2026 magnumopus161

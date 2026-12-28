@@ -35,6 +35,10 @@ fn uuidv7_alnum12() -> String {
     )
 }
 
+pub fn generate_prefixed_id(prefix: &str) -> String {
+    format!("{prefix}_{}", uuidv7_alnum12())
+}
+
 fn swarm_id_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^swm_[a-z0-9]{12}$").unwrap())

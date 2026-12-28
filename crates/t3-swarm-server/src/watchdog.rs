@@ -300,6 +300,10 @@ mod tests {
                 post_brief: Some(false),
                 metadata: None,
                 client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
             },
         )
         .unwrap();
@@ -324,6 +328,10 @@ mod tests {
                 post_brief: Some(false),
                 metadata: None,
                 client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
             },
         )
         .unwrap();
@@ -345,6 +353,11 @@ mod tests {
                 depends_on: vec![],
                 metadata: None,
                 client_request_id: None,
+                stage: None,
+                merge_status: None,
+                branch_name: None,
+                head_sha: None,
+                pr_url: None,
             },
         )
         .unwrap()
@@ -369,6 +382,11 @@ mod tests {
                 result_summary: None,
                 metadata: None,
                 client_request_id: None,
+                stage: None,
+                merge_status: None,
+                branch_name: None,
+                head_sha: None,
+                pr_url: None,
             },
         )
         .unwrap();
@@ -588,6 +606,10 @@ mod tests {
                 post_brief: Some(false),
                 metadata: None,
                 client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
             },
         )
         .unwrap();
@@ -612,6 +634,10 @@ mod tests {
                 post_brief: Some(false),
                 metadata: None,
                 client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
             },
         )
         .unwrap();
@@ -632,6 +658,11 @@ mod tests {
                 depends_on: vec![],
                 metadata: None,
                 client_request_id: None,
+                stage: None,
+                merge_status: None,
+                branch_name: None,
+                head_sha: None,
+                pr_url: None,
             },
         )
         .unwrap()
@@ -655,6 +686,11 @@ mod tests {
                 result_summary: None,
                 metadata: None,
                 client_request_id: None,
+                stage: None,
+                merge_status: None,
+                branch_name: None,
+                head_sha: None,
+                pr_url: None,
             },
         )
         .unwrap();
@@ -759,6 +795,10 @@ mod tests {
                 post_brief: Some(false),
                 metadata: None,
                 client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
             },
         )
         .unwrap();
@@ -779,6 +819,11 @@ mod tests {
                 depends_on: vec![],
                 metadata: None,
                 client_request_id: None,
+                stage: None,
+                merge_status: None,
+                branch_name: None,
+                head_sha: None,
+                pr_url: None,
             },
         )
         .unwrap();

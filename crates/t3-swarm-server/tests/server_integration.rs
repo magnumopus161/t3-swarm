@@ -336,6 +336,10 @@ async fn websocket_catchup_and_live_stream_ordered_and_deduplicated() {
             post_brief: Some(false),
             metadata: None,
             client_request_id: None,
+            parent_member: None,
+            can_spawn_helpers: None,
+            profile_id: None,
+            forked_from_member: None,
         },
     )
     .unwrap();

@@ -132,6 +132,11 @@ mod tests {
             updated_at: "2026-12-28T00:00:00.000Z".into(),
             started_at: None,
             completed_at: None,
+            stage: None,
+            merge_status: "none".into(),
+            branch_name: None,
+            head_sha: None,
+            pr_url: None,
         }
     }
 

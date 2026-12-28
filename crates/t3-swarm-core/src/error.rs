@@ -39,6 +39,9 @@ pub enum CoreError {
     #[error("Forbidden: {0}")]
     Forbidden(String),
 
+    #[error("Conflict: {0}")]
+    Conflict(String),
+
     #[error("Database schema version {found} is newer than supported {supported}")]
     SchemaVersionTooNew { found: u32, supported: u32 },
 
@@ -72,6 +75,7 @@ impl CoreError {
             Self::CycleDetected { .. } => "CYCLE_DETECTED",
             Self::SwarmPaused(_) => "SWARM_PAUSED",
             Self::Forbidden(_) => "FORBIDDEN",
+            Self::Conflict(_) => "CONFLICT",
             Self::SchemaVersionTooNew { .. }
             | Self::Sqlite(_)
             | Self::Json(_)
@@ -87,7 +91,8 @@ impl CoreError {
             Self::MemberNameConflict(_)
             | Self::TaskIdConflict(_)
             | Self::InvalidStateTransition(_)
-            | Self::IdempotencyConflict(_) => 409,
+            | Self::IdempotencyConflict(_)
+            | Self::Conflict(_) => 409,
             Self::CycleDetected { .. } => 422,
             Self::SwarmPaused(_) => 423,
             Self::SchemaVersionTooNew { .. }

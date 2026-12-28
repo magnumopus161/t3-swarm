@@ -172,6 +172,7 @@ fn map_swarm(row: &Row<'_>) -> rusqlite::Result<Swarm> {
     let status_s: String = row.get("status")?;
     let ws_s: String = row.get("default_workspace_mode")?;
     let meta_s: String = row.get("metadata_json")?;
+    let qp_s: String = row.get("quota_policy_json").unwrap_or_else(|_| "{}".to_string());
     Ok(Swarm {
         swarm_id: row.get("swarm_id")?,
         title: row.get("title")?,
@@ -191,6 +192,12 @@ fn map_swarm(row: &Row<'_>) -> rusqlite::Result<Swarm> {
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
         closed_at: row.get("closed_at")?,
+        max_spawn_depth: row.get::<_, i64>("max_spawn_depth").unwrap_or(2) as u32,
+        max_active_members: row.get::<_, i64>("max_active_members").unwrap_or(8) as u32,
+        cost_budget_usd: row.get("cost_budget_usd").unwrap_or(None),
+        token_budget: row.get("token_budget").unwrap_or(None),
+        quota_policy: serde_json::from_str(&qp_s).unwrap_or_else(|_| json!({})),
+        pipeline_template: row.get("pipeline_template").unwrap_or(None),
     })
 }
 
@@ -226,6 +233,11 @@ fn map_member(row: &Row<'_>) -> rusqlite::Result<Member> {
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
         killed_at: row.get("killed_at")?,
+        parent_member_id: row.get("parent_member_id").unwrap_or(None),
+        spawn_depth: row.get::<_, i64>("spawn_depth").unwrap_or(0) as u32,
+        can_spawn_helpers: row.get::<_, i64>("can_spawn_helpers").unwrap_or(0) != 0,
+        profile_id: row.get("profile_id").unwrap_or(None),
+        forked_from_member_id: row.get("forked_from_member_id").unwrap_or(None),
     })
 }
 
@@ -255,6 +267,11 @@ fn map_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         updated_at: row.get("updated_at")?,
         started_at: row.get("started_at")?,
         completed_at: row.get("completed_at")?,
+        stage: row.get("stage").unwrap_or(None),
+        merge_status: row.get::<_, String>("merge_status").unwrap_or_else(|_| "none".to_string()),
+        branch_name: row.get("branch_name").unwrap_or(None),
+        head_sha: row.get("head_sha").unwrap_or(None),
+        pr_url: row.get("pr_url").unwrap_or(None),
     })
 }
 
@@ -324,19 +341,27 @@ fn fetch_members_conn(conn: &Connection, swarm_id: &str) -> Result<Vec<Member>, 
     Ok(rows)
 }
 
+pub(crate) fn get_member_by_name_or_id(
+    conn: &Connection,
+    swarm_id: &str,
+    member_ref: &str,
+) -> Result<Option<Member>, CoreError> {
+    conn.query_row(
+        "SELECT * FROM members WHERE swarm_id = ?1 AND (member_id = ?2 OR name = ?2)",
+        params![swarm_id, member_ref],
+        map_member,
+    )
+    .optional()
+    .map_err(CoreError::from)
+}
+
 fn resolve_member_ref_conn(
     conn: &Connection,
     swarm_id: &str,
     member_ref: &str,
 ) -> Result<Member, CoreError> {
-    let row = conn
-        .query_row(
-            "SELECT * FROM members WHERE swarm_id = ?1 AND (member_id = ?2 OR name = ?2)",
-            params![swarm_id, member_ref],
-            map_member,
-        )
-        .optional()?;
-    row.ok_or_else(|| CoreError::MemberNotFound(format!("{swarm_id}/{member_ref}")))
+    get_member_by_name_or_id(conn, swarm_id, member_ref)?
+        .ok_or_else(|| CoreError::MemberNotFound(format!("{swarm_id}/{member_ref}")))
 }
 
 fn fetch_tasks_conn(conn: &Connection, swarm_id: &str) -> Result<Vec<Task>, CoreError> {
@@ -636,6 +661,18 @@ pub struct InitSwarmRequest {
     pub default_workspace_mode: Option<WorkspaceMode>,
     pub metadata: Option<Value>,
     pub client_request_id: Option<String>,
+    #[serde(default)]
+    pub max_spawn_depth: Option<u32>,
+    #[serde(default)]
+    pub max_active_members: Option<u32>,
+    #[serde(default)]
+    pub cost_budget_usd: Option<f64>,
+    #[serde(default)]
+    pub token_budget: Option<i64>,
+    #[serde(default)]
+    pub quota_policy: Option<Value>,
+    #[serde(default)]
+    pub pipeline_template: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -652,6 +689,18 @@ pub struct UpdateSwarmRequest {
     pub default_workspace_mode: Option<WorkspaceMode>,
     pub metadata: Option<Value>,
     pub client_request_id: Option<String>,
+    #[serde(default)]
+    pub max_spawn_depth: Option<u32>,
+    #[serde(default)]
+    pub max_active_members: Option<u32>,
+    #[serde(default)]
+    pub cost_budget_usd: Option<f64>,
+    #[serde(default)]
+    pub token_budget: Option<i64>,
+    #[serde(default)]
+    pub quota_policy: Option<Value>,
+    #[serde(default)]
+    pub pipeline_template: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -679,6 +728,14 @@ pub struct AddMemberRequest {
     pub post_brief: Option<bool>,
     pub metadata: Option<Value>,
     pub client_request_id: Option<String>,
+    #[serde(default)]
+    pub parent_member: Option<String>,
+    #[serde(default)]
+    pub can_spawn_helpers: Option<bool>,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub forked_from_member: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -713,6 +770,8 @@ pub struct KillMemberRequest {
     #[serde(default)]
     pub force: bool,
     pub client_request_id: Option<String>,
+    #[serde(default)]
+    pub actor_member: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -755,6 +814,16 @@ pub struct CreateTaskRequest {
     pub depends_on: Vec<String>,
     pub metadata: Option<Value>,
     pub client_request_id: Option<String>,
+    #[serde(default)]
+    pub stage: Option<String>,
+    #[serde(default)]
+    pub merge_status: Option<String>,
+    #[serde(default)]
+    pub branch_name: Option<String>,
+    #[serde(default)]
+    pub head_sha: Option<String>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -775,6 +844,16 @@ pub struct UpdateTaskRequest {
     pub result_summary: Option<String>,
     pub metadata: Option<Value>,
     pub client_request_id: Option<String>,
+    #[serde(default)]
+    pub stage: Option<String>,
+    #[serde(default)]
+    pub merge_status: Option<String>,
+    #[serde(default)]
+    pub branch_name: Option<String>,
+    #[serde(default)]
+    pub head_sha: Option<String>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -826,13 +905,19 @@ pub fn init_swarm(db: &SwarmDb, req: &InitSwarmRequest) -> Result<MutationOutcom
         let default_workspace_mode = req.default_workspace_mode.unwrap_or(WorkspaceMode::Shared);
         let metadata = req.metadata.clone().unwrap_or_else(|| json!({}));
 
+        let max_spawn_depth = req.max_spawn_depth.unwrap_or(2).clamp(0, 6);
+        let max_active_members = req.max_active_members.unwrap_or(8).clamp(1, 64);
+        let quota_policy = req.quota_policy.clone().unwrap_or_else(|| json!({}));
+
         tx.execute(
             "INSERT INTO swarms (
                 swarm_id, title, goal, status, repo_root, base_branch,
                 max_bounce_budget, bounce_window_secs, monitor_idle_secs, auto_monitor_enabled,
                 default_workspace_mode, next_post_seq, next_event_seq, next_task_num,
-                metadata_json, created_at, updated_at, closed_at
-             ) VALUES (?1, ?2, ?3, 'active', ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, 0, 0, ?11, ?12, ?12, NULL)",
+                metadata_json, created_at, updated_at, closed_at,
+                max_spawn_depth, max_active_members, cost_budget_usd, token_budget,
+                quota_policy_json, pipeline_template
+             ) VALUES (?1, ?2, ?3, 'active', ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, 0, 0, ?11, ?12, ?12, NULL, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 swarm_id.as_str(),
                 req.title.trim(),
@@ -846,6 +931,12 @@ pub fn init_swarm(db: &SwarmDb, req: &InitSwarmRequest) -> Result<MutationOutcom
                 default_workspace_mode.as_str(),
                 serde_json::to_string(&metadata)?,
                 now,
+                i64::from(max_spawn_depth),
+                i64::from(max_active_members),
+                req.cost_budget_usd,
+                req.token_budget,
+                serde_json::to_string(&quota_policy)?,
+                req.pipeline_template,
             ],
         )?;
 
@@ -933,6 +1024,24 @@ pub fn update_swarm(db: &SwarmDb, req: &UpdateSwarmRequest) -> Result<MutationOu
         if let Some(ref meta) = req.metadata {
             swarm.metadata = meta.clone();
         }
+        if let Some(v) = req.max_spawn_depth {
+            swarm.max_spawn_depth = v.clamp(0, 6);
+        }
+        if let Some(v) = req.max_active_members {
+            swarm.max_active_members = v.clamp(1, 64);
+        }
+        if req.cost_budget_usd.is_some() {
+            swarm.cost_budget_usd = req.cost_budget_usd;
+        }
+        if req.token_budget.is_some() {
+            swarm.token_budget = req.token_budget;
+        }
+        if let Some(ref qp) = req.quota_policy {
+            swarm.quota_policy = qp.clone();
+        }
+        if req.pipeline_template.is_some() {
+            swarm.pipeline_template = req.pipeline_template.clone();
+        }
 
         let now = now_rfc3339();
         tx.execute(
@@ -940,7 +1049,9 @@ pub fn update_swarm(db: &SwarmDb, req: &UpdateSwarmRequest) -> Result<MutationOu
                 title = ?2, goal = ?3, repo_root = ?4, base_branch = ?5,
                 max_bounce_budget = ?6, bounce_window_secs = ?7, monitor_idle_secs = ?8,
                 auto_monitor_enabled = ?9, default_workspace_mode = ?10, metadata_json = ?11,
-                updated_at = ?12
+                updated_at = ?12, max_spawn_depth = ?13, max_active_members = ?14,
+                cost_budget_usd = ?15, token_budget = ?16, quota_policy_json = ?17,
+                pipeline_template = ?18
              WHERE swarm_id = ?1",
             params![
                 swarm.swarm_id,
@@ -955,6 +1066,12 @@ pub fn update_swarm(db: &SwarmDb, req: &UpdateSwarmRequest) -> Result<MutationOu
                 swarm.default_workspace_mode.as_str(),
                 serde_json::to_string(&swarm.metadata)?,
                 now,
+                i64::from(swarm.max_spawn_depth),
+                i64::from(swarm.max_active_members),
+                swarm.cost_budget_usd,
+                swarm.token_budget,
+                serde_json::to_string(&swarm.quota_policy)?,
+                swarm.pipeline_template,
             ],
         )?;
         swarm.updated_at = now.clone();
@@ -1145,7 +1262,76 @@ pub fn add_members(
         let metadata = req.metadata.clone().unwrap_or_else(|| json!({}));
         let post_brief = req.post_brief.unwrap_or(true);
 
-        let coord_member = fetch_members_conn(tx, &req.swarm_id)?
+        let all_members = fetch_members_conn(tx, &req.swarm_id)?;
+        let active_count = all_members
+            .iter()
+            .filter(|m| m.state != MemberState::Killed)
+            .count();
+        if active_count + specs.len() > swarm.max_active_members as usize {
+            return Err(CoreError::Conflict(format!(
+                "max_active_members ({}) would be exceeded (current={active_count}, adding={})",
+                swarm.max_active_members,
+                specs.len()
+            )));
+        }
+
+        // Enforce token/cost budget cap before spawning new agents
+        if swarm.cost_budget_usd.is_some() || swarm.token_budget.is_some() {
+            let (used_tok, used_cost) = super::v2_repo::swarm_usage_totals_conn(tx, &swarm.swarm_id)?;
+            if let Some(cb) = swarm.cost_budget_usd.filter(|b| *b > 0.0) {
+                if used_cost >= cb {
+                    return Err(CoreError::Conflict(format!(
+                        "swarm cost budget exceeded ({used_cost:.4} >= {cb:.4} USD)"
+                    )));
+                }
+            }
+            if let Some(tb) = swarm.token_budget.filter(|b| *b > 0) {
+                if used_tok >= tb {
+                    return Err(CoreError::Conflict(format!(
+                        "swarm token budget exceeded ({used_tok} >= {tb} tokens)"
+                    )));
+                }
+            }
+        }
+
+        // Enforce dynamic recursive spawning guardrails
+        let (parent_member_id, spawn_depth) = if let Some(ref pref) = req.parent_member {
+            let parent = resolve_member_ref_conn(tx, &req.swarm_id, pref.trim().trim_start_matches('@'))?;
+            if parent.state == MemberState::Killed {
+                return Err(CoreError::InvalidStateTransition(format!(
+                    "parent member '{}' is killed",
+                    parent.name
+                )));
+            }
+            if parent.role != MemberRole::Coordinator && !parent.can_spawn_helpers {
+                return Err(CoreError::Forbidden(format!(
+                    "member '{}' is not permitted to spawn helpers (can_spawn_helpers=false)",
+                    parent.name
+                )));
+            }
+            let next_depth = parent.spawn_depth.saturating_add(1);
+            if next_depth > swarm.max_spawn_depth {
+                return Err(CoreError::Conflict(format!(
+                    "max_spawn_depth ({}) exceeded by child of '{}' (depth={next_depth})",
+                    swarm.max_spawn_depth, parent.name
+                )));
+            }
+            (Some(parent.member_id), next_depth)
+        } else {
+            (None, 0u32)
+        };
+
+        let forked_from_member_id = if let Some(ref fref) = req.forked_from_member {
+            Some(
+                resolve_member_ref_conn(tx, &req.swarm_id, fref.trim().trim_start_matches('@'))?
+                    .member_id,
+            )
+        } else {
+            None
+        };
+        let can_spawn_helpers = req.can_spawn_helpers.unwrap_or(req.role == MemberRole::Coordinator);
+
+        let coord_member = all_members
             .into_iter()
             .find(|m| m.role == MemberRole::Coordinator && m.state != MemberState::Killed);
 
@@ -1160,8 +1346,9 @@ pub fn add_members(
                     worktree_path, worktree_branch, has_unlanded_changes, provider, model,
                     model_options_json, t3_thread_id, t3_task_id, brief, brief_post_seq,
                     last_read_post_seq, pending_approval_count, quota_reason, metadata_json,
-                    last_active_at, created_at, updated_at, killed_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8, 0, ?9, ?10, ?11, ?12, ?13, ?14, NULL, 0, 0, NULL, ?15, ?16, ?16, ?16, NULL)",
+                    last_active_at, created_at, updated_at, killed_at,
+                    parent_member_id, spawn_depth, can_spawn_helpers, profile_id, forked_from_member_id
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8, 0, ?9, ?10, ?11, ?12, ?13, ?14, NULL, 0, 0, NULL, ?15, ?16, ?16, ?16, NULL, ?17, ?18, ?19, ?20, ?21)",
                 params![
                     member_id.as_str(),
                     req.swarm_id,
@@ -1179,6 +1366,11 @@ pub fn add_members(
                     brief,
                     serde_json::to_string(&metadata)?,
                     now,
+                    parent_member_id,
+                    i64::from(spawn_depth),
+                    i64::from(can_spawn_helpers),
+                    req.profile_id,
+                    forked_from_member_id,
                 ],
             )?;
 
@@ -1474,6 +1666,21 @@ pub fn kill_member(
 
         let _swarm = fetch_swarm_conn(tx, &req.swarm_id)?;
         let mut member = resolve_member_ref_conn(tx, &req.swarm_id, &req.member)?;
+        if let Some(ref actor_ref) = req.actor_member {
+            let actor = resolve_member_ref_conn(
+                tx,
+                &req.swarm_id,
+                actor_ref.trim().trim_start_matches('@'),
+            )?;
+            if actor.role != MemberRole::Coordinator
+                && member.parent_member_id.as_deref() != Some(actor.member_id.as_str())
+            {
+                return Err(CoreError::Forbidden(format!(
+                    "member '{}' can only kill helpers it spawned (target '{}' has a different parent)",
+                    actor.name, member.name
+                )));
+            }
+        }
         if member.role == MemberRole::Coordinator && !req.force {
             return Err(CoreError::Forbidden(
                 "cannot kill coordinator without force=true".into(),
@@ -1728,13 +1935,15 @@ pub fn create_task(db: &SwarmDb, req: &CreateTaskRequest) -> Result<MutationOutc
         let max_attempts = req.max_attempts.unwrap_or(3).clamp(1, 20);
         let metadata = req.metadata.clone().unwrap_or_else(|| json!({}));
 
+        let merge_status = req.merge_status.clone().unwrap_or_else(|| "none".to_string());
         tx.execute(
             "INSERT INTO tasks (
                 swarm_id, task_id, parent_task_id, title, description, status, priority,
                 owner_member_id, reviewer_member_id, owned_paths_json, verification_cmd,
                 attempt_count, max_attempts, blocked_reason, auto_blocked_by_dep,
-                result_summary, metadata_json, created_at, updated_at, started_at, completed_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?8, ?9, ?10, 0, ?11, NULL, 0, NULL, ?12, ?13, ?13, NULL, NULL)",
+                result_summary, metadata_json, created_at, updated_at, started_at, completed_at,
+                stage, merge_status, branch_name, head_sha, pr_url
+             ) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?8, ?9, ?10, 0, ?11, NULL, 0, NULL, ?12, ?13, ?13, NULL, NULL, ?14, ?15, ?16, ?17, ?18)",
             params![
                 req.swarm_id,
                 task_id,
@@ -1749,6 +1958,11 @@ pub fn create_task(db: &SwarmDb, req: &CreateTaskRequest) -> Result<MutationOutc
                 i64::from(max_attempts),
                 serde_json::to_string(&metadata)?,
                 now,
+                req.stage,
+                merge_status,
+                req.branch_name,
+                req.head_sha,
+                req.pr_url,
             ],
         )?;
 
@@ -1888,6 +2102,21 @@ pub fn update_task(db: &SwarmDb, req: &UpdateTaskRequest) -> Result<MutationOutc
         if let Some(ref meta) = req.metadata {
             task.metadata = meta.clone();
         }
+        if req.stage.is_some() {
+            task.stage = req.stage.clone();
+        }
+        if let Some(ref ms) = req.merge_status {
+            task.merge_status = ms.clone();
+        }
+        if req.branch_name.is_some() {
+            task.branch_name = req.branch_name.clone();
+        }
+        if req.head_sha.is_some() {
+            task.head_sha = req.head_sha.clone();
+        }
+        if req.pr_url.is_some() {
+            task.pr_url = req.pr_url.clone();
+        }
         task.updated_at = now.clone();
 
         tx.execute(
@@ -1896,7 +2125,8 @@ pub fn update_task(db: &SwarmDb, req: &UpdateTaskRequest) -> Result<MutationOutc
                 owner_member_id = ?7, reviewer_member_id = ?8, owned_paths_json = ?9,
                 verification_cmd = ?10, attempt_count = ?11, max_attempts = ?12,
                 blocked_reason = ?13, result_summary = ?14, metadata_json = ?15,
-                updated_at = ?16, started_at = ?17, completed_at = ?18
+                updated_at = ?16, started_at = ?17, completed_at = ?18,
+                stage = ?19, merge_status = ?20, branch_name = ?21, head_sha = ?22, pr_url = ?23
              WHERE swarm_id = ?1 AND task_id = ?2",
             params![
                 task.swarm_id,
@@ -1917,6 +2147,11 @@ pub fn update_task(db: &SwarmDb, req: &UpdateTaskRequest) -> Result<MutationOutc
                 task.updated_at,
                 task.started_at,
                 task.completed_at,
+                task.stage,
+                task.merge_status,
+                task.branch_name,
+                task.head_sha,
+                task.pr_url,
             ],
         )?;
 
@@ -2273,6 +2508,7 @@ pub fn apply_control(
                     worktree_landed: *worktree_landed,
                     force: *force,
                     client_request_id: req.client_request_id.clone(),
+                    actor_member: None,
                 },
             )?;
             Ok(MutationOutcome {
@@ -2343,6 +2579,11 @@ pub fn apply_control(
                     result_summary: result_summary.clone(),
                     metadata: None,
                     client_request_id: req.client_request_id.clone(),
+                    stage: None,
+                    merge_status: None,
+                    branch_name: None,
+                    head_sha: None,
+                    pr_url: None,
                 },
             )?;
             Ok(MutationOutcome {
@@ -2475,6 +2716,10 @@ mod tests {
                 post_brief: Some(false),
                 metadata: None,
                 client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
             },
         )
         .unwrap();
@@ -2500,6 +2745,10 @@ mod tests {
                 post_brief: Some(true),
                 metadata: None,
                 client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
             },
         )
         .unwrap();
@@ -2528,6 +2777,10 @@ mod tests {
                 post_brief: Some(true),
                 metadata: None,
                 client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
             },
         )
         .unwrap();
@@ -2542,6 +2795,7 @@ mod tests {
                 worktree_landed: false,
                 force: false,
                 client_request_id: None,
+                actor_member: None,
             },
         );
         assert!(matches!(kill_blocked, Err(CoreError::InvalidStateTransition(_))));
@@ -2555,6 +2809,7 @@ mod tests {
                 worktree_landed: true,
                 force: false,
                 client_request_id: None,
+                actor_member: None,
             },
         )
         .unwrap();
@@ -2578,6 +2833,11 @@ mod tests {
                 depends_on: vec![],
                 metadata: None,
                 client_request_id: None,
+                stage: None,
+                merge_status: None,
+                branch_name: None,
+                head_sha: None,
+                pr_url: None,
             },
         )
         .unwrap();
@@ -2598,6 +2858,11 @@ mod tests {
                 depends_on: vec![t1.data.task_id.clone()],
                 metadata: None,
                 client_request_id: None,
+                stage: None,
+                merge_status: None,
+                branch_name: None,
+                head_sha: None,
+                pr_url: None,
             },
         )
         .unwrap();
@@ -2690,6 +2955,10 @@ mod tests {
                 post_brief: Some(false),
                 metadata: None,
                 client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: None,
+                profile_id: None,
+                forked_from_member: None,
             },
         )
         .unwrap();
@@ -2711,6 +2980,11 @@ mod tests {
                 depends_on: vec![],
                 metadata: None,
                 client_request_id: None,
+                stage: None,
+                merge_status: None,
+                branch_name: None,
+                head_sha: None,
+                pr_url: None,
             },
         )
         .unwrap();
@@ -2765,5 +3039,123 @@ mod tests {
         )
         .unwrap();
         assert!(!skipped.data.wake_targets.iter().any(|w| w.name == "coordinator"));
+    }
+
+    #[test]
+    fn recursive_spawn_guardrails_and_parent_scoped_kill() {
+        let db = SwarmDb::open_in_memory().unwrap();
+        let sw = init_swarm(
+            &db,
+            &InitSwarmRequest {
+                title: "Spawn Guardrail Test".into(),
+                max_spawn_depth: Some(2),
+                max_active_members: Some(4),
+                token_budget: Some(1_000),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data;
+        let sid = sw.swarm_id;
+
+        let mk = |name: &str, role: MemberRole, parent: Option<&str>, can_spawn: bool| AddMemberRequest {
+            swarm_id: sid.clone(),
+            name: name.into(),
+            role,
+            group_name: None,
+            count: None,
+            tasks: None,
+            workspace_mode: Some(WorkspaceMode::Shared),
+            worktree_path: None,
+            worktree_branch: None,
+            provider: None,
+            model: None,
+            model_options: None,
+            t3_thread_id: None,
+            t3_task_id: None,
+            brief: String::new(),
+            post_brief: Some(false),
+            metadata: None,
+            client_request_id: None,
+            parent_member: parent.map(String::from),
+            can_spawn_helpers: Some(can_spawn),
+            profile_id: None,
+            forked_from_member: None,
+        };
+
+        add_members(&db, &mk("coordinator", MemberRole::Coordinator, None, true)).unwrap();
+        let lead = add_members(&db, &mk("lead", MemberRole::Worker, Some("coordinator"), true))
+            .unwrap()
+            .data[0]
+            .clone();
+        assert_eq!(lead.spawn_depth, 1);
+
+        // Helper at depth 2 allowed, cannot spawn depth 3
+        let helper = add_members(&db, &mk("helper-a", MemberRole::Worker, Some("lead"), true))
+            .unwrap()
+            .data[0]
+            .clone();
+        assert_eq!(helper.spawn_depth, 2);
+        assert!(add_members(&db, &mk("too-deep", MemberRole::Worker, Some("helper-a"), false)).is_err());
+
+        // Plain worker without permission cannot spawn
+        add_members(&db, &mk("plain", MemberRole::Worker, Some("coordinator"), false)).unwrap();
+        assert!(add_members(&db, &mk("illegal-child", MemberRole::Worker, Some("plain"), false)).is_err());
+
+        // Ownership-scoped kill: plain cannot kill helper-a (spawned by lead), lead CAN kill helper-a
+        assert!(matches!(
+            kill_member(
+                &db,
+                &KillMemberRequest {
+                    swarm_id: sid.clone(),
+                    member: "helper-a".into(),
+                    reason: None,
+                    worktree_landed: false,
+                    force: false,
+                    client_request_id: None,
+                    actor_member: Some("plain".into()),
+                }
+            ),
+            Err(CoreError::Forbidden(_))
+        ));
+        let killed = kill_member(
+            &db,
+            &KillMemberRequest {
+                swarm_id: sid.clone(),
+                member: "helper-a".into(),
+                reason: Some("done".into()),
+                worktree_landed: false,
+                force: false,
+                client_request_id: None,
+                actor_member: Some("lead".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(killed.data.state, MemberState::Killed);
+
+        // Exceed token budget -> blocks new member spawn
+        super::super::v2_repo::record_usage(
+            &db,
+            &super::super::v2_repo::RecordUsageRequest {
+                swarm_id: sid.clone(),
+                member: Some("lead".into()),
+                task_id: None,
+                provider: Some("openai".into()),
+                model: Some("gpt-5".into()),
+                source: Some("manual".into()),
+                turn_ref: Some("t-budget".into()),
+                input_tokens: 1_200,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                output_tokens: 100,
+                reasoning_tokens: 0,
+                cost_usd: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            add_members(&db, &mk("after-budget", MemberRole::Worker, Some("coordinator"), false)),
+            Err(CoreError::Conflict(_))
+        ));
     }
 }

@@ -6,10 +6,16 @@ pub mod domain;
 pub mod error;
 pub mod ids;
 pub mod mention;
+pub mod pricing;
+pub mod profiles;
+pub mod skill_harvester;
 pub mod state_machine;
+pub mod transcript_sync;
+pub mod v2_domain;
 
 pub use config::{DaemonDiscovery, RuntimePaths, DEFAULT_PORT, generate_auth_token};
-pub use db::{repo, SwarmDb};
+pub use db::{repo, v2_repo, SwarmDb};
 pub use domain::*;
 pub use error::CoreError;
 pub use ids::{EventSeq, MemberId, MemberName, PostSeq, SwarmId, TaskId};
+pub use v2_domain::*;

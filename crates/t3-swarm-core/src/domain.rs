@@ -284,6 +284,18 @@ impl EventType {
     }
 }
 
+fn default_max_spawn_depth() -> u32 {
+    2
+}
+
+fn default_max_active_members() -> u32 {
+    8
+}
+
+fn default_merge_status() -> String {
+    "none".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Swarm {
     pub swarm_id: String,
@@ -304,6 +316,18 @@ pub struct Swarm {
     pub created_at: String,
     pub updated_at: String,
     pub closed_at: Option<String>,
+    #[serde(default = "default_max_spawn_depth")]
+    pub max_spawn_depth: u32,
+    #[serde(default = "default_max_active_members")]
+    pub max_active_members: u32,
+    #[serde(default)]
+    pub cost_budget_usd: Option<f64>,
+    #[serde(default)]
+    pub token_budget: Option<i64>,
+    #[serde(default)]
+    pub quota_policy: Value,
+    #[serde(default)]
+    pub pipeline_template: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -333,6 +357,16 @@ pub struct Member {
     pub created_at: String,
     pub updated_at: String,
     pub killed_at: Option<String>,
+    #[serde(default)]
+    pub parent_member_id: Option<String>,
+    #[serde(default)]
+    pub spawn_depth: u32,
+    #[serde(default)]
+    pub can_spawn_helpers: bool,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub forked_from_member_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -358,6 +392,16 @@ pub struct Task {
     pub updated_at: String,
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
+    #[serde(default)]
+    pub stage: Option<String>,
+    #[serde(default = "default_merge_status")]
+    pub merge_status: String,
+    #[serde(default)]
+    pub branch_name: Option<String>,
+    #[serde(default)]
+    pub head_sha: Option<String>,
+    #[serde(default)]
+    pub pr_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

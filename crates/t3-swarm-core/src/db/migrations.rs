@@ -3,8 +3,11 @@ use rusqlite::{params, Connection, TransactionBehavior};
 use crate::domain::now_rfc3339;
 use crate::error::CoreError;
 
-const MIGRATIONS: &[(u32, &str)] = &[(1, include_str!("../../migrations/0001_init.sql"))];
-const MAX_SUPPORTED_VERSION: u32 = 1;
+const MIGRATIONS: &[(u32, &str)] = &[
+    (1, include_str!("../../migrations/0001_init.sql")),
+    (2, include_str!("../../migrations/0002_v2_factory.sql")),
+];
+const MAX_SUPPORTED_VERSION: u32 = 2;
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), CoreError> {
     conn.execute_batch(

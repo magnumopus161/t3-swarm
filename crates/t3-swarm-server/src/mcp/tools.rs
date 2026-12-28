@@ -292,6 +292,12 @@ impl SwarmMcpServer {
             default_workspace_mode: p.default_workspace_mode,
             metadata: p.metadata,
             client_request_id: p.client_request_id,
+            max_spawn_depth: None,
+            max_active_members: None,
+            cost_budget_usd: None,
+            token_budget: None,
+            quota_policy: None,
+            pipeline_template: None,
         };
         match repo::init_swarm(&self.state.db, &req) {
             Ok(out) => {
@@ -320,6 +326,12 @@ impl SwarmMcpServer {
             default_workspace_mode: p.default_workspace_mode,
             metadata: p.metadata,
             client_request_id: p.client_request_id,
+            max_spawn_depth: None,
+            max_active_members: None,
+            cost_budget_usd: None,
+            token_budget: None,
+            quota_policy: None,
+            pipeline_template: None,
         };
         match repo::update_swarm(&self.state.db, &req) {
             Ok(out) => {
@@ -423,6 +435,10 @@ impl SwarmMcpServer {
             post_brief: p.post_brief,
             metadata: p.metadata,
             client_request_id: p.client_request_id,
+            parent_member: None,
+            can_spawn_helpers: None,
+            profile_id: None,
+            forked_from_member: None,
         };
         match repo::add_members(&self.state.db, &req) {
             Ok(out) => {
@@ -480,6 +496,7 @@ impl SwarmMcpServer {
             worktree_landed: p.worktree_landed,
             force: p.force,
             client_request_id: p.client_request_id,
+            actor_member: None,
         };
         match repo::kill_member(&self.state.db, &req) {
             Ok(out) => {
@@ -629,6 +646,11 @@ impl SwarmMcpServer {
             depends_on: p.depends_on,
             metadata: p.metadata,
             client_request_id: p.client_request_id,
+            stage: None,
+            merge_status: None,
+            branch_name: None,
+            head_sha: None,
+            pr_url: None,
         };
         match repo::create_task(&self.state.db, &req) {
             Ok(out) => {
@@ -661,6 +683,11 @@ impl SwarmMcpServer {
             result_summary: p.result_summary,
             metadata: p.metadata,
             client_request_id: p.client_request_id,
+            stage: None,
+            merge_status: None,
+            branch_name: None,
+            head_sha: None,
+            pr_url: None,
         };
         match repo::update_task(&self.state.db, &req) {
             Ok(out) => {

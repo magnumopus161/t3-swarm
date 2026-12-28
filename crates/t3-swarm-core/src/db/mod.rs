@@ -48,6 +48,13 @@ impl SwarmDb {
         &self.path
     }
 
+    pub fn journal_mode(&self) -> Result<String, CoreError> {
+        self.read(|conn| {
+            let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+            Ok(mode)
+        })
+    }
+
     /// Execute a read-only closure. Uses a fresh SQLite read connection for file-backed DBs
     /// so reads proceed concurrently with writes under WAL mode.
     pub fn read<T, F>(&self, f: F) -> Result<T, CoreError>

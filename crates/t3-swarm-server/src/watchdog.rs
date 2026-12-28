@@ -161,10 +161,17 @@ pub fn spawn_watchdog(state: AppState) {
 }
 
 fn check_stalls(state: &AppState, nudges: &mut HashMap<StallKey, NudgeRecord>) {
+    check_stalls_at(state, nudges, chrono::Utc::now());
+}
+
+fn check_stalls_at(
+    state: &AppState,
+    nudges: &mut HashMap<StallKey, NudgeRecord>,
+    now_utc: chrono::DateTime<chrono::Utc>,
+) {
     let Ok(summaries) = repo::list_swarms(&state.db, Some(SwarmStatus::Active)) else {
         return;
     };
-    let now_utc = chrono::Utc::now();
     let now_mono = Instant::now();
 
     for summary in summaries {
@@ -213,6 +220,12 @@ fn check_stalls(state: &AppState, nudges: &mut HashMap<StallKey, NudgeRecord>) {
                         },
                     );
                     state.publish_events(&outcome.events);
+                    state.wake_dispatcher.enqueue_from_post(
+                        &state.db,
+                        Some(&state.event_hub),
+                        &outcome.data.post,
+                        &outcome.data.wake_targets,
+                    );
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "monitor failed to emit nudge");
@@ -511,5 +524,303 @@ mod tests {
             evaluate_nudge_backoff(&nudges, &key, 11, t0 + Duration::from_secs(150)),
             (1, true, BASE_BACKOFF_SECS)
         );
+    }
+
+    #[tokio::test]
+    async fn check_stalls_dispatches_monitor_nudge_to_wake_bridge() {
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::sync::{Arc, Mutex};
+        use tokio_util::sync::CancellationToken;
+        use crate::wake_bridge::{WakeBridge, WakeDispatcher, WakeGuardConfig, WakeMode, WakeRequest, WakeSendMode};
+
+        #[derive(Clone, Default)]
+        struct RecordingBridge {
+            calls: Arc<Mutex<Vec<WakeRequest>>>,
+        }
+
+        impl WakeBridge for RecordingBridge {
+            fn send_wake<'a>(
+                &'a self,
+                req: &'a WakeRequest,
+            ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+                let calls = self.calls.clone();
+                let cloned = req.clone();
+                Box::pin(async move {
+                    calls.lock().unwrap().push(cloned);
+                    Ok(())
+                })
+            }
+        }
+
+        // Scenario 1: coordinator Active, worker paused_quota blocking -> WakeSendMode::Steer
+        let bridge_active = RecordingBridge::default();
+        let db1 = SwarmDb::open_in_memory().unwrap();
+        let sw1 = repo::init_swarm(
+            &db1,
+            &InitSwarmRequest {
+                title: "Watchdog Bridge Steer".into(),
+                monitor_idle_secs: Some(60),
+                auto_monitor_enabled: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data;
+        repo::add_members(
+            &db1,
+            &AddMemberRequest {
+                swarm_id: sw1.swarm_id.clone(),
+                name: "coordinator".into(),
+                role: MemberRole::Coordinator,
+                group_name: None,
+                count: None,
+                tasks: None,
+                workspace_mode: Some(WorkspaceMode::Shared),
+                worktree_path: None,
+                worktree_branch: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: Some("thr_coord".into()),
+                t3_task_id: None,
+                brief: String::new(),
+                post_brief: Some(false),
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        repo::add_members(
+            &db1,
+            &AddMemberRequest {
+                swarm_id: sw1.swarm_id.clone(),
+                name: "worker-1".into(),
+                role: MemberRole::Worker,
+                group_name: None,
+                count: None,
+                tasks: None,
+                workspace_mode: Some(WorkspaceMode::Shared),
+                worktree_path: None,
+                worktree_branch: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: Some("thr_w1".into()),
+                t3_task_id: None,
+                brief: String::new(),
+                post_brief: Some(false),
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        let t1 = repo::create_task(
+            &db1,
+            &CreateTaskRequest {
+                swarm_id: sw1.swarm_id.clone(),
+                task_id: None,
+                parent_task_id: None,
+                title: "Blocked task".into(),
+                description: String::new(),
+                priority: Some(1),
+                owner: Some("worker-1".into()),
+                reviewer: None,
+                owned_paths: vec![],
+                verification_cmd: None,
+                max_attempts: None,
+                depends_on: vec![],
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap()
+        .data;
+        repo::update_task(
+            &db1,
+            &UpdateTaskRequest {
+                swarm_id: sw1.swarm_id.clone(),
+                task_id: t1.task_id,
+                title: None,
+                description: None,
+                status: Some(TaskStatus::InProgress),
+                priority: None,
+                owner: None,
+                reviewer: None,
+                owned_paths: None,
+                verification_cmd: None,
+                attempt_count: None,
+                max_attempts: None,
+                blocked_reason: None,
+                result_summary: None,
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        repo::update_member(
+            &db1,
+            &UpdateMemberRequest {
+                swarm_id: sw1.swarm_id.clone(),
+                member: "coordinator".into(),
+                state: Some(MemberState::Active),
+                group_name: None,
+                workspace_mode: None,
+                worktree_path: None,
+                worktree_branch: None,
+                has_unlanded_changes: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: None,
+                t3_task_id: None,
+                pending_approval_count: None,
+                quota_reason: None,
+                brief: None,
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        repo::update_member(
+            &db1,
+            &UpdateMemberRequest {
+                swarm_id: sw1.swarm_id.clone(),
+                member: "worker-1".into(),
+                state: Some(MemberState::PausedQuota),
+                group_name: None,
+                workspace_mode: None,
+                worktree_path: None,
+                worktree_branch: None,
+                has_unlanded_changes: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: None,
+                t3_task_id: None,
+                pending_approval_count: None,
+                quota_reason: Some("429".into()),
+                brief: None,
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+
+        let mut st1 = AppState::new(db1, "tok".into(), 0, CancellationToken::new());
+        st1.wake_dispatcher = WakeDispatcher::with_bridge(
+            WakeMode::Bridge,
+            WakeGuardConfig {
+                debounce: Duration::from_millis(20),
+                ..Default::default()
+            },
+            Arc::new(bridge_active.clone()),
+        );
+        let mut nudges1 = HashMap::new();
+        check_stalls_at(&st1, &mut nudges1, chrono::Utc::now() + chrono::Duration::seconds(90));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let recorded1 = bridge_active.calls.lock().unwrap().clone();
+        assert_eq!(recorded1.len(), 1);
+        assert_eq!(recorded1[0].member_name, "coordinator");
+        assert_eq!(recorded1[0].mode, WakeSendMode::Steer);
+
+        // Scenario 2: all waiting -> WakeSendMode::Auto
+        let bridge_wait = RecordingBridge::default();
+        let db2 = SwarmDb::open_in_memory().unwrap();
+        let sw2 = repo::init_swarm(
+            &db2,
+            &InitSwarmRequest {
+                title: "Watchdog Bridge Auto".into(),
+                monitor_idle_secs: Some(60),
+                auto_monitor_enabled: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data;
+        repo::add_members(
+            &db2,
+            &AddMemberRequest {
+                swarm_id: sw2.swarm_id.clone(),
+                name: "coordinator".into(),
+                role: MemberRole::Coordinator,
+                group_name: None,
+                count: None,
+                tasks: None,
+                workspace_mode: Some(WorkspaceMode::Shared),
+                worktree_path: None,
+                worktree_branch: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: Some("thr_coord2".into()),
+                t3_task_id: None,
+                brief: String::new(),
+                post_brief: Some(false),
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        repo::create_task(
+            &db2,
+            &CreateTaskRequest {
+                swarm_id: sw2.swarm_id.clone(),
+                task_id: None,
+                parent_task_id: None,
+                title: "Open task".into(),
+                description: String::new(),
+                priority: Some(1),
+                owner: None,
+                reviewer: None,
+                owned_paths: vec![],
+                verification_cmd: None,
+                max_attempts: None,
+                depends_on: vec![],
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        repo::update_member(
+            &db2,
+            &UpdateMemberRequest {
+                swarm_id: sw2.swarm_id.clone(),
+                member: "coordinator".into(),
+                state: Some(MemberState::Waiting),
+                group_name: None,
+                workspace_mode: None,
+                worktree_path: None,
+                worktree_branch: None,
+                has_unlanded_changes: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: None,
+                t3_task_id: None,
+                pending_approval_count: None,
+                quota_reason: None,
+                brief: None,
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        let mut st2 = AppState::new(db2, "tok".into(), 0, CancellationToken::new());
+        st2.wake_dispatcher = WakeDispatcher::with_bridge(
+            WakeMode::Bridge,
+            WakeGuardConfig {
+                debounce: Duration::from_millis(20),
+                ..Default::default()
+            },
+            Arc::new(bridge_wait.clone()),
+        );
+        let mut nudges2 = HashMap::new();
+        check_stalls_at(&st2, &mut nudges2, chrono::Utc::now() + chrono::Duration::seconds(90));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let recorded2 = bridge_wait.calls.lock().unwrap().clone();
+        assert_eq!(recorded2.len(), 1);
+        assert_eq!(recorded2[0].member_name, "coordinator");
+        assert_eq!(recorded2[0].mode, WakeSendMode::Auto);
     }
 }

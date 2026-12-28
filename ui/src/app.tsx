@@ -243,6 +243,8 @@ export function App() {
             members={memberList}
             viewMode={taskViewMode.value}
             selectedTaskId={selectedTaskId.value}
+            isReplayMode={isReplay}
+            busy={controlBusy.value}
             onChangeViewMode={(m) => {
               taskViewMode.value = m;
             }}
@@ -251,6 +253,7 @@ export function App() {
             }}
             onOpenBoardForTask={(id) => jumpToBoard({ taskId: id })}
             onFocusMemberOnGraph={focusMemberOnGraph}
+            onControlAction={sendControlAction}
           />
         ) : tab === 'board' ? (
           <BoardTab

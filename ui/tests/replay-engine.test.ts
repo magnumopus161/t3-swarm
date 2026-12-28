@@ -469,4 +469,193 @@ describe('replay-engine determinism across all 17 EventTypes', () => {
     expect(cache.has(200)).toBe(true);
     expect(cached).toEqual(full);
   });
+
+  it('decodes exact Rust repo.rs wire-format nested payloads', () => {
+    const wireEvents: EventEnvelope[] = [
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 1,
+        event_type: 'swarm.created',
+        actor_member_id: null,
+        entity_id: SWARM_ID,
+        payload: { swarm: makeSwarm() },
+        created_at: '2026-12-28T17:00:01Z',
+      },
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 2,
+        event_type: 'member.added',
+        actor_member_id: null,
+        entity_id: 'mem_coord',
+        payload: { member: makeMember('mem_coord', 'coordinator', 'coordinator') },
+        created_at: '2026-12-28T17:00:02Z',
+      },
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 3,
+        event_type: 'member.added',
+        actor_member_id: 'mem_coord',
+        entity_id: 'mem_w1',
+        payload: { member: makeMember('mem_w1', 'worker-1', 'worker') },
+        created_at: '2026-12-28T17:00:03Z',
+      },
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 4,
+        event_type: 'board.posted',
+        actor_member_id: 'mem_coord',
+        entity_id: '1',
+        payload: {
+          post: {
+            swarm_id: SWARM_ID,
+            post_seq: 1,
+            author_member_id: 'mem_coord',
+            author_label: 'coordinator',
+            kind: 'brief',
+            body: '@worker-1 build parser',
+            task_id: 'tsk_01',
+            mentions: ['worker-1'],
+            resolved_member_ids: ['mem_w1'],
+            bounce_exceeded: false,
+            metadata: {},
+            created_at: '2026-12-28T17:00:04Z',
+          },
+          from: 'coordinator',
+          mentions: ['worker-1'],
+          resolved_member_ids: ['mem_w1'],
+        },
+        created_at: '2026-12-28T17:00:04Z',
+      },
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 5,
+        event_type: 'member.updated',
+        actor_member_id: 'mem_w1',
+        entity_id: 'mem_w1',
+        payload: {
+          member: {
+            ...makeMember('mem_w1', 'worker-1', 'worker'),
+            last_read_post_seq: 1,
+          },
+        },
+        created_at: '2026-12-28T17:00:05Z',
+      },
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 6,
+        event_type: 'task.created',
+        actor_member_id: null,
+        entity_id: 'tsk_01',
+        payload: { task: makeTask('tsk_01', 'Build parser') },
+        created_at: '2026-12-28T17:00:06Z',
+      },
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 7,
+        event_type: 'task.updated',
+        actor_member_id: null,
+        entity_id: 'tsk_01',
+        payload: {
+          task_id: 'tsk_01',
+          from_status: 'pending',
+          to_status: 'done',
+          task: {
+            ...makeTask('tsk_01', 'Build parser'),
+            status: 'done',
+            attempt_count: 1,
+            result_summary: 'Parser finished',
+            completed_at: '2026-12-28T17:00:07Z',
+          },
+        },
+        created_at: '2026-12-28T17:00:07Z',
+      },
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 8,
+        event_type: 'member.state_changed',
+        actor_member_id: 'mem_w1',
+        entity_id: 'mem_w1',
+        payload: {
+          member_id: 'mem_w1',
+          name: 'worker-1',
+          from_state: 'active',
+          to_state: 'paused_quota',
+          quota_reason: 'HTTP 429',
+          member: {
+            ...makeMember('mem_w1', 'worker-1', 'worker'),
+            state: 'paused_quota',
+            quota_reason: 'HTTP 429',
+          },
+        },
+        created_at: '2026-12-28T17:00:08Z',
+      },
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 9,
+        event_type: 'monitor.nudged',
+        actor_member_id: null,
+        entity_id: 'coordinator',
+        payload: {
+          target_member: 'coordinator',
+          reason: 'member_paused_quota_blocking',
+          attempt: 1,
+          next_backoff_secs: 120,
+          stalled_task_ids: ['tsk_01'],
+          post_seq: 2,
+        },
+        created_at: '2026-12-28T17:00:09Z',
+      },
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 10,
+        event_type: 'budget.exceeded',
+        actor_member_id: 'mem_w1',
+        entity_id: 'tsk_01',
+        payload: {
+          a: 'worker-1',
+          b: 'verifier',
+          task_id: 'tsk_01',
+          reversals: 6,
+          max_bounce_budget: 6,
+          post_seq: 3,
+        },
+        created_at: '2026-12-28T17:00:10Z',
+      },
+      {
+        swarm_id: SWARM_ID,
+        event_seq: 11,
+        event_type: 'swarm.updated',
+        actor_member_id: null,
+        entity_id: SWARM_ID,
+        payload: {
+          summary: 'All tasks done',
+          swarm: {
+            ...makeSwarm(),
+            status: 'completed',
+            closed_at: '2026-12-28T17:00:11Z',
+          },
+        },
+        created_at: '2026-12-28T17:00:11Z',
+      },
+    ];
+
+    const state = reduceEvents(wireEvents, 11);
+    expect(state.tasks.tsk_01.status).toBe('done');
+    expect(state.tasks.tsk_01.attempt_count).toBe(1);
+    expect(state.tasks.tsk_01.result_summary).toBe('Parser finished');
+    expect(state.unreadCounts['worker-1']).toBe(0);
+    expect(state.members['worker-1'].member.state).toBe('paused_quota');
+    expect(state.members['worker-1'].member.quota_reason).toBe('HTTP 429');
+    expect(state.members.coordinator.nudgedCount).toBe(1);
+    expect(state.monitorNudges[0].targetNames).toEqual(['coordinator']);
+    expect(state.budgetAlerts[0]).toMatchObject({
+      scope: 'pair',
+      current: 6,
+      limit: 6,
+      taskId: 'tsk_01',
+    });
+    expect(state.budgetAlerts[0].summary).toContain('@worker-1 <-> @verifier');
+    expect(state.swarm?.status).toBe('completed');
+    expect(state.swarm?.closed_at).toBe('2026-12-28T17:00:11Z');
+  });
 });

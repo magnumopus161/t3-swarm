@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OverviewTab } from '../src/components/Overview/OverviewTab';
+import type { ControlAction } from '../src/types/api';
 import type { TaskViewMode } from '../src/state/store';
 import {
   TASK_STATUSES,
@@ -198,6 +199,9 @@ interface HarnessProps {
   onSelectTask?: (taskId: TaskId | null) => void;
   onOpenBoardForTask?: (taskId: TaskId) => void;
   onFocusMemberOnGraph?: (name: string) => void;
+  isReplayMode?: boolean;
+  busy?: boolean;
+  onControlAction?: (action: ControlAction) => Promise<void>;
 }
 
 function OverviewHarness({
@@ -207,10 +211,13 @@ function OverviewHarness({
   stats = makeStats({ tasks_total: tasks.length, bounce_alerts: 2 }),
   initialViewMode = 'checklist',
   initialSelectedTaskId = null,
+  isReplayMode = false,
+  busy = false,
   onChangeViewMode = vi.fn(),
   onSelectTask = vi.fn(),
   onOpenBoardForTask = vi.fn(),
   onFocusMemberOnGraph = vi.fn(),
+  onControlAction,
 }: HarnessProps) {
   const [viewMode, setViewMode] = useState<TaskViewMode>(initialViewMode);
   const [selectedTaskId, setSelectedTaskId] = useState<TaskId | null>(initialSelectedTaskId);
@@ -224,6 +231,8 @@ function OverviewHarness({
       members={members}
       viewMode={viewMode}
       selectedTaskId={selectedTaskId}
+      isReplayMode={isReplayMode}
+      busy={busy}
       onChangeViewMode={(next) => {
         setViewMode(next);
         onChangeViewMode(next);
@@ -234,6 +243,7 @@ function OverviewHarness({
       }}
       onOpenBoardForTask={onOpenBoardForTask}
       onFocusMemberOnGraph={onFocusMemberOnGraph}
+      onControlAction={onControlAction}
     />
   );
 }
@@ -241,6 +251,7 @@ function OverviewHarness({
 describe('OverviewTab task views', () => {
   afterEach(() => {
     cleanup();
+    window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
   });
 
@@ -449,5 +460,54 @@ describe('OverviewTab task views', () => {
     expect(
       cyclicPaths.every((p) => p.getAttribute('marker-end') === 'url(#dag-arrow-cycle)'),
     ).toBe(true);
+  });
+
+  it('shows result_summary, expands selected task details, and triggers update_task unless in replay mode', () => {
+    const onControlAction = vi.fn(async () => {});
+    const task = makeTask('tsk_09', 'Polish dashboard', {
+      status: 'in_progress',
+      description: 'Verify live task transitions',
+      verification_cmd: 'pnpm run test',
+      result_summary: 'Ready for final check',
+    });
+
+    const { unmount } = render(
+      <OverviewHarness
+        tasks={[task]}
+        dependencies={[]}
+        onControlAction={onControlAction}
+      />,
+    );
+
+    expect(screen.getByText('Summary: Ready for final check')).toBeTruthy();
+    expect(screen.queryByText('Verify live task transitions')).toBeNull();
+
+    fireEvent.click(screen.getByText('Polish dashboard'));
+    expect(screen.getByText('Verify live task transitions')).toBeTruthy();
+    expect(screen.getByText('pnpm run test')).toBeTruthy();
+
+    const select = screen.getByLabelText('Update status for tsk_09') as HTMLSelectElement;
+    expect(select.disabled).toBe(false);
+    fireEvent.change(select, { target: { value: 'done' } });
+    expect(onControlAction).toHaveBeenCalledWith({
+      type: 'update_task',
+      task_id: 'tsk_09',
+      status: 'done',
+    });
+
+    unmount();
+
+    render(
+      <OverviewHarness
+        tasks={[task]}
+        dependencies={[]}
+        initialSelectedTaskId="tsk_09"
+        isReplayMode
+        onControlAction={onControlAction}
+      />,
+    );
+    expect((screen.getByLabelText('Update status for tsk_09') as HTMLSelectElement).disabled).toBe(
+      true,
+    );
   });
 });

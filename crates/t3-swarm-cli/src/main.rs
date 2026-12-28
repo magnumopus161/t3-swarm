@@ -2,6 +2,8 @@ mod commands;
 mod daemon;
 mod proxy;
 
+use std::path::PathBuf;
+
 use clap::{Parser, Subcommand};
 use t3_swarm_core::RuntimePaths;
 use tracing_subscriber::{fmt, EnvFilter};
@@ -41,6 +43,17 @@ enum Commands {
     },
     /// Gracefully stop the running daemon
     Stop,
+    /// Install the embedded SKILL.md into Claude, Codex, and Agents skill directories
+    InstallSkill {
+        /// Install into a single custom skills root directory (<dir>/t3-swarm/SKILL.md)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Overwrite existing SKILL.md files even if they differ
+        #[arg(long)]
+        force: bool,
+    },
+    /// Emit structured JSON diagnostics for daemon, database, wake bridge, and skills
+    Doctor,
 }
 
 #[tokio::main]
@@ -69,6 +82,8 @@ async fn main() {
             print_only,
         } => commands::cmd_open(&paths, swarm_id, print_only).await,
         Commands::Stop => commands::cmd_stop(&paths).await,
+        Commands::InstallSkill { dir, force } => commands::cmd_install_skill(dir, force),
+        Commands::Doctor => commands::cmd_doctor(&paths).await,
     };
 
     if let Err(err) = res {

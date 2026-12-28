@@ -99,10 +99,12 @@ export interface ReplayState {
 
 export const CHECKPOINT_INTERVAL = 100;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+  return isRecord(value) ? value : {};
 }
 
 function asString(value: unknown): string | undefined {
@@ -339,13 +341,43 @@ function resolveMemberEntry(
   payload: Record<string, unknown>,
   entityId: string | null,
 ): MemberSnapshotState | undefined {
-  const byName = asString(payload.name);
+  const embedded = isRecord(payload.member) ? payload.member : null;
+  const byName = asString(payload.name) ?? (embedded ? asString(embedded.name) : undefined);
   if (byName && state.members[byName]) return state.members[byName];
-  const byId = asString(payload.member_id) ?? entityId;
+  const byId =
+    asString(payload.member_id) ??
+    (embedded ? asString(embedded.member_id) : undefined) ??
+    entityId;
   if (byId && state.memberIdToName[byId]) {
     return state.members[state.memberIdToName[byId]];
   }
   return undefined;
+}
+
+function recomputeUnreadForMember(state: ReplayState, memberName: MemberName): number {
+  const entry = state.members[memberName];
+  if (!entry || !entry.isAlive) return 0;
+  const lastRead = entry.member.last_read_post_seq;
+  const memberId = entry.member.member_id;
+  const groupLower = entry.member.group_name?.toLowerCase();
+  let count = 0;
+  for (const p of state.posts) {
+    if (p.post_seq <= lastRead) continue;
+    const authorName =
+      (p.author_member_id && state.memberIdToName[p.author_member_id]) ||
+      stripAt(p.author_label);
+    if (authorName === memberName) continue;
+    if (p.resolved_member_ids.includes(memberId)) {
+      count += 1;
+      continue;
+    }
+    const targeted = p.mentions.some((raw) => {
+      const tok = stripAt(raw).toLowerCase();
+      return tok === 'all' || tok === memberName || (Boolean(groupLower) && tok === groupLower);
+    });
+    if (targeted) count += 1;
+  }
+  return count;
 }
 
 function pickDefinedPatch(
@@ -431,9 +463,10 @@ export function applyEvent(state: ReplayState, event: EventEnvelope): void {
 
     case 'swarm.updated': {
       if (state.swarm) {
-        const rawPatch =
-          payload.patch && typeof payload.patch === 'object'
-            ? (payload.patch as Record<string, unknown>)
+        const rawPatch = isRecord(payload.patch)
+          ? payload.patch
+          : isRecord(payload.swarm)
+            ? pickDefinedPatch(payload.swarm, [...SWARM_PATCH_KEYS, 'closed_at'])
             : pickDefinedPatch(payload, SWARM_PATCH_KEYS);
         state.swarm = {
           ...state.swarm,
@@ -502,9 +535,10 @@ export function applyEvent(state: ReplayState, event: EventEnvelope): void {
     case 'member.updated': {
       const entry = resolveMemberEntry(state, payload, event.entity_id);
       if (entry) {
-        const rawPatch =
-          payload.patch && typeof payload.patch === 'object'
-            ? (payload.patch as Record<string, unknown>)
+        const rawPatch = isRecord(payload.patch)
+          ? payload.patch
+          : isRecord(payload.member)
+            ? pickDefinedPatch(payload.member, MEMBER_PATCH_KEYS)
             : pickDefinedPatch(payload, MEMBER_PATCH_KEYS);
         entry.member = {
           ...entry.member,
@@ -519,6 +553,12 @@ export function applyEvent(state: ReplayState, event: EventEnvelope): void {
         };
         entry.isAlive = entry.member.state !== 'killed';
         entry.lastActiveEventSeq = event.event_seq;
+        if ('last_read_post_seq' in rawPatch) {
+          state.unreadCounts[entry.member.name] = recomputeUnreadForMember(
+            state,
+            entry.member.name,
+          );
+        }
       }
       break;
     }
@@ -526,11 +566,16 @@ export function applyEvent(state: ReplayState, event: EventEnvelope): void {
     case 'member.state_changed': {
       const entry = resolveMemberEntry(state, payload, event.entity_id);
       if (entry) {
+        const embedded = isRecord(payload.member) ? payload.member : null;
         const toState = (asString(payload.to_state) ??
           asString(payload.state) ??
           asString(payload.new_state) ??
+          (embedded ? asString(embedded.state) : undefined) ??
           entry.member.state) as MemberState;
-        const reason = asString(payload.reason);
+        const reason =
+          asString(payload.quota_reason) ??
+          asString(payload.reason) ??
+          (embedded ? asString(embedded.quota_reason) : undefined);
         entry.member = {
           ...entry.member,
           state: toState,
@@ -552,16 +597,24 @@ export function applyEvent(state: ReplayState, event: EventEnvelope): void {
     case 'member.model_switched': {
       const entry = resolveMemberEntry(state, payload, event.entity_id);
       if (entry) {
+        const embedded = isRecord(payload.member) ? payload.member : null;
         const nextProvider =
-          asString(payload.to_provider) ?? asString(payload.provider) ?? entry.member.provider;
+          asString(payload.to_provider) ??
+          asString(payload.provider) ??
+          (embedded ? asString(embedded.provider) : undefined) ??
+          entry.member.provider;
         const nextModel =
-          asString(payload.to_model) ?? asString(payload.model) ?? entry.member.model;
+          asString(payload.to_model) ??
+          asString(payload.model) ??
+          (embedded ? asString(embedded.model) : undefined) ??
+          entry.member.model;
+        const nextModelOptions = payload.model_options ?? embedded?.model_options;
         entry.member = {
           ...entry.member,
           provider: nextProvider,
           model: nextModel,
-          model_options: payload.model_options
-            ? { ...asRecord(payload.model_options) }
+          model_options: isRecord(nextModelOptions)
+            ? { ...nextModelOptions }
             : entry.member.model_options,
           updated_at: event.created_at,
         };
@@ -769,14 +822,23 @@ export function applyEvent(state: ReplayState, event: EventEnvelope): void {
     }
 
     case 'task.updated': {
-      const taskId = asString(payload.task_id) ?? event.entity_id;
+      const embeddedTask = isRecord(payload.task) ? payload.task : null;
+      const taskId =
+        asString(payload.task_id) ??
+        (embeddedTask ? asString(embeddedTask.task_id) : undefined) ??
+        event.entity_id;
       if (taskId) {
         const existing = state.tasks[taskId];
         if (existing) {
-          const rawPatch =
-            payload.patch && typeof payload.patch === 'object'
-              ? (payload.patch as Record<string, unknown>)
+          const rawPatch = isRecord(payload.patch)
+            ? { ...payload.patch }
+            : embeddedTask
+              ? pickDefinedPatch(embeddedTask, TASK_PATCH_KEYS)
               : pickDefinedPatch(payload, TASK_PATCH_KEYS);
+          if (rawPatch.status === undefined) {
+            const toStatus = asString(payload.to_status);
+            if (toStatus !== undefined) rawPatch.status = toStatus;
+          }
           const nextOwned = asStringArray(rawPatch.owned_paths);
           state.tasks[taskId] = {
             ...existing,
@@ -838,9 +900,19 @@ export function applyEvent(state: ReplayState, event: EventEnvelope): void {
         const mapped = state.memberIdToName[id];
         if (mapped) targets.add(mapped);
       }
+      const targetMember = asString(payload.target_member);
+      if (targetMember) {
+        const mapped = state.memberIdToName[targetMember];
+        targets.add(mapped ?? stripAt(targetMember));
+      }
       const singleId = asString(payload.member_id) ?? event.entity_id;
-      if (singleId && state.memberIdToName[singleId]) {
-        targets.add(state.memberIdToName[singleId]);
+      if (singleId) {
+        const mapped = state.memberIdToName[singleId];
+        if (mapped) {
+          targets.add(mapped);
+        } else if (state.members[stripAt(singleId)]) {
+          targets.add(stripAt(singleId));
+        }
       }
 
       const targetList = Array.from(targets);
@@ -861,15 +933,26 @@ export function applyEvent(state: ReplayState, event: EventEnvelope): void {
     }
 
     case 'budget.exceeded': {
-      const scope = asString(payload.scope) ?? 'swarm';
-      const limit = asNumber(payload.limit) ?? state.swarm?.max_bounce_budget ?? null;
-      const current = asNumber(payload.current) ?? asNumber(payload.count) ?? null;
+      const a = asString(payload.a);
+      const b = asString(payload.b);
+      const scope = asString(payload.scope) ?? (a && b ? 'pair' : 'swarm');
+      const limit =
+        asNumber(payload.limit) ??
+        asNumber(payload.max_bounce_budget) ??
+        state.swarm?.max_bounce_budget ??
+        null;
+      const current =
+        asNumber(payload.current) ??
+        asNumber(payload.count) ??
+        asNumber(payload.reversals) ??
+        null;
       const taskId = asString(payload.task_id) ?? null;
+      const pairLabel = a && b ? ` @${stripAt(a)} <-> @${stripAt(b)}` : '';
       const summary =
         asString(payload.reason) ??
         (limit !== null && current !== null
-          ? `Bounce budget exceeded (${scope}): ${current}/${limit}`
-          : `Bounce budget exceeded (${scope})`);
+          ? `Bounce budget exceeded (${scope}${pairLabel}): ${current}/${limit}`
+          : `Bounce budget exceeded (${scope}${pairLabel})`);
       state.budgetAlerts.push({
         event_seq: event.event_seq,
         scope,

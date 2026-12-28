@@ -2354,6 +2354,13 @@ pub fn apply_control(
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct MonitorNudgeResult {
+    pub event: EventEnvelope,
+    pub post: BoardPost,
+    pub wake_targets: Vec<WakeTarget>,
+}
+
 pub fn emit_monitor_nudge(
     db: &SwarmDb,
     swarm_id: &str,
@@ -2362,7 +2369,7 @@ pub fn emit_monitor_nudge(
     attempt: u32,
     next_backoff_secs: u64,
     stalled_task_ids: &[String],
-) -> Result<MutationOutcome<EventEnvelope>, CoreError> {
+) -> Result<MutationOutcome<MonitorNudgeResult>, CoreError> {
     db.write(|tx| {
         let swarm = fetch_swarm_conn(tx, swarm_id)?;
         let now = now_rfc3339();
@@ -2374,7 +2381,7 @@ pub fn emit_monitor_nudge(
                 stalled_task_ids.join(", ")
             }
         );
-        let (post, _, mut events) = insert_post_internal(
+        let (post, wake_targets, mut events) = insert_post_internal(
             tx,
             &swarm,
             None,
@@ -2405,7 +2412,11 @@ pub fn emit_monitor_nudge(
         )?;
         events.push(nudge_ev.clone());
         Ok(MutationOutcome {
-            data: nudge_ev,
+            data: MonitorNudgeResult {
+                event: nudge_ev,
+                post,
+                wake_targets,
+            },
             events,
             idempotent_replay: false,
         })
@@ -2643,5 +2654,116 @@ mod tests {
         let (latest, evs) = get_events_since(&db, &sid, 2, None).unwrap();
         assert_eq!(latest, snap.latest_event_seq);
         assert_eq!(evs.len() as i64, latest - 2);
+    }
+
+    #[test]
+    fn emit_monitor_nudge_returns_coordinator_wake_target_unless_paused_quota() {
+        let db = SwarmDb::open_in_memory().unwrap();
+        let swarm = init_swarm(
+            &db,
+            &InitSwarmRequest {
+                title: "Nudge Target Test".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data;
+        let sid = swarm.swarm_id;
+        add_members(
+            &db,
+            &AddMemberRequest {
+                swarm_id: sid.clone(),
+                name: "coordinator".into(),
+                role: MemberRole::Coordinator,
+                group_name: None,
+                count: None,
+                tasks: None,
+                workspace_mode: Some(WorkspaceMode::Shared),
+                worktree_path: None,
+                worktree_branch: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: Some("thr_coord".into()),
+                t3_task_id: None,
+                brief: String::new(),
+                post_brief: Some(false),
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+
+        create_task(
+            &db,
+            &CreateTaskRequest {
+                swarm_id: sid.clone(),
+                task_id: Some("tsk_01".into()),
+                parent_task_id: None,
+                title: "Stalled task".into(),
+                description: String::new(),
+                priority: Some(1),
+                owner: Some("coordinator".into()),
+                reviewer: None,
+                owned_paths: vec![],
+                verification_cmd: None,
+                max_attempts: None,
+                depends_on: vec![],
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+
+        let nudge = emit_monitor_nudge(
+            &db,
+            &sid,
+            "coordinator",
+            "all_waiting_with_open_tasks",
+            1,
+            120,
+            &["tsk_01".into()],
+        )
+        .unwrap();
+        assert_eq!(nudge.data.post.kind, PostKind::Alert);
+        assert!(nudge.data.wake_targets.iter().any(|w| w.name == "coordinator"));
+        assert_eq!(nudge.data.wake_targets[0].t3_thread_id.as_deref(), Some("thr_coord"));
+
+        // Pause coordinator on quota -> must omit from wake_targets
+        update_member(
+            &db,
+            &UpdateMemberRequest {
+                swarm_id: sid.clone(),
+                member: "coordinator".into(),
+                state: Some(MemberState::PausedQuota),
+                group_name: None,
+                workspace_mode: None,
+                worktree_path: None,
+                worktree_branch: None,
+                has_unlanded_changes: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: None,
+                t3_task_id: None,
+                pending_approval_count: None,
+                quota_reason: Some("HTTP 429".into()),
+                brief: None,
+                metadata: None,
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        let skipped = emit_monitor_nudge(
+            &db,
+            &sid,
+            "coordinator",
+            "all_waiting_with_open_tasks",
+            2,
+            240,
+            &[],
+        )
+        .unwrap();
+        assert!(!skipped.data.wake_targets.iter().any(|w| w.name == "coordinator"));
     }
 }

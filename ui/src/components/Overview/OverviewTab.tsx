@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import type { ControlAction } from '../../types/api';
 import {
   TASK_STATUSES,
   type Member,
@@ -28,10 +29,13 @@ export interface OverviewTabProps {
   members: Member[];
   viewMode: TaskViewMode;
   selectedTaskId: TaskId | null;
+  isReplayMode?: boolean;
+  busy?: boolean;
   onChangeViewMode(mode: TaskViewMode): void;
   onSelectTask(taskId: TaskId | null): void;
   onOpenBoardForTask(taskId: TaskId): void;
   onFocusMemberOnGraph(name: MemberName): void;
+  onControlAction?(action: ControlAction): Promise<void>;
 }
 
 function updateQuery(key: 'taskView' | 'taskStatus', value: string) {
@@ -78,10 +82,13 @@ export function OverviewTab({
   members,
   viewMode,
   selectedTaskId,
+  isReplayMode = false,
+  busy = false,
   onChangeViewMode,
   onSelectTask,
   onOpenBoardForTask,
   onFocusMemberOnGraph,
+  onControlAction,
 }: OverviewTabProps) {
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
 
@@ -316,6 +323,56 @@ export function OverviewTab({
                   {task.blocked_reason && (
                     <div style={{ fontSize: '13px', color: 'var(--warning)' }}>
                       Blocked: {task.blocked_reason}
+                    </div>
+                  )}
+
+                  {task.result_summary && (
+                    <div style={{ fontSize: '12px', color: 'var(--muted-foreground)' }}>
+                      Summary: {task.result_summary}
+                    </div>
+                  )}
+
+                  {selected && (task.description || task.verification_cmd || onControlAction) && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '8px',
+                        alignItems: 'center',
+                        marginTop: '4px',
+                        fontSize: '12px',
+                        color: 'var(--muted-foreground)',
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {task.description && <span>{task.description}</span>}
+                      {task.verification_cmd && (
+                        <code class={styles.pathTag}>{task.verification_cmd}</code>
+                      )}
+                      {onControlAction && (
+                        <select
+                          class={styles.select}
+                          aria-label={`Update status for ${task.task_id}`}
+                          value={task.status}
+                          disabled={busy || isReplayMode}
+                          onChange={(e) => {
+                            const status = e.currentTarget.value as TaskStatus;
+                            if (status !== task.status) {
+                              void onControlAction({
+                                type: 'update_task',
+                                task_id: task.task_id,
+                                status,
+                              });
+                            }
+                          }}
+                        >
+                          {TASK_STATUSES.map((st) => (
+                            <option key={st} value={st}>
+                              {st.replace('_', ' ')}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
                   )}
 

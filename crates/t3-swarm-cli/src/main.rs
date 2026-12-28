@@ -54,6 +54,40 @@ enum Commands {
     },
     /// Emit structured JSON diagnostics for daemon, database, wake bridge, and skills
     Doctor,
+    /// Scan repository manifests, git fix history, and local SKILL.md files into SwarmDb
+    HarvestSkills {
+        /// Repository path to scan (defaults to current working directory)
+        path: Option<PathBuf>,
+        /// Preview harvested skills and memories without writing to SwarmDb
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Scan local Claude, Codex, and Antigravity transcripts and record token/cache usage idempotently
+    SyncUsage {
+        /// Target swarm ID (defaults to latest active/existing swarm when omitted)
+        #[arg(long)]
+        swarm: Option<String>,
+        /// Optional member name or ID within the target swarm
+        #[arg(long)]
+        member: Option<String>,
+        /// Specific transcript .jsonl file or directory to scan
+        #[arg(long)]
+        path: Option<PathBuf>,
+        /// Parse transcripts and print summary without writing to SwarmDb
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Import a SKILL.md file or directory of skills into skills_catalog
+    SkillImport {
+        /// Path to a SKILL.md/markdown file or a directory containing skills
+        path: PathBuf,
+        /// Optional domain label override (defaults to frontmatter domain or "local")
+        #[arg(long)]
+        domain: Option<String>,
+        /// Optional tags (comma-separated or repeated)
+        #[arg(long, value_delimiter = ',')]
+        tags: Vec<String>,
+    },
 }
 
 #[tokio::main]
@@ -84,10 +118,105 @@ async fn main() {
         Commands::Stop => commands::cmd_stop(&paths).await,
         Commands::InstallSkill { dir, force } => commands::cmd_install_skill(dir, force),
         Commands::Doctor => commands::cmd_doctor(&paths).await,
+        Commands::HarvestSkills { path, dry_run } => {
+            commands::cmd_harvest_skills(&paths, path, dry_run)
+        }
+        Commands::SyncUsage {
+            swarm,
+            member,
+            path,
+            dry_run,
+        } => commands::cmd_sync_usage(&paths, swarm, member, path, dry_run),
+        Commands::SkillImport { path, domain, tags } => {
+            commands::cmd_skill_import(&paths, path, domain, tags)
+        }
     };
 
     if let Err(err) = res {
         eprintln!("error: {err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_v2_cli_subcommands_and_flags() {
+        let cli = Cli::try_parse_from(["t3-swarm", "harvest-skills"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::HarvestSkills {
+                path: None,
+                dry_run: false
+            }
+        ));
+
+        let cli = Cli::try_parse_from([
+            "t3-swarm",
+            "harvest-skills",
+            "./demo-repo",
+            "--dry-run",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::HarvestSkills { path, dry_run } => {
+                assert_eq!(path, Some(PathBuf::from("./demo-repo")));
+                assert!(dry_run);
+            }
+            _ => panic!("expected HarvestSkills"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "t3-swarm",
+            "sync-usage",
+            "--swarm",
+            "swm_123",
+            "--member",
+            "worker-1",
+            "--path",
+            "./rollout.jsonl",
+            "--dry-run",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::SyncUsage {
+                swarm,
+                member,
+                path,
+                dry_run,
+            } => {
+                assert_eq!(swarm.as_deref(), Some("swm_123"));
+                assert_eq!(member.as_deref(), Some("worker-1"));
+                assert_eq!(path, Some(PathBuf::from("./rollout.jsonl")));
+                assert!(dry_run);
+            }
+            _ => panic!("expected SyncUsage"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "t3-swarm",
+            "skill-import",
+            "./skills/custom",
+            "--domain",
+            "security",
+            "--tags",
+            "audit,fuzzing",
+            "--tags",
+            "rust",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::SkillImport { path, domain, tags } => {
+                assert_eq!(path, PathBuf::from("./skills/custom"));
+                assert_eq!(domain.as_deref(), Some("security"));
+                assert_eq!(tags, vec!["audit", "fuzzing", "rust"]);
+            }
+            _ => panic!("expected SkillImport"),
+        }
+
+        let cli = Cli::try_parse_from(["t3-swarm", "doctor"]).unwrap();
+        assert!(matches!(cli.command, Commands::Doctor));
     }
 }

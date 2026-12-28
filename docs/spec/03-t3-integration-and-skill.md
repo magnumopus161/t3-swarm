@@ -1,6 +1,6 @@
 # `t3-swarm` — Tích hợp T3 Code & Giao thức `skill/SKILL.md` (`03-t3-integration-and-skill.md`)
 
-> Tài liệu này đặc tả tầng tích hợp giữa `t3-swarm` và **T3 Code** theo triết lý **zero core coupling** (không fork hay chỉnh sửa mã nguồn lõi T3 Code), tuân thủ 100% hợp đồng chung tại [00-conventions.md](file:///C:/Users/nguye/.t3/scratch/2026-12-28-cach-che-do-swarm-cua-9445138b/docs/spec/00-conventions.md).
+> Tài liệu này đặc tả tầng tích hợp giữa `t3-swarm` và **T3 Code** theo triết lý **zero core coupling** (không fork hay chỉnh sửa mã nguồn lõi T3 Code), tuân thủ 100% hợp đồng chung tại [00-conventions.md](./00-conventions.md).
 >
 > **Phạm vi:** Cài đặt end-to-end, điều phối multi-provider bằng tool gốc của T3 Code, cơ chế Wake-on-`@mention` (Mode A & Mode B), quy trình Git Worktree + `@verifier` handoff kèm anti-ping-pong budget, bộ máy `@monitor` stall-detection bằng Rust (`tokio::time::interval`), giao thức Quota-pause & Hot model-switching, và bản mẫu `skill/SKILL.md` dùng được ngay.
 

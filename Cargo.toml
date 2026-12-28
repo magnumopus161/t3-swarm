@@ -11,6 +11,9 @@ version = "1.0.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
+repository = "https://github.com/magnumopus161/t3-swarm"
+homepage = "https://github.com/magnumopus161/t3-swarm"
+description = "Antigravity-style multi-agent Swarm orchestrator plugin (Rust MCP server + embedded UI) for T3 Code"
 publish = false
 
 [workspace.dependencies]

@@ -1,0 +1,598 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OverviewTab } from '../src/components/Overview/OverviewTab';
+import { MembersTab } from '../src/components/Members/MembersTab';
+import { FactoryTab } from '../src/components/Factory/FactoryTab';
+import { WebTransport } from '../src/transport/web-transport';
+import {
+  EVENT_TYPES,
+  type Artifact,
+  type Critique,
+  type Member,
+  type MemberTelemetry,
+  type MemoryEntry,
+  type ProviderQuota,
+  type SkillCatalogEntry,
+  type StageGate,
+  type Swarm,
+  type SwarmStats,
+  type SwarmV2Bundle,
+} from '../src/types/domain';
+
+const SWARM_ID = 'swm_v2factory01';
+
+function makeSwarm(overrides: Partial<Swarm> = {}): Swarm {
+  return {
+    swarm_id: SWARM_ID,
+    title: 'Factory v2 Swarm',
+    goal: 'Validate v2 dashboard features',
+    status: 'active',
+    repo_root: 'repo/t3-swarm',
+    base_branch: 'main',
+    max_bounce_budget: 6,
+    bounce_window_secs: 600,
+    monitor_idle_secs: 180,
+    auto_monitor_enabled: true,
+    default_workspace_mode: 'worktree',
+    next_post_seq: 1,
+    next_event_seq: 1,
+    next_task_num: 1,
+    metadata: {},
+    created_at: '2026-12-28T15:00:00Z',
+    updated_at: '2026-12-28T15:00:00Z',
+    closed_at: null,
+    pipeline_template: 'trading_quant',
+    cost_budget_usd: 10,
+    token_budget: 100_000,
+    quota_policy: {
+      worker: [
+        { provider: 'openai', model: 'gpt-5' },
+        { provider: 'anthropic', model: 'claude-sonnet-4' },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+function makeStats(): SwarmStats {
+  return {
+    members_total: 2,
+    members_active: 2,
+    members_waiting: 0,
+    members_paused_quota: 0,
+    members_killed: 0,
+    pending_approvals_total: 0,
+    posts_total: 0,
+    tasks_total: 0,
+    tasks_done: 0,
+    tasks_in_progress: 0,
+    tasks_in_review: 0,
+    tasks_blocked: 0,
+    tasks_pending: 0,
+    latest_post_seq: 0,
+    latest_event_seq: 1,
+    bounce_alerts: 0,
+  };
+}
+
+function makeMember(id: string, name: string, overrides: Partial<Member> = {}): Member {
+  return {
+    member_id: id,
+    swarm_id: SWARM_ID,
+    name,
+    group_name: null,
+    role: 'worker',
+    state: 'active',
+    workspace_mode: 'worktree',
+    worktree_path: null,
+    worktree_branch: null,
+    has_unlanded_changes: false,
+    provider: 'anthropic',
+    model: 'claude-sonnet-4',
+    model_options: {},
+    t3_thread_id: `thr_${name}`,
+    t3_task_id: null,
+    brief: null,
+    brief_post_seq: null,
+    last_read_post_seq: 0,
+    pending_approval_count: 0,
+    quota_reason: null,
+    metadata: {},
+    last_active_at: '2026-12-28T15:00:00Z',
+    created_at: '2026-12-28T15:00:00Z',
+    updated_at: '2026-12-28T15:00:00Z',
+    killed_at: null,
+    ...overrides,
+  };
+}
+
+const SAMPLE_GATES: StageGate[] = [
+  {
+    gate_id: 'gat_01',
+    swarm_id: SWARM_ID,
+    stage: 'spec',
+    name: 'Architecture & Spec',
+    status: 'passed',
+    requires_human_approval: false,
+    approved_by_human: false,
+    required_cmd: null,
+    evidence_artifact_id: null,
+    checked_by_member_id: null,
+    notes: 'Spec accepted',
+    updated_at: '2026-12-28T15:01:00Z',
+  },
+  {
+    gate_id: 'gat_02',
+    swarm_id: SWARM_ID,
+    stage: 'human_approval_gate',
+    name: 'Human Sign-Off',
+    status: 'pending',
+    requires_human_approval: true,
+    approved_by_human: false,
+    required_cmd: null,
+    evidence_artifact_id: null,
+    checked_by_member_id: null,
+    notes: 'Awaiting operator review',
+    updated_at: '2026-12-28T15:02:00Z',
+  },
+  {
+    gate_id: 'gat_03',
+    swarm_id: SWARM_ID,
+    stage: 'release_approval',
+    name: 'Release Clearance',
+    status: 'passed',
+    requires_human_approval: true,
+    approved_by_human: true,
+    required_cmd: null,
+    evidence_artifact_id: null,
+    checked_by_member_id: null,
+    notes: null,
+    updated_at: '2026-12-28T15:03:00Z',
+  },
+];
+
+const SAMPLE_ARTIFACTS: Artifact[] = [
+  {
+    artifact_id: 'art_shot_1',
+    swarm_id: SWARM_ID,
+    task_id: 'tsk_01',
+    member_id: 'mem_ui',
+    kind: 'screenshot',
+    title: 'Overview dark theme',
+    path_or_url: 'artifacts/overview.png',
+    mime_type: 'image/png',
+    caption: 'Stage gates rendered cleanly',
+    metadata: {},
+    event_seq: 12,
+    created_at: '2026-12-28T15:04:00Z',
+  },
+  {
+    artifact_id: 'art_proof_1',
+    swarm_id: SWARM_ID,
+    task_id: 'tsk_02',
+    member_id: 'mem_prover',
+    kind: 'proof_report',
+    title: 'Auth invariant proof',
+    path_or_url: 'artifacts/proof.md',
+    mime_type: 'text/markdown',
+    caption: 'Verus trust trail verified',
+    metadata: {
+      proven: 14,
+      tested: 9,
+      trusted_assumptions: ['tokio runtime scheduler', 'sqlite wal durability'],
+    },
+    event_seq: 15,
+    created_at: '2026-12-28T15:05:00Z',
+  },
+];
+
+const SAMPLE_TELEMETRY: MemberTelemetry[] = [
+  {
+    member_id: 'mem_low',
+    member_name: 'builder',
+    role: 'worker',
+    provider: 'openai',
+    model: 'gpt-5',
+    turns: 4,
+    input_tokens: 18_000,
+    cache_read_tokens: 2_000,
+    cache_write_tokens: 0,
+    output_tokens: 1_500,
+    reasoning_tokens: 0,
+    total_tokens: 21_500,
+    cache_hit_pct: 10,
+    cost_usd: 0.42,
+  },
+  {
+    member_id: 'mem_ok',
+    member_name: 'reviewer',
+    role: 'verifier',
+    provider: 'anthropic',
+    model: 'claude-sonnet-4',
+    turns: 3,
+    input_tokens: 4_000,
+    cache_read_tokens: 16_000,
+    cache_write_tokens: 0,
+    output_tokens: 1_000,
+    reasoning_tokens: 0,
+    total_tokens: 21_000,
+    cache_hit_pct: 80,
+    cost_usd: 0.18,
+  },
+];
+
+const SAMPLE_CRITIQUES: Critique[] = [
+  {
+    critique_id: 'crt_1',
+    swarm_id: SWARM_ID,
+    task_id: 'tsk_01',
+    post_seq: 7,
+    author_member_id: 'mem_ok',
+    author_name: 'reviewer',
+    target_member_id: 'mem_low',
+    target_name: 'builder',
+    stance: 'critique',
+    severity: 'blocker',
+    evidence_ref: 'src/auth.rs:42',
+    claim: 'Missing CSRF header check on gate approval endpoint',
+    repro_or_fix: 'Require X-T3-Swarm-Human: 1',
+    round: 1,
+    status: 'open',
+    parent_critique_id: null,
+    created_at: '2026-12-28T15:06:00Z',
+    resolved_at: null,
+  },
+  {
+    critique_id: 'crt_2',
+    swarm_id: SWARM_ID,
+    task_id: 'tsk_01',
+    post_seq: 8,
+    author_member_id: 'mem_low',
+    author_name: 'builder',
+    target_member_id: 'mem_ok',
+    target_name: 'reviewer',
+    stance: 'rebuttal',
+    severity: 'minor',
+    evidence_ref: 'src/http/api.rs:88',
+    claim: 'Added header check and integration test',
+    repro_or_fix: null,
+    round: 2,
+    status: 'rebutted',
+    parent_critique_id: 'crt_1',
+    created_at: '2026-12-28T15:07:00Z',
+    resolved_at: null,
+  },
+];
+
+const SAMPLE_QUOTAS: ProviderQuota[] = [
+  {
+    provider: 'openai',
+    model: 'gpt-5',
+    status: 'exhausted',
+    reason: 'HTTP 429 rate limit',
+    reset_at: '2099-01-01T00:00:00Z',
+    scheduled_resume_task_id: null,
+    updated_at: '2026-12-28T15:08:00Z',
+  },
+  {
+    provider: 'anthropic',
+    model: 'claude-sonnet-4',
+    status: 'available',
+    reason: null,
+    reset_at: null,
+    scheduled_resume_task_id: null,
+    updated_at: '2026-12-28T15:08:00Z',
+  },
+];
+
+const SAMPLE_MEMORIES: MemoryEntry[] = [
+  {
+    memory_id: 'memy_1',
+    repo_scope: 't3-swarm',
+    tier: 'lesson',
+    title: 'PowerShell 5.1 syntax',
+    content: 'Use semicolons instead of && on Windows PowerShell 5.1.',
+    tags: ['windows', 'powershell'],
+    touched_paths: [],
+    verified_commit: '67a091d',
+    confidence: 0.95,
+    hit_count: 3,
+    stale: false,
+    source_swarm_id: SWARM_ID,
+    created_at: '2026-12-28T15:00:00Z',
+    updated_at: '2026-12-28T15:00:00Z',
+  },
+];
+
+const SAMPLE_SKILLS: SkillCatalogEntry[] = [
+  {
+    skill_id: 'profile-prover',
+    domain: 'verification',
+    title: 'Formal Verification / PDD Prover',
+    source_type: 'builtin_profile',
+    source_uri: 'builtin://profiles',
+    content_md: 'Verify invariants and mutants.',
+    tags: ['pdd-kit', 'verus', 'lean'],
+    recommended_role: 'verifier',
+    recommended_model_tier: 'strong',
+    installed_path: null,
+    created_at: '2026-12-28T15:00:00Z',
+    updated_at: '2026-12-28T15:00:00Z',
+  },
+];
+
+function makeBundle(overrides: Partial<SwarmV2Bundle> = {}): SwarmV2Bundle {
+  return {
+    swarm_id: SWARM_ID,
+    telemetry: {
+      swarm_id: SWARM_ID,
+      turns: 7,
+      input_tokens: 22_000,
+      cache_read_tokens: 18_000,
+      cache_write_tokens: 0,
+      output_tokens: 2_500,
+      reasoning_tokens: 0,
+      total_tokens: 42_500,
+      cache_hit_pct: 45,
+      total_cost_usd: 0.6,
+      cost_budget_usd: 10,
+      cost_budget_pct: 6,
+      token_budget: 100_000,
+      token_budget_pct: 42.5,
+      by_member: SAMPLE_TELEMETRY,
+      optimization_hints: [
+        {
+          code: 'low_cache_hit',
+          severity: 'major',
+          target_member: 'builder',
+          message: 'Pin system prefix to lift cache hit rate above 40%.',
+        },
+      ],
+    },
+    artifacts: SAMPLE_ARTIFACTS,
+    critiques: SAMPLE_CRITIQUES,
+    checkpoints: [],
+    stage_gates: SAMPLE_GATES,
+    quotas: SAMPLE_QUOTAS,
+    kv: [],
+    memories: SAMPLE_MEMORIES,
+    ...overrides,
+  };
+}
+
+describe('v2.0 Factory UI', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps EVENT_TYPES strictly at 17 canonical entries', () => {
+    expect(EVENT_TYPES).toHaveLength(17);
+  });
+
+  it('renders Stage-Gate strip, PDD proof_report badge, and Screenshot timeline with zoom modal in OverviewTab', async () => {
+    const onApproveStageGate = vi.fn().mockResolvedValue(undefined);
+    const { container } = render(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId={null}
+        v2Bundle={makeBundle()}
+        onApproveStageGate={onApproveStageGate}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={vi.fn()}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+
+    // PDD Proof Report badge summarizes proven / tested / trusted assumptions
+    const proofBadge = screen.getByTestId('pdd-proof-badge');
+    expect(within(proofBadge).getByText('PDD Proof Report')).toBeTruthy();
+    expect(within(proofBadge).getByText('Auth invariant proof')).toBeTruthy();
+    expect(within(proofBadge).getByText('Proven: 14')).toBeTruthy();
+    expect(within(proofBadge).getByText('Tested: 9')).toBeTruthy();
+    expect(within(proofBadge).getByText('Trusted: 2')).toBeTruthy();
+
+    // Stage-Gate strip renders ordered gates and Approve Gate ONLY for pending human gate
+    expect(screen.getByText('2/3 passed')).toBeTruthy();
+    const specCard = container.querySelector('[data-gate-stage="spec"]')!;
+    const humanCard = container.querySelector('[data-gate-stage="human_approval_gate"]')!;
+    const approvedCard = container.querySelector('[data-gate-stage="release_approval"]')!;
+    expect(within(specCard as HTMLElement).queryByRole('button', { name: 'Approve Gate' })).toBeNull();
+    expect(within(approvedCard as HTMLElement).queryByRole('button', { name: 'Approve Gate' })).toBeNull();
+    expect(within(approvedCard as HTMLElement).getByText('Human approved')).toBeTruthy();
+
+    const approveBtn = within(humanCard as HTMLElement).getByRole('button', { name: 'Approve Gate' });
+    fireEvent.click(approveBtn);
+    await waitFor(() => {
+      expect(onApproveStageGate).toHaveBeenCalledWith('gat_02');
+    });
+
+    // Screenshot timeline renders thumbnail from /api/v1/artifacts/{id}/file
+    const thumbImg = screen.getByAltText('Overview dark theme') as HTMLImageElement;
+    expect(thumbImg.getAttribute('src')).toBe('/api/v1/artifacts/art_shot_1/file');
+
+    // Clicking opens zoom modal; Escape closes it
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect screenshot: Overview dark theme' }));
+    expect(screen.getByRole('dialog', { name: 'Overview dark theme' })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Overview dark theme' })).toBeNull();
+
+    // Reopen and close via Close preview button
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect screenshot: Overview dark theme' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
+    expect(screen.queryByRole('dialog', { name: 'Overview dark theme' })).toBeNull();
+  });
+
+  it('renders profile_id, spawn_depth, and cache hit warning styling in MembersTab', () => {
+    const members: Member[] = [
+      makeMember('mem_low', 'builder', {
+        profile_id: 'profile-backend-rust',
+        spawn_depth: 1,
+      }),
+      makeMember('mem_ok', 'reviewer', {
+        role: 'verifier',
+        profile_id: 'profile-critic',
+        spawn_depth: 2,
+      }),
+    ];
+
+    render(
+      <MembersTab
+        members={members}
+        tasks={[]}
+        filterGroup={null}
+        isReplayMode={false}
+        busy={false}
+        memberTelemetry={SAMPLE_TELEMETRY}
+        onFilterGroupChange={vi.fn()}
+        onOpenBoardForMember={vi.fn()}
+        onOpenTask={vi.fn()}
+        onFocusOnGraph={vi.fn()}
+        onOpenThreadLink={vi.fn().mockResolvedValue(undefined)}
+        onControlAction={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    expect(screen.getByText('profile-backend-rust')).toBeTruthy();
+    expect(screen.getByText('d1')).toBeTruthy();
+    expect(screen.getByText('profile-critic')).toBeTruthy();
+    expect(screen.getByText('d2')).toBeTruthy();
+
+    const lowCachePill = screen.getByText(/21\.5k tok · \$0\.420 · 10% cache/);
+    expect(lowCachePill.getAttribute('data-cache-warning')).toBe('true');
+
+    const okCachePill = screen.getByText(/21\.0k tok · \$0\.180 · 80% cache/);
+    expect(okCachePill.getAttribute('data-cache-warning')).toBeNull();
+  });
+
+  it('renders FactoryTab telemetry, critiques with evidence_ref, memory/skills search, and quotas', async () => {
+    const onSearchMemory = vi.fn().mockResolvedValue(SAMPLE_MEMORIES);
+    const onSearchSkills = vi.fn().mockResolvedValue(SAMPLE_SKILLS);
+    const onListQuotas = vi.fn().mockResolvedValue(SAMPLE_QUOTAS);
+
+    render(
+      <FactoryTab
+        swarm={makeSwarm()}
+        bundle={makeBundle()}
+        onSearchMemory={onSearchMemory}
+        onSearchSkills={onSearchSkills}
+        onListQuotas={onListQuotas}
+      />,
+    );
+
+    // Telemetry totals, budget bars, breakdown table, and optimization hint
+    expect(screen.getByText('$0.600')).toBeTruthy();
+    expect(screen.getByText('45%')).toBeTruthy();
+    expect(screen.getByText('42.5k')).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: 'Cost budget' })).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: 'Token budget' })).toBeTruthy();
+    expect(screen.getByRole('table', { name: 'Per-member telemetry breakdown' })).toBeTruthy();
+    expect(screen.getByText('Pin system prefix to lift cache hit rate above 40%.')).toBeTruthy();
+
+    // Debate & Critiques with stance, severity, status, claim, target, and evidence_ref chip
+    expect(screen.getByText('critique')).toBeTruthy();
+    expect(screen.getByText('blocker')).toBeTruthy();
+    expect(screen.getByText('src/auth.rs:42')).toBeTruthy();
+    expect(screen.getByText('Missing CSRF header check on gate approval endpoint')).toBeTruthy();
+    expect(screen.getByText('rebuttal')).toBeTruthy();
+    expect(screen.getByText('src/http/api.rs:88')).toBeTruthy();
+
+    // Initial mount calls memory, skills, and quota loaders
+    await waitFor(() => {
+      expect(onSearchMemory).toHaveBeenCalledWith('', undefined);
+      expect(onSearchSkills).toHaveBeenCalledWith('');
+      expect(onListQuotas).toHaveBeenCalledTimes(1);
+    });
+
+    expect(screen.getByText('PowerShell 5.1 syntax')).toBeTruthy();
+    expect(screen.getByText('Formal Verification / PDD Prover')).toBeTruthy();
+    expect(screen.getByText('verification')).toBeTruthy();
+    expect(screen.getByText('builtin_profile')).toBeTruthy();
+    expect(screen.getByText('pdd-kit')).toBeTruthy();
+
+    // Search memory FTS5
+    const memInput = screen.getByLabelText('Search memory');
+    fireEvent.input(memInput, { target: { value: 'PowerShell' } });
+    fireEvent.submit(memInput.closest('form')!);
+    await waitFor(() => {
+      expect(onSearchMemory).toHaveBeenCalledWith('PowerShell', undefined);
+    });
+
+    // Search skills catalog
+    const skillInput = screen.getByLabelText('Search skills');
+    fireEvent.input(skillInput, { target: { value: 'prover' } });
+    fireEvent.submit(skillInput.closest('form')!);
+    await waitFor(() => {
+      expect(onSearchSkills).toHaveBeenCalledWith('prover');
+    });
+
+    // Quotas & Failover cards
+    expect(screen.getByText('exhausted')).toBeTruthy();
+    expect(screen.getByText('Cooldown active')).toBeTruthy();
+    expect(screen.getByText('Fallback: anthropic/claude-sonnet-4')).toBeTruthy();
+    expect(screen.getByText(/2099-01-01T00:00:00Z/)).toBeTruthy();
+    expect(screen.getByText('Ready')).toBeTruthy();
+  });
+
+  it('implements WebTransport v2 endpoints with 404 fallback, approval header, and safe unwrapping', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/v2')) {
+        return new Response('not found', { status: 404, statusText: 'Not Found' });
+      }
+      if (url.endsWith('/gates/gat_02/approve') && init?.method === 'POST') {
+        const headers = init.headers as Record<string, string>;
+        expect(headers['X-T3-Swarm-Human']).toBe('1');
+        expect(headers['Content-Type']).toBe('application/json');
+        expect(JSON.parse(String(init.body))).toEqual({ status: 'passed' });
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/v1/memory/search')) {
+        return new Response(JSON.stringify({ memories: SAMPLE_MEMORIES }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/v1/skills')) {
+        return new Response(JSON.stringify(SAMPLE_SKILLS), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/v1/quotas')) {
+        return new Response(JSON.stringify({ quotas: SAMPLE_QUOTAS }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('missing', { status: 404, statusText: 'Not Found' });
+    });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const transport = new WebTransport({ baseUrl: 'http://127.0.0.1:4731', token: 'tok' });
+    try {
+      expect(await transport.getV2Bundle(SWARM_ID)).toBeNull();
+      expect(await transport.approveStageGate(SWARM_ID, 'gat_02')).toEqual({ ok: true });
+      expect(await transport.searchMemory('PowerShell')).toEqual(SAMPLE_MEMORIES);
+      expect(await transport.searchSkills('prover')).toEqual(SAMPLE_SKILLS);
+      expect(await transport.listQuotas()).toEqual(SAMPLE_QUOTAS);
+      expect(transport.getArtifactFileUrl('art_shot_1')).toBe(
+        'http://127.0.0.1:4731/api/v1/artifacts/art_shot_1/file?token=tok',
+      );
+    } finally {
+      transport.dispose();
+      globalThis.fetch = originalFetch;
+    }
+  });
+});

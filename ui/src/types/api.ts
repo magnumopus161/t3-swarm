@@ -3,7 +3,13 @@ import type {
   EventEnvelope,
   EventSeq,
   Member,
+  MemoryEntry,
+  MemoryTier,
   PostKind,
+  ProviderQuota,
+  SkillCatalogEntry,
+  StageGate,
+  StageGateStatus,
   Swarm,
   SwarmId,
   SwarmStats,
@@ -93,3 +99,26 @@ export type WsServerMessage =
   | { type: 'ping'; ts: string };
 
 export type WsClientMessage = { type: 'pong' };
+
+export interface ApproveStageGateRequest {
+  status: StageGateStatus;
+  notes?: string;
+}
+
+export interface ApproveStageGateResponse {
+  ok?: boolean;
+  gate?: StageGate;
+  stage_gate?: StageGate;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface MemorySearchOptions {
+  repo_scope?: string;
+  tier?: MemoryTier;
+  limit?: number;
+}
+
+export type MemorySearchResponse = MemoryEntry[] | { memories: MemoryEntry[] };
+export type SkillsSearchResponse = SkillCatalogEntry[] | { skills: SkillCatalogEntry[] };
+export type QuotasListResponse = ProviderQuota[] | { quotas: ProviderQuota[] };

@@ -1,15 +1,29 @@
 import type {
+  ApproveStageGateRequest,
+  ApproveStageGateResponse,
   ControlAction,
   ControlRequestBody,
   ControlResponse,
   EventsResponse,
   ListSwarmsResponse,
+  MemorySearchOptions,
+  MemorySearchResponse,
+  QuotasListResponse,
+  SkillsSearchResponse,
   SwarmSnapshotResponse,
   SwarmSummary,
   WsClientMessage,
   WsServerMessage,
 } from '../types/api';
-import type { EventEnvelope, EventSeq, SwarmId } from '../types/domain';
+import type {
+  EventEnvelope,
+  EventSeq,
+  MemoryEntry,
+  ProviderQuota,
+  SkillCatalogEntry,
+  SwarmId,
+  SwarmV2Bundle,
+} from '../types/domain';
 import { generateRequestId } from '../utils/format';
 import { readTokenFromUrl } from './detect';
 import type { SwarmTransport, TransportHandlers, Unsubscribe } from './interface';
@@ -18,6 +32,29 @@ const MAX_BACKOFF_MS = 15_000;
 const BASE_BACKOFF_MS = 500;
 const DEGRADED_AFTER_ATTEMPTS = 5;
 const DEGRADED_POLL_MS = 5_000;
+
+class HttpStatusError extends Error {
+  readonly status: number;
+
+  constructor(status: number, statusText: string, detail: string) {
+    super(`HTTP ${status} ${statusText}: ${detail}`);
+    this.name = 'HttpStatusError';
+    this.status = status;
+  }
+}
+
+function isNotSupportedStatus(err: unknown): boolean {
+  return err instanceof HttpStatusError && (err.status === 404 || err.status === 501);
+}
+
+function unwrapList<T>(raw: unknown, key: string): T[] {
+  if (Array.isArray(raw)) return raw as T[];
+  if (raw && typeof raw === 'object') {
+    const val = (raw as Record<string, unknown>)[key];
+    if (Array.isArray(val)) return val as T[];
+  }
+  return [];
+}
 
 export class WebTransport implements SwarmTransport {
   readonly surface = 'web' as const;
@@ -49,7 +86,7 @@ export class WebTransport implements SwarmTransport {
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(`HTTP ${res.status} ${res.statusText}: ${text || path}`);
+      throw new HttpStatusError(res.status, res.statusText, text || path);
     }
     return (await res.json()) as T;
   }
@@ -87,6 +124,96 @@ export class WebTransport implements SwarmTransport {
         body: JSON.stringify(body),
       },
     );
+  }
+
+  getArtifactFileUrl(artifactId: string): string {
+    const base = `${this.baseUrl}/api/v1/artifacts/${encodeURIComponent(artifactId)}/file`;
+    if (this.token) {
+      return `${base}?token=${encodeURIComponent(this.token)}`;
+    }
+    return base;
+  }
+
+  async getV2Bundle(swarmId: SwarmId): Promise<SwarmV2Bundle | null> {
+    try {
+      return await this.fetchJson<SwarmV2Bundle>(
+        `/api/v1/swarms/${encodeURIComponent(swarmId)}/v2`,
+      );
+    } catch (err) {
+      if (isNotSupportedStatus(err)) return null;
+      throw err;
+    }
+  }
+
+  async approveStageGate(
+    swarmId: SwarmId,
+    gateId: string,
+    notes?: string,
+  ): Promise<ApproveStageGateResponse> {
+    const trimmedNotes = notes?.trim();
+    const payload: ApproveStageGateRequest = {
+      status: 'passed',
+      ...(trimmedNotes ? { notes: trimmedNotes } : {}),
+    };
+    try {
+      return await this.fetchJson<ApproveStageGateResponse>(
+        `/api/v1/swarms/${encodeURIComponent(swarmId)}/gates/${encodeURIComponent(gateId)}/approve`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-T3-Swarm-Human': '1',
+          },
+          body: JSON.stringify(payload),
+        },
+      );
+    } catch (err) {
+      if (isNotSupportedStatus(err) && err instanceof HttpStatusError) {
+        throw new Error(`Stage gate approval is not supported by this daemon (HTTP ${err.status}).`);
+      }
+      throw err;
+    }
+  }
+
+  async searchMemory(query: string, opts?: MemorySearchOptions): Promise<MemoryEntry[]> {
+    const params = new URLSearchParams();
+    params.set('q', query.trim());
+    if (opts?.repo_scope) params.set('repo_scope', opts.repo_scope);
+    if (opts?.tier) params.set('tier', opts.tier);
+    if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+    try {
+      const data = await this.fetchJson<MemorySearchResponse>(
+        `/api/v1/memory/search?${params.toString()}`,
+      );
+      return unwrapList<MemoryEntry>(data, 'memories');
+    } catch (err) {
+      if (isNotSupportedStatus(err)) return [];
+      throw err;
+    }
+  }
+
+  async searchSkills(query: string): Promise<SkillCatalogEntry[]> {
+    const trimmed = query.trim();
+    const path = trimmed
+      ? `/api/v1/skills?q=${encodeURIComponent(trimmed)}`
+      : '/api/v1/skills';
+    try {
+      const data = await this.fetchJson<SkillsSearchResponse>(path);
+      return unwrapList<SkillCatalogEntry>(data, 'skills');
+    } catch (err) {
+      if (isNotSupportedStatus(err)) return [];
+      throw err;
+    }
+  }
+
+  async listQuotas(): Promise<ProviderQuota[]> {
+    try {
+      const data = await this.fetchJson<QuotasListResponse>('/api/v1/quotas');
+      return unwrapList<ProviderQuota>(data, 'quotas');
+    } catch (err) {
+      if (isNotSupportedStatus(err)) return [];
+      throw err;
+    }
   }
 
   subscribe(swarmId: SwarmId, sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe {

@@ -112,6 +112,12 @@ export interface Swarm {
   created_at: IsoTimestamp;
   updated_at: IsoTimestamp;
   closed_at: IsoTimestamp | null;
+  max_spawn_depth?: number;
+  max_active_members?: number;
+  cost_budget_usd?: number | null;
+  token_budget?: number | null;
+  quota_policy?: Record<string, unknown>;
+  pipeline_template?: string | null;
 }
 
 export interface Member {
@@ -140,6 +146,11 @@ export interface Member {
   created_at: IsoTimestamp;
   updated_at: IsoTimestamp;
   killed_at: IsoTimestamp | null;
+  parent_member_id?: MemberId | null;
+  spawn_depth?: number;
+  can_spawn_helpers?: boolean;
+  profile_id?: string | null;
+  forked_from_member_id?: MemberId | null;
 }
 
 export interface Task {
@@ -164,6 +175,11 @@ export interface Task {
   updated_at: IsoTimestamp;
   started_at: IsoTimestamp | null;
   completed_at: IsoTimestamp | null;
+  stage?: string | null;
+  merge_status?: string;
+  branch_name?: string | null;
+  head_sha?: string | null;
+  pr_url?: string | null;
 }
 
 export interface TaskDependency {
@@ -217,4 +233,248 @@ export interface SwarmStats {
   latest_post_seq: PostSeq;
   latest_event_seq: EventSeq;
   bounce_alerts: number;
+}
+
+// v2.0 Universal Multi-Domain Factory contracts (aligned with v2_domain.rs).
+// These do NOT alter EVENT_TYPES, which remains strictly at 17 entries.
+
+export type ArtifactKind =
+  | 'screenshot'
+  | 'diff'
+  | 'spec'
+  | 'test_report'
+  | 'proof_report'
+  | 'benchmark'
+  | 'pr'
+  | 'log'
+  | 'other';
+
+export interface Artifact {
+  artifact_id: string;
+  swarm_id: SwarmId;
+  task_id: TaskId | null;
+  member_id: MemberId | null;
+  kind: ArtifactKind;
+  title: string;
+  path_or_url: string;
+  mime_type: string | null;
+  caption: string | null;
+  metadata: Record<string, unknown>;
+  event_seq: EventSeq | null;
+  created_at: IsoTimestamp;
+}
+
+export interface UsageEntry {
+  usage_id: number;
+  swarm_id: SwarmId;
+  member_id: MemberId | null;
+  task_id: TaskId | null;
+  provider: string | null;
+  model: string | null;
+  source: string;
+  turn_ref: string | null;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  cost_usd: number;
+  created_at: IsoTimestamp;
+}
+
+export interface MemberTelemetry {
+  member_id: MemberId | null;
+  member_name: MemberName;
+  role: string | null;
+  provider: string | null;
+  model: string | null;
+  turns: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  cache_hit_pct: number;
+  cost_usd: number;
+}
+
+export interface OptimizationHint {
+  code: string;
+  severity: string;
+  target_member: MemberName | null;
+  message: string;
+}
+
+export interface SwarmTelemetry {
+  swarm_id: SwarmId;
+  turns: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  cache_hit_pct: number;
+  total_cost_usd: number;
+  cost_budget_usd: number | null;
+  cost_budget_pct: number | null;
+  token_budget: number | null;
+  token_budget_pct: number | null;
+  by_member: MemberTelemetry[];
+  optimization_hints: OptimizationHint[];
+}
+
+export type CritiqueStance = 'critique' | 'rebuttal' | 'ruling';
+export type CritiqueSeverity = 'blocker' | 'major' | 'minor' | 'info';
+export type CritiqueStatus = 'open' | 'accepted' | 'rebutted' | 'overruled' | 'resolved';
+
+export interface Critique {
+  critique_id: string;
+  swarm_id: SwarmId;
+  task_id: TaskId | null;
+  post_seq: PostSeq | null;
+  author_member_id: MemberId | null;
+  author_name: MemberName | null;
+  target_member_id: MemberId | null;
+  target_name: MemberName | null;
+  stance: CritiqueStance;
+  severity: CritiqueSeverity;
+  evidence_ref: string;
+  claim: string;
+  repro_or_fix: string | null;
+  round: number;
+  status: CritiqueStatus;
+  parent_critique_id: string | null;
+  created_at: IsoTimestamp;
+  resolved_at: IsoTimestamp | null;
+}
+
+export interface Checkpoint {
+  checkpoint_id: string;
+  swarm_id: SwarmId;
+  member_id: MemberId | null;
+  member_name: MemberName | null;
+  task_id: TaskId | null;
+  reason: string;
+  summary: string;
+  touched_files: string[];
+  verified_cmds: string[];
+  next_steps: string[];
+  git_branch: string | null;
+  git_head_sha: string | null;
+  est_context_tokens: number | null;
+  rehydration_prompt: string;
+  created_at: IsoTimestamp;
+}
+
+export type MemoryTier = 'semantic' | 'episodic' | 'lesson' | 'decision';
+
+export interface MemoryEntry {
+  memory_id: string;
+  repo_scope: string;
+  tier: MemoryTier;
+  title: string;
+  content: string;
+  tags: string[];
+  touched_paths: string[];
+  verified_commit: string | null;
+  confidence: number;
+  hit_count: number;
+  stale: boolean;
+  source_swarm_id: SwarmId | null;
+  created_at: IsoTimestamp;
+  updated_at: IsoTimestamp;
+}
+
+export interface SwarmKvEntry {
+  swarm_id: SwarmId;
+  key: string;
+  value: unknown;
+  updated_by_member_id: MemberId | null;
+  updated_at: IsoTimestamp;
+}
+
+export type SkillSourceType =
+  | 'builtin_profile'
+  | 'local_skill'
+  | 'harvested'
+  | 'llms_txt'
+  | 'post_mortem';
+
+export interface SkillCatalogEntry {
+  skill_id: string;
+  domain: string;
+  title: string;
+  source_type: SkillSourceType;
+  source_uri: string | null;
+  content_md: string;
+  tags: string[];
+  recommended_role: string | null;
+  recommended_model_tier: string | null;
+  installed_path: string | null;
+  created_at: IsoTimestamp;
+  updated_at: IsoTimestamp;
+}
+
+export type QuotaStatus = 'available' | 'exhausted' | 'degraded';
+
+export interface ProviderQuota {
+  provider: string;
+  model: string;
+  status: QuotaStatus;
+  reason: string | null;
+  reset_at: IsoTimestamp | null;
+  scheduled_resume_task_id: string | null;
+  updated_at: IsoTimestamp;
+}
+
+export interface QuotaRouteTarget {
+  provider: string;
+  model: string;
+  options: Record<string, unknown>;
+}
+
+export type QuotaRouteDecision =
+  | {
+      decision: 'failover';
+      provider: string;
+      model: string;
+      options: Record<string, unknown>;
+      reason: string;
+    }
+  | {
+      decision: 'pause_and_schedule';
+      earliest_reset_at: IsoTimestamp | null;
+      reason: string;
+      schedule_task_payload: Record<string, unknown>;
+    };
+
+export type StageGateStatus = 'pending' | 'running' | 'passed' | 'failed' | 'waived';
+
+export interface StageGate {
+  gate_id: string;
+  swarm_id: SwarmId;
+  stage: string;
+  name: string;
+  status: StageGateStatus;
+  requires_human_approval: boolean;
+  approved_by_human: boolean;
+  required_cmd: string | null;
+  evidence_artifact_id: string | null;
+  checked_by_member_id: MemberId | null;
+  notes: string | null;
+  updated_at: IsoTimestamp;
+}
+
+export interface SwarmV2Bundle {
+  swarm_id: SwarmId;
+  telemetry: SwarmTelemetry;
+  artifacts: Artifact[];
+  critiques: Critique[];
+  checkpoints: Checkpoint[];
+  stage_gates: StageGate[];
+  quotas: ProviderQuota[];
+  kv: SwarmKvEntry[];
+  memories?: MemoryEntry[];
 }

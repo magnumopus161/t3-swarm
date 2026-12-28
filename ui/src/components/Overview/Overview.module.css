@@ -138,3 +138,304 @@
   .taskRowActions > button:last-child { grid-column: 2; }
   .taskRowActions > button[title*="reviewer"] { grid-column: 2; }
 }
+
+/* v2.0 PDD Proof Badge, Stage Gates, and Visual Timeline */
+.proofStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 9px 14px;
+  border: 1px solid color-mix(in srgb, var(--success) 32%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--success) 7%, var(--background));
+  font-size: 12px;
+}
+.proofLead {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--success);
+  white-space: nowrap;
+}
+.proofTitle {
+  font-weight: 550;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.proofCounts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-left: auto;
+}
+.proofCaption {
+  color: var(--muted-foreground);
+  margin-left: auto;
+}
+.proofPill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.proofPillOk {
+  color: var(--success);
+  background: var(--success-surface);
+  border-color: color-mix(in srgb, var(--success) 34%, transparent);
+}
+.proofPillInfo {
+  color: var(--info);
+  background: var(--info-surface);
+  border-color: color-mix(in srgb, var(--info) 34%, transparent);
+}
+.proofPillWarn {
+  color: var(--warning);
+  background: var(--warning-surface);
+  border-color: color-mix(in srgb, var(--warning) 34%, transparent);
+}
+
+.v2Section {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  overflow: hidden;
+}
+.v2SectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.v2SectionTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gateStrip {
+  display: flex;
+  gap: 8px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+.gateCard {
+  flex: 0 0 182px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+.gateCardHuman {
+  border-color: color-mix(in srgb, var(--warning) 48%, transparent);
+  background: color-mix(in srgb, var(--warning) 6%, var(--card));
+}
+.gateTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.gateOrder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.gateName {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.gateStage {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.gateHumanApproved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--success);
+  font-size: 11px;
+  font-weight: 600;
+  margin-top: auto;
+}
+.gateHumanActions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+.gateHumanFlag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
+}
+.gateNotes {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timelineStrip {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+.thumbCard {
+  flex: 0 0 184px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.thumbCard:hover {
+  border-color: var(--primary);
+  background: var(--hover);
+}
+.thumbFrame {
+  position: relative;
+  width: 100%;
+  height: 104px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--code-background);
+  border: 1px solid var(--border);
+}
+.thumbImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.thumbZoomHint {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  background: rgba(20, 20, 22, 0.72);
+  color: #ededef;
+}
+.thumbMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.thumbTitle {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thumbCaption {
+  font-size: 11px;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thumbSub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.zoomDialog {
+  width: min(92vw, 960px);
+  max-height: 90vh;
+  background: var(--popover);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-popover);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.zoomHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.zoomImageWrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--code-background);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.zoomImg {
+  max-width: 100%;
+  max-height: 66vh;
+  object-fit: contain;
+  display: block;
+}
+.zoomCaption {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+.zoomFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@container (max-width: 460px) {
+  .proofCounts, .proofCaption { margin-left: 0; }
+  .gateCard { flex-basis: 160px; }
+  .thumbCard { flex-basis: 156px; }
+}

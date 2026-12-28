@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { Lock, ShieldCheck, X, ZoomIn } from 'lucide-preact';
 import type { ControlAction } from '../../types/api';
 import {
   TASK_STATUSES,
+  type Artifact,
   type Member,
   type MemberId,
   type MemberName,
   type Swarm,
   type SwarmStats,
+  type SwarmV2Bundle,
   type Task,
   type TaskDependency,
   type TaskId,
@@ -14,7 +17,12 @@ import {
 } from '../../types/domain';
 import type { TaskViewMode } from '../../state/store';
 import { computeDagLayout, DAG_NODE_HEIGHT, DAG_NODE_WIDTH } from '../../state/dag-layout';
-import { formatRelativeTime, taskStatusColorVar, truncatePath } from '../../utils/format';
+import {
+  formatRelativeTime,
+  stageGateStatusColorVar,
+  taskStatusColorVar,
+  truncatePath,
+} from '../../utils/format';
 import { BeeAvatar } from '../Shared/BeeAvatar';
 import { TaskStatusBadge } from '../Shared/Badges';
 import { AlertIcon, CheckIcon } from '../Shared/Icons';
@@ -31,11 +39,29 @@ export interface OverviewTabProps {
   selectedTaskId: TaskId | null;
   isReplayMode?: boolean;
   busy?: boolean;
+  v2Bundle?: SwarmV2Bundle | null;
+  v2Error?: string | null;
+  approvingGateId?: string | null;
+  artifactUrlBuilder?: (artifactId: string) => string;
+  onApproveStageGate?: (gateId: string) => Promise<void>;
   onChangeViewMode(mode: TaskViewMode): void;
   onSelectTask(taskId: TaskId | null): void;
   onOpenBoardForTask(taskId: TaskId): void;
   onFocusMemberOnGraph(name: MemberName): void;
   onControlAction?(action: ControlAction): Promise<void>;
+}
+
+function readMetaCount(meta: Record<string, unknown>, keys: readonly string[]): number | null {
+  for (const key of keys) {
+    const val = meta[key];
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (Array.isArray(val)) return val.length;
+  }
+  return null;
+}
+
+function defaultArtifactUrl(artifactId: string): string {
+  return `/api/v1/artifacts/${encodeURIComponent(artifactId)}/file`;
 }
 
 function updateQuery(key: 'taskView' | 'taskStatus', value: string) {
@@ -84,6 +110,11 @@ export function OverviewTab({
   selectedTaskId,
   isReplayMode = false,
   busy = false,
+  v2Bundle = null,
+  v2Error = null,
+  approvingGateId = null,
+  artifactUrlBuilder = defaultArtifactUrl,
+  onApproveStageGate,
   onChangeViewMode,
   onSelectTask,
   onOpenBoardForTask,
@@ -91,6 +122,56 @@ export function OverviewTab({
   onControlAction,
 }: OverviewTabProps) {
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
+  const [zoomedArtifact, setZoomedArtifact] = useState<Artifact | null>(null);
+
+  const stageGates = v2Bundle?.stage_gates ?? [];
+  const artifacts = v2Bundle?.artifacts ?? [];
+  const screenshots = useMemo(
+    () => artifacts.filter((a) => a.kind === 'screenshot'),
+    [artifacts],
+  );
+  const proofReports = useMemo(
+    () => artifacts.filter((a) => a.kind === 'proof_report'),
+    [artifacts],
+  );
+  const latestProof = proofReports.length > 0 ? proofReports[proofReports.length - 1] : null;
+  const proofSummary = useMemo(() => {
+    if (!latestProof) return null;
+    const meta = latestProof.metadata ?? {};
+    const proven = readMetaCount(meta, ['proven', 'proven_count', 'invariants_proven']);
+    const tested = readMetaCount(meta, ['tested', 'tested_count', 'mutants_killed']);
+    const trusted = readMetaCount(meta, ['trusted_assumptions', 'trusted', 'assumptions']);
+    return {
+      artifact: latestProof,
+      proven,
+      tested,
+      trusted,
+      hasCounts: proven !== null || tested !== null || trusted !== null,
+    };
+  }, [latestProof]);
+
+  useEffect(() => {
+    if (!zoomedArtifact) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setZoomedArtifact(null);
+      } else if (e.key === 'ArrowRight' && screenshots.length > 1) {
+        const idx = screenshots.findIndex((s) => s.artifact_id === zoomedArtifact.artifact_id);
+        if (idx >= 0) setZoomedArtifact(screenshots[(idx + 1) % screenshots.length]);
+      } else if (e.key === 'ArrowLeft' && screenshots.length > 1) {
+        const idx = screenshots.findIndex((s) => s.artifact_id === zoomedArtifact.artifact_id);
+        if (idx >= 0) {
+          setZoomedArtifact(screenshots[(idx - 1 + screenshots.length) % screenshots.length]);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomedArtifact, screenshots]);
+
+  const zoomedIndex = zoomedArtifact
+    ? screenshots.findIndex((s) => s.artifact_id === zoomedArtifact.artifact_id)
+    : -1;
 
   useEffect(() => {
     const restore = () => {
@@ -235,6 +316,180 @@ export function OverviewTab({
           </div>
         </div>
       </section>
+
+      {/* PDD Proof Report Badge */}
+      {proofSummary && (
+        <section
+          class={styles.proofStrip}
+          data-testid="pdd-proof-badge"
+          aria-label="PDD Proof Report summary"
+        >
+          <span class={styles.proofLead}>
+            <ShieldCheck size={14} aria-hidden="true" />
+            <strong>PDD Proof Report</strong>
+          </span>
+          <span class={styles.proofTitle} title={proofSummary.artifact.path_or_url}>
+            {proofSummary.artifact.title}
+          </span>
+          {proofReports.length > 1 && (
+            <span class={styles.proofPill}>{proofReports.length} reports</span>
+          )}
+          {proofSummary.hasCounts ? (
+            <span class={styles.proofCounts}>
+              {proofSummary.proven !== null && (
+                <span class={`${styles.proofPill} ${styles.proofPillOk}`}>
+                  Proven: {proofSummary.proven}
+                </span>
+              )}
+              {proofSummary.tested !== null && (
+                <span class={`${styles.proofPill} ${styles.proofPillInfo}`}>
+                  Tested: {proofSummary.tested}
+                </span>
+              )}
+              {proofSummary.trusted !== null && (
+                <span class={`${styles.proofPill} ${styles.proofPillWarn}`}>
+                  Trusted: {proofSummary.trusted}
+                </span>
+              )}
+            </span>
+          ) : (
+            <span class={styles.proofCaption}>
+              {proofSummary.artifact.caption ?? 'Formal trust trail recorded'}
+            </span>
+          )}
+        </section>
+      )}
+
+      {/* Stage-Gate Strip */}
+      {stageGates.length > 0 && (
+        <section class={styles.v2Section} aria-label="Stage gates">
+          <div class={styles.v2SectionHead}>
+            <div class={styles.v2SectionTitle}>
+              <span>Stage Gates</span>
+              {swarm.pipeline_template && (
+                <span class={`${shared.badge} ${shared.monoBadge}`}>
+                  {swarm.pipeline_template}
+                </span>
+              )}
+            </div>
+            <span class={styles.taskId}>
+              {stageGates.filter((g) => g.status === 'passed').length}/{stageGates.length} passed
+            </span>
+          </div>
+          {v2Error && (
+            <div class={`${shared.banner} ${shared.bannerError}`} role="alert" style={{ margin: '0 12px 10px' }}>
+              <span>{v2Error}</span>
+            </div>
+          )}
+          <div class={styles.gateStrip}>
+            {stageGates.map((gate, idx) => {
+              const statusColor = stageGateStatusColorVar(gate.status);
+              const needsHuman =
+                gate.requires_human_approval &&
+                !gate.approved_by_human &&
+                gate.status !== 'passed' &&
+                gate.status !== 'waived';
+              const isApproving = approvingGateId === gate.gate_id;
+              return (
+                <article
+                  key={gate.gate_id}
+                  class={`${styles.gateCard} ${needsHuman ? styles.gateCardHuman : ''}`}
+                  data-gate-stage={gate.stage}
+                >
+                  <div class={styles.gateTop}>
+                    <span class={styles.gateOrder}>{idx + 1}</span>
+                    <span
+                      class={shared.badge}
+                      style={{
+                        color: statusColor,
+                        background: `color-mix(in srgb, ${statusColor} 12%, transparent)`,
+                        borderColor: `color-mix(in srgb, ${statusColor} 34%, transparent)`,
+                      }}
+                    >
+                      {gate.status}
+                    </span>
+                  </div>
+                  <div class={styles.gateName}>{gate.name}</div>
+                  <div class={styles.gateStage}>{gate.stage}</div>
+                  {gate.requires_human_approval && gate.approved_by_human && (
+                    <span class={styles.gateHumanApproved}>
+                      <ShieldCheck size={12} aria-hidden="true" />
+                      Human approved
+                    </span>
+                  )}
+                  {needsHuman && (
+                    <div class={styles.gateHumanActions}>
+                      <span class={styles.gateHumanFlag}>
+                        <Lock size={11} aria-hidden="true" />
+                        Human gate
+                      </span>
+                      <button
+                        type="button"
+                        class={`${shared.btn} ${shared.btnSm} ${shared.btnPrimary}`}
+                        disabled={isReplayMode || busy || isApproving || !onApproveStageGate}
+                        onClick={() => {
+                          if (onApproveStageGate) void onApproveStageGate(gate.gate_id);
+                        }}
+                      >
+                        {isApproving ? 'Approving…' : 'Approve Gate'}
+                      </button>
+                    </div>
+                  )}
+                  {gate.notes && (
+                    <div class={styles.gateNotes} title={gate.notes}>
+                      {gate.notes}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Visual Screenshot / Chart Timeline Strip */}
+      {screenshots.length > 0 && (
+        <section class={styles.v2Section} aria-label="Visual screenshot timeline">
+          <div class={styles.v2SectionHead}>
+            <div class={styles.v2SectionTitle}>
+              <span>Visual Timeline</span>
+              <span class={styles.tabCount}>{screenshots.length}</span>
+            </div>
+            <span class={styles.taskId}>Click a thumbnail to zoom</span>
+          </div>
+          <div class={styles.timelineStrip}>
+            {screenshots.map((art) => (
+              <button
+                key={art.artifact_id}
+                type="button"
+                class={styles.thumbCard}
+                onClick={() => setZoomedArtifact(art)}
+                aria-label={`Inspect screenshot: ${art.title}`}
+              >
+                <div class={styles.thumbFrame}>
+                  <img
+                    src={artifactUrlBuilder(art.artifact_id)}
+                    alt={art.title}
+                    class={styles.thumbImg}
+                    loading="lazy"
+                  />
+                  <span class={styles.thumbZoomHint} aria-hidden="true">
+                    <ZoomIn size={13} />
+                  </span>
+                </div>
+                <div class={styles.thumbMeta}>
+                  <span class={styles.thumbTitle}>{art.title}</span>
+                  {art.caption && <span class={styles.thumbCaption}>{art.caption}</span>}
+                  <span class={styles.thumbSub}>
+                    {art.event_seq !== null ? `#${art.event_seq} · ` : ''}
+                    {formatRelativeTime(art.created_at)}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* View Switcher */}
       <div class={styles.segmentedBar}>
@@ -677,6 +932,86 @@ export function OverviewTab({
             </div>
           </div>
         )
+      )}
+
+      {/* Screenshot Zoom Modal */}
+      {zoomedArtifact && (
+        <div
+          class={shared.modalBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-label={zoomedArtifact.title}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setZoomedArtifact(null);
+          }}
+        >
+          <div class={styles.zoomDialog}>
+            <div class={styles.zoomHeader}>
+              <div style={{ minWidth: 0 }}>
+                <h3 class={shared.modalTitle}>{zoomedArtifact.title}</h3>
+                <div class={styles.taskId}>
+                  {zoomedArtifact.task_id ? `${zoomedArtifact.task_id} · ` : ''}
+                  {zoomedArtifact.event_seq !== null ? `event #${zoomedArtifact.event_seq} · ` : ''}
+                  {formatRelativeTime(zoomedArtifact.created_at)}
+                </div>
+              </div>
+              <button
+                type="button"
+                class={shared.iconBtn}
+                aria-label="Close preview"
+                onClick={() => setZoomedArtifact(null)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+            <div class={styles.zoomImageWrap}>
+              <img
+                src={artifactUrlBuilder(zoomedArtifact.artifact_id)}
+                alt={zoomedArtifact.title}
+                class={styles.zoomImg}
+              />
+            </div>
+            {zoomedArtifact.caption && (
+              <p class={styles.zoomCaption}>{zoomedArtifact.caption}</p>
+            )}
+            <div class={styles.zoomFooter}>
+              {screenshots.length > 1 && zoomedIndex >= 0 && (
+                <div style={{ display: 'flex', gap: '6px', marginRight: 'auto' }}>
+                  <button
+                    type="button"
+                    class={`${shared.btn} ${shared.btnSm}`}
+                    onClick={() =>
+                      setZoomedArtifact(
+                        screenshots[(zoomedIndex - 1 + screenshots.length) % screenshots.length],
+                      )
+                    }
+                  >
+                    Prev
+                  </button>
+                  <span class={styles.taskId} style={{ alignSelf: 'center' }}>
+                    {zoomedIndex + 1}/{screenshots.length}
+                  </span>
+                  <button
+                    type="button"
+                    class={`${shared.btn} ${shared.btnSm}`}
+                    onClick={() =>
+                      setZoomedArtifact(screenshots[(zoomedIndex + 1) % screenshots.length])
+                    }
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                class={shared.btn}
+                onClick={() => setZoomedArtifact(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

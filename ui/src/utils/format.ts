@@ -1,4 +1,10 @@
-import type { MemberRole, MemberState, PostKind, TaskStatus } from '../types/domain';
+import type {
+  MemberRole,
+  MemberState,
+  PostKind,
+  StageGateStatus,
+  TaskStatus,
+} from '../types/domain';
 
 export function formatRelativeTime(iso: string | null | undefined, nowMs = Date.now()): string {
   if (!iso) return '—';
@@ -96,4 +102,32 @@ export function generateRequestId(prefix = 'ui'): string {
   const rand = Math.random().toString(36).slice(2, 10);
   const ts = Date.now().toString(36);
   return `${prefix}-${ts}-${rand}`;
+}
+
+export function formatCompactTokens(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '0';
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
+  return String(Math.round(tokens));
+}
+
+export function formatUsd(amount: number): string {
+  if (!Number.isFinite(amount) || amount <= 0) return '$0.00';
+  if (amount < 1) return `$${amount.toFixed(3)}`;
+  return `$${amount.toFixed(2)}`;
+}
+
+export function stageGateStatusColorVar(status: StageGateStatus): string {
+  switch (status) {
+    case 'pending':
+      return 'var(--muted-foreground)';
+    case 'running':
+      return 'var(--info)';
+    case 'passed':
+      return 'var(--success)';
+    case 'failed':
+      return 'var(--destructive)';
+    case 'waived':
+      return 'var(--warning)';
+  }
 }

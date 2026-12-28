@@ -1,8 +1,13 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { ControlAction } from '../../types/api';
-import type { Member, MemberName, Task, TaskId } from '../../types/domain';
+import type { Member, MemberName, MemberTelemetry, Task, TaskId } from '../../types/domain';
 import type { MemberFilterGroup } from '../../state/store';
-import { formatRelativeTime, truncatePath } from '../../utils/format';
+import {
+  formatCompactTokens,
+  formatRelativeTime,
+  formatUsd,
+  truncatePath,
+} from '../../utils/format';
 import { BeeAvatar } from '../Shared/BeeAvatar';
 import { ProviderChip, RoleBadge, StateBadge } from '../Shared/Badges';
 import { ConfirmModal } from '../Shared/ConfirmModal';
@@ -15,6 +20,7 @@ export interface MembersTabProps {
   filterGroup: MemberFilterGroup;
   isReplayMode: boolean;
   busy: boolean;
+  memberTelemetry?: MemberTelemetry[];
   onFilterGroupChange(group: MemberFilterGroup): void;
   onOpenBoardForMember(name: MemberName): void;
   onOpenTask(taskId: TaskId): void;
@@ -37,6 +43,7 @@ export function MembersTab({
   filterGroup,
   isReplayMode,
   busy,
+  memberTelemetry,
   onFilterGroupChange,
   onOpenBoardForMember,
   onOpenTask,
@@ -63,6 +70,16 @@ export function MembersTab({
     }
     return map;
   }, [tasks]);
+
+  const telemetryLookup = useMemo(() => {
+    const byId = new Map<string, MemberTelemetry>();
+    const byName = new Map<string, MemberTelemetry>();
+    for (const tel of memberTelemetry ?? []) {
+      if (tel.member_id) byId.set(tel.member_id, tel);
+      byName.set(tel.member_name, tel);
+    }
+    return { byId, byName };
+  }, [memberTelemetry]);
 
   const grouped = useMemo(() => {
     const buckets: Record<Exclude<MemberFilterGroup, null | 'approvals'>, Member[]> = {
@@ -207,6 +224,15 @@ export function MembersTab({
                   {list.map((member) => {
                     const currentTask = taskByOwner.get(member.member_id);
                     const isKilled = member.state === 'killed';
+                    const tel =
+                      telemetryLookup.byId.get(member.member_id) ??
+                      telemetryLookup.byName.get(member.name);
+                    const showTel =
+                      tel && (tel.turns > 0 || tel.total_tokens > 0 || tel.cost_usd > 0);
+                    const lowCache =
+                      Boolean(showTel && tel) &&
+                      tel!.cache_hit_pct < 40 &&
+                      tel!.input_tokens + tel!.cache_read_tokens > 0;
                     return (
                       <div
                         key={member.member_id}
@@ -232,6 +258,51 @@ export function MembersTab({
 
                         <div class={styles.memberMeta}>
                           <ProviderChip provider={member.provider} model={member.model} />
+                          {member.profile_id && (
+                            <span
+                              class={`${styles.badge} ${styles.monoBadge}`}
+                              style={{
+                                color: 'var(--info)',
+                                background: 'var(--info-surface)',
+                                borderColor: 'color-mix(in srgb, var(--info) 34%, transparent)',
+                              }}
+                              title="Specialist profile"
+                            >
+                              {member.profile_id}
+                            </span>
+                          )}
+                          {typeof member.spawn_depth === 'number' && member.spawn_depth > 0 && (
+                            <span
+                              class={`${styles.badge} ${styles.monoBadge}`}
+                              title={`Spawn depth: ${member.spawn_depth}`}
+                            >
+                              d{member.spawn_depth}
+                            </span>
+                          )}
+                          {showTel && tel && (
+                            <span
+                              class={`${styles.badge} ${styles.monoBadge}`}
+                              data-cache-warning={lowCache ? 'true' : undefined}
+                              style={
+                                lowCache
+                                  ? {
+                                      color: 'var(--warning)',
+                                      background: 'var(--warning-surface)',
+                                      borderColor: 'color-mix(in srgb, var(--warning) 45%, transparent)',
+                                    }
+                                  : undefined
+                              }
+                              title={
+                                lowCache
+                                  ? 'Low prompt cache hit rate (< 40%)'
+                                  : 'Token usage, cost, and prompt cache hit rate'
+                              }
+                            >
+                              {lowCache && <AlertIcon size={11} />}
+                              {formatCompactTokens(tel.total_tokens)} tok · {formatUsd(tel.cost_usd)} ·{' '}
+                              {Math.round(tel.cache_hit_pct)}% cache
+                            </span>
+                          )}
                           <span class={`${styles.badge} ${styles.monoBadge}`}>
                             {member.workspace_mode}
                           </span>

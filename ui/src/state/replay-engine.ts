@@ -168,7 +168,7 @@ function createMemberFromPayload(
   if (embedded && typeof embedded === 'object') {
     const m = embedded as Partial<Member>;
     if (m.name) {
-      return {
+      const base: Member = {
         member_id: m.member_id ?? entityId ?? `mem_${m.name}`,
         swarm_id: m.swarm_id ?? swarmId,
         name: m.name,
@@ -195,13 +195,21 @@ function createMemberFromPayload(
         updated_at: m.updated_at ?? ts,
         killed_at: m.killed_at ?? null,
       };
+      if (m.parent_member_id !== undefined) base.parent_member_id = m.parent_member_id;
+      if (m.spawn_depth !== undefined) base.spawn_depth = m.spawn_depth;
+      if (m.can_spawn_helpers !== undefined) base.can_spawn_helpers = m.can_spawn_helpers;
+      if (m.profile_id !== undefined) base.profile_id = m.profile_id;
+      if (m.forked_from_member_id !== undefined) {
+        base.forked_from_member_id = m.forked_from_member_id;
+      }
+      return base;
     }
   }
 
   const name = asString(payload.name);
   if (!name) return null;
   const memberId = asString(payload.member_id) ?? entityId ?? `mem_${name}`;
-  return {
+  const base: Member = {
     member_id: memberId,
     swarm_id: asString(payload.swarm_id) ?? swarmId,
     name,
@@ -228,6 +236,22 @@ function createMemberFromPayload(
     updated_at: asString(payload.updated_at) ?? ts,
     killed_at: asString(payload.killed_at) ?? null,
   };
+  if ('parent_member_id' in payload && payload.parent_member_id !== undefined) {
+    base.parent_member_id = asString(payload.parent_member_id) ?? null;
+  }
+  if ('spawn_depth' in payload && asNumber(payload.spawn_depth) !== undefined) {
+    base.spawn_depth = asNumber(payload.spawn_depth);
+  }
+  if ('can_spawn_helpers' in payload && asBool(payload.can_spawn_helpers) !== undefined) {
+    base.can_spawn_helpers = asBool(payload.can_spawn_helpers);
+  }
+  if ('profile_id' in payload && payload.profile_id !== undefined) {
+    base.profile_id = asString(payload.profile_id) ?? null;
+  }
+  if ('forked_from_member_id' in payload && payload.forked_from_member_id !== undefined) {
+    base.forked_from_member_id = asString(payload.forked_from_member_id) ?? null;
+  }
+  return base;
 }
 
 function createSwarmFromPayload(
@@ -405,6 +429,10 @@ const SWARM_PATCH_KEYS = [
   'auto_monitor_enabled',
   'default_workspace_mode',
   'metadata',
+  'pipeline_template',
+  'cost_budget_usd',
+  'token_budget',
+  'quota_policy',
 ] as const;
 
 const MEMBER_PATCH_KEYS = [
@@ -426,6 +454,11 @@ const MEMBER_PATCH_KEYS = [
   'pending_approval_count',
   'quota_reason',
   'metadata',
+  'parent_member_id',
+  'spawn_depth',
+  'can_spawn_helpers',
+  'profile_id',
+  'forked_from_member_id',
 ] as const;
 
 const TASK_PATCH_KEYS = [

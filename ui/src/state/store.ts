@@ -1,13 +1,22 @@
 import { computed, signal } from '@preact/signals';
-import type { ControlAction, SwarmSnapshotResponse, SwarmSummary } from '../types/api';
+import type {
+  ControlAction,
+  MemorySearchOptions,
+  SwarmSnapshotResponse,
+  SwarmSummary,
+} from '../types/api';
 import type {
   EventEnvelope,
   EventSeq,
   MemberName,
+  MemoryEntry,
   PostKind,
   PostSeq,
+  ProviderQuota,
+  SkillCatalogEntry,
   SwarmId,
   SwarmStats,
+  SwarmV2Bundle,
   TaskId,
 } from '../types/domain';
 import { parseSwarmIdFromPathname } from '../transport/detect';
@@ -26,7 +35,7 @@ import {
   type ReplayState,
 } from './replay-engine';
 
-export type ActiveTab = 'overview' | 'board' | 'members' | 'graph';
+export type ActiveTab = 'overview' | 'board' | 'members' | 'graph' | 'factory';
 export type TaskViewMode = 'checklist' | 'kanban' | 'dag';
 export type MemberFilterGroup =
   | 'coordinator'
@@ -73,6 +82,10 @@ export const connectionDetail = signal<string | null>(null);
 export const loading = signal<boolean>(true);
 export const errorMessage = signal<string | null>(null);
 export const controlBusy = signal<boolean>(false);
+export const v2Bundle = signal<SwarmV2Bundle | null>(null);
+export const v2Loading = signal<boolean>(false);
+export const v2Error = signal<string | null>(null);
+export const approvingGateId = signal<string | null>(null);
 
 export const mode = signal<'live' | 'replay'>('live');
 export const replaySeq = signal<EventSeq>(0);
@@ -223,6 +236,8 @@ export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<v
   highlightedPostSeq.value = null;
   boardFilter.value = { ...DEFAULT_FILTER };
   errorMessage.value = null;
+  v2Bundle.value = null;
+  v2Error.value = null;
   loading.value = true;
 
   if (updateUrl && currentTransport.surface === 'web' && typeof window !== 'undefined') {
@@ -250,6 +265,7 @@ export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<v
     }
 
     loading.value = false;
+    void refreshV2Bundle(swarmId);
 
     // Fetch full historical events in background if snapshot only included a slice
     if (currentTransport.surface === 'web' && (normalized.length === 0 || normalized[0].event_seq > 1)) {
@@ -349,6 +365,72 @@ export async function sendControlAction(action: ControlAction): Promise<void> {
   }
 }
 
+export async function refreshV2Bundle(swarmId?: SwarmId): Promise<SwarmV2Bundle | null> {
+  const sid = swarmId ?? activeSwarmId.value;
+  if (!sid || !currentTransport) return null;
+  v2Loading.value = true;
+  v2Error.value = null;
+  try {
+    const bundle = await currentTransport.getV2Bundle(sid);
+    if (activeSwarmId.value === sid) {
+      v2Bundle.value = bundle;
+    }
+    return bundle;
+  } catch (err) {
+    if (activeSwarmId.value === sid) {
+      v2Error.value = err instanceof Error ? err.message : String(err);
+    }
+    return null;
+  } finally {
+    if (activeSwarmId.value === sid) {
+      v2Loading.value = false;
+    }
+  }
+}
+
+export async function approveStageGate(gateId: string, notes?: string): Promise<void> {
+  const sid = activeSwarmId.value;
+  if (!sid || !currentTransport) return;
+  approvingGateId.value = gateId;
+  v2Error.value = null;
+  try {
+    await currentTransport.approveStageGate(sid, gateId, notes);
+    await refreshV2Bundle(sid);
+  } catch (err) {
+    v2Error.value = err instanceof Error ? err.message : String(err);
+    throw err;
+  } finally {
+    if (approvingGateId.value === gateId) {
+      approvingGateId.value = null;
+    }
+  }
+}
+
+export async function searchMemory(
+  query: string,
+  opts?: MemorySearchOptions,
+): Promise<MemoryEntry[]> {
+  if (!currentTransport) return [];
+  return currentTransport.searchMemory(query, opts);
+}
+
+export async function searchSkills(query: string): Promise<SkillCatalogEntry[]> {
+  if (!currentTransport) return [];
+  return currentTransport.searchSkills(query);
+}
+
+export async function listQuotas(): Promise<ProviderQuota[]> {
+  if (!currentTransport) return [];
+  return currentTransport.listQuotas();
+}
+
+export function getArtifactFileUrl(artifactId: string): string {
+  if (currentTransport?.getArtifactFileUrl) {
+    return currentTransport.getArtifactFileUrl(artifactId);
+  }
+  return `/api/v1/artifacts/${encodeURIComponent(artifactId)}/file`;
+}
+
 export async function openExternalLink(url: string): Promise<void> {
   if (!currentTransport) return;
   await currentTransport.openExternalLink(url);
@@ -360,6 +442,10 @@ export function notifyHostSize(heightPx: number): void {
 
 export function disposeStore(): void {
   replayController.dispose();
+  v2Bundle.value = null;
+  v2Loading.value = false;
+  v2Error.value = null;
+  approvingGateId.value = null;
   if (unsubscribeStream) {
     unsubscribeStream();
     unsubscribeStream = null;

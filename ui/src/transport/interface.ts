@@ -1,11 +1,21 @@
 import type {
+  ApproveStageGateResponse,
   ControlAction,
   ControlResponse,
   EventsResponse,
+  MemorySearchOptions,
   SwarmSnapshotResponse,
   SwarmSummary,
 } from '../types/api';
-import type { EventEnvelope, EventSeq, SwarmId } from '../types/domain';
+import type {
+  EventEnvelope,
+  EventSeq,
+  MemoryEntry,
+  ProviderQuota,
+  SkillCatalogEntry,
+  SwarmId,
+  SwarmV2Bundle,
+} from '../types/domain';
 import type { McpHostContext } from '../types/mcp-app';
 
 export type TransportSurface = 'web' | 'mcp-app';
@@ -40,6 +50,16 @@ export interface SwarmTransport {
     action: ControlAction,
     clientRequestId?: string,
   ): Promise<ControlResponse>;
+  getV2Bundle(swarmId: SwarmId): Promise<SwarmV2Bundle | null>;
+  approveStageGate(
+    swarmId: SwarmId,
+    gateId: string,
+    notes?: string,
+  ): Promise<ApproveStageGateResponse>;
+  searchMemory(query: string, opts?: MemorySearchOptions): Promise<MemoryEntry[]>;
+  searchSkills(query: string): Promise<SkillCatalogEntry[]>;
+  listQuotas(): Promise<ProviderQuota[]>;
+  getArtifactFileUrl?(artifactId: string): string;
   subscribe(swarmId: SwarmId, sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe;
   openExternalLink(url: string): Promise<void>;
   notifySizeChanged?(heightPx: number): void;

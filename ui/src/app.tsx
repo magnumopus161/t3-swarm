@@ -1,11 +1,13 @@
 import { Button } from './components/controls/Button';
 import { Badge } from './components/controls/Badge';
-import { LayoutDashboard, MessagesSquare, Users, Network, SunMoon } from 'lucide-preact';
+import { Factory, LayoutDashboard, MessagesSquare, Users, Network, SunMoon } from 'lucide-preact';
 import { useEffect, useRef } from 'preact/hooks';
 import {
   activeStats,
   activeSwarmId,
   activeTab,
+  approveStageGate,
+  approvingGateId,
   boardFilter,
   boardFollow,
   clearBoardFilter,
@@ -15,6 +17,7 @@ import {
   errorMessage,
   events,
   focusMemberOnGraph,
+  getArtifactFileUrl,
   highlightedPostSeq,
   isPlaying,
   jumpToBoard,
@@ -22,6 +25,7 @@ import {
   jumpToTaskOverview,
   lastReadPostBySwarm,
   latestEventSeq,
+  listQuotas,
   loading,
   markBoardReadUpTo,
   memberFilterGroup,
@@ -29,9 +33,12 @@ import {
   notifyHostSize,
   openExternalLink,
   playbackSpeed,
+  refreshV2Bundle,
   replayController,
   replaySeq,
   replayState,
+  searchMemory,
+  searchSkills,
   selectedEdgeId,
   selectedNodeName,
   selectedTaskId,
@@ -42,6 +49,9 @@ import {
   themePreference,
   unreadBoardCount,
   updateBoardFilter,
+  v2Bundle,
+  v2Error,
+  v2Loading,
   type ActiveTab,
 } from './state/store';
 import { GlobalHeader } from './components/Header/GlobalHeader';
@@ -49,10 +59,17 @@ import { OverviewTab } from './components/Overview/OverviewTab';
 import { BoardTab } from './components/Board/BoardTab';
 import { MembersTab } from './components/Members/MembersTab';
 import { GraphTab } from './components/Graph/GraphTab';
+import { FactoryTab } from './components/Factory/FactoryTab';
 import { BeeAvatar } from './components/Shared/BeeAvatar';
 import styles from './styles/app.module.css';
 
-const sectionIcons = { overview: LayoutDashboard, board: MessagesSquare, members: Users, graph: Network };
+const sectionIcons = {
+  overview: LayoutDashboard,
+  board: MessagesSquare,
+  members: Users,
+  graph: Network,
+  factory: Factory,
+};
 
 function readSection() {
   const section = new URLSearchParams(window.location.search).get('tab');
@@ -104,6 +121,12 @@ export function App() {
   const sid = activeSwarmId.value;
   const lastRead = sid ? (lastReadPostBySwarm.value[sid] ?? 0) : 0;
   const unread = unreadBoardCount.value;
+  const bundle = v2Bundle.value;
+  const factoryBadge =
+    (bundle?.critiques.filter((c) => c.status === 'open').length ?? 0) +
+    (bundle?.stage_gates.filter(
+      (g) => g.requires_human_approval && !g.approved_by_human && g.status !== 'passed' && g.status !== 'waived',
+    ).length ?? 0);
 
   const tabs: Array<{ key: ActiveTab; label: string; badge?: number; unread?: boolean }> = [
     { key: 'overview', label: 'Overview', badge: taskList.length || undefined },
@@ -115,6 +138,7 @@ export function App() {
     },
     { key: 'members', label: 'Members', badge: memberList.length || undefined },
     { key: 'graph', label: 'Graph' },
+    { key: 'factory', label: 'Factory', badge: factoryBadge || undefined },
   ];
 
   return (
@@ -245,6 +269,11 @@ export function App() {
             selectedTaskId={selectedTaskId.value}
             isReplayMode={isReplay}
             busy={controlBusy.value}
+            v2Bundle={bundle}
+            v2Error={v2Error.value}
+            approvingGateId={approvingGateId.value}
+            artifactUrlBuilder={getArtifactFileUrl}
+            onApproveStageGate={approveStageGate}
             onChangeViewMode={(m) => {
               taskViewMode.value = m;
             }}
@@ -290,6 +319,7 @@ export function App() {
             filterGroup={memberFilterGroup.value}
             isReplayMode={isReplay}
             busy={controlBusy.value}
+            memberTelemetry={bundle?.telemetry.by_member}
             onFilterGroupChange={(g) => {
               memberFilterGroup.value = g;
             }}
@@ -299,7 +329,7 @@ export function App() {
             onOpenThreadLink={openExternalLink}
             onControlAction={sendControlAction}
           />
-        ) : (
+        ) : tab === 'graph' ? (
           <GraphTab
             replayState={rs}
             events={events.value}
@@ -325,6 +355,17 @@ export function App() {
             onOpenBoard={jumpToBoard}
             onOpenTask={jumpToTaskOverview}
             onOpenThreadLink={openExternalLink}
+          />
+        ) : (
+          <FactoryTab
+            swarm={swarm}
+            bundle={bundle}
+            loading={v2Loading.value}
+            error={v2Error.value}
+            onRefresh={() => void refreshV2Bundle(swarm.swarm_id)}
+            onSearchMemory={searchMemory}
+            onSearchSkills={searchSkills}
+            onListQuotas={listQuotas}
           />
         )}
       </main>

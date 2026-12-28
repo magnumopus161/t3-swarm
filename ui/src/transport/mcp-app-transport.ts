@@ -1,11 +1,27 @@
 import type {
+  ApproveStageGateResponse,
   ControlAction,
   ControlResponse,
   EventsResponse,
+  MemorySearchOptions,
   SwarmSnapshotResponse,
   SwarmSummary,
 } from '../types/api';
-import type { BoardPost, EventEnvelope, EventSeq, Swarm, SwarmId, SwarmStats, Task, TaskDependency, Member } from '../types/domain';
+import type {
+  BoardPost,
+  EventEnvelope,
+  EventSeq,
+  Member,
+  MemoryEntry,
+  ProviderQuota,
+  SkillCatalogEntry,
+  Swarm,
+  SwarmId,
+  SwarmStats,
+  SwarmV2Bundle,
+  Task,
+  TaskDependency,
+} from '../types/domain';
 import type {
   JsonRpcMessage,
   JsonRpcNotification,
@@ -325,6 +341,73 @@ export class McpAppTransport implements SwarmTransport {
       return { ok: true, ...(payload as Record<string, unknown>) };
     }
     return { ok: true };
+  }
+
+  async getV2Bundle(swarmId: SwarmId): Promise<SwarmV2Bundle | null> {
+    try {
+      const payload = await this.callTool('swarm_v2_bundle', { swarm_id: swarmId });
+      if (payload && typeof payload === 'object' && 'telemetry' in payload) {
+        return payload as SwarmV2Bundle;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async approveStageGate(
+    _swarmId: SwarmId,
+    _gateId: string,
+    _notes?: string,
+  ): Promise<ApproveStageGateResponse> {
+    throw new Error('Human stage-gate approval must be completed from the Web Dashboard.');
+  }
+
+  async searchMemory(query: string, opts?: MemorySearchOptions): Promise<MemoryEntry[]> {
+    try {
+      const payload = await this.callTool('swarm_memory_search', {
+        query: query.trim(),
+        ...(opts?.repo_scope ? { repo_scope: opts.repo_scope } : {}),
+        ...(opts?.tier ? { tier: opts.tier } : {}),
+        ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),
+      });
+      if (Array.isArray(payload)) return payload as MemoryEntry[];
+      if (payload && typeof payload === 'object') {
+        const obj = payload as Record<string, unknown>;
+        if (Array.isArray(obj.memories)) return obj.memories as MemoryEntry[];
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  }
+
+  async searchSkills(query: string): Promise<SkillCatalogEntry[]> {
+    try {
+      const payload = await this.callTool('swarm_skill_search', { query: query.trim() });
+      if (Array.isArray(payload)) return payload as SkillCatalogEntry[];
+      if (payload && typeof payload === 'object') {
+        const obj = payload as Record<string, unknown>;
+        if (Array.isArray(obj.skills)) return obj.skills as SkillCatalogEntry[];
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  }
+
+  async listQuotas(): Promise<ProviderQuota[]> {
+    try {
+      const payload = await this.callTool('swarm_quota_list', {});
+      if (Array.isArray(payload)) return payload as ProviderQuota[];
+      if (payload && typeof payload === 'object') {
+        const obj = payload as Record<string, unknown>;
+        if (Array.isArray(obj.quotas)) return obj.quotas as ProviderQuota[];
+      }
+      return [];
+    } catch {
+      return [];
+    }
   }
 
   subscribe(swarmId: SwarmId, _sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe {

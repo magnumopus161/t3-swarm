@@ -1,6 +1,6 @@
 ---
 name: t3-swarm
-description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 29 MCP tools, 16 specialist profiles, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
+description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 30 MCP tools, 16 specialist profiles, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
 ---
 
 # `t3-swarm` v2.0 Agent Protocol (`/swarm` for T3 Code)
@@ -9,7 +9,7 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
 
 ---
 
-## 1. MCP Tool Contract (29 Tools Total)
+## 1. MCP Tool Contract (30 Tools Total)
 
 ### 1.1 Core v1 Tools (17)
 - **Lifecycle (5):** `swarm_init`, `swarm_update`, `swarm_get`, `swarm_list`, `swarm_control`
@@ -35,6 +35,9 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
 - **Stage-Gate Pipelines (2):**
   - `swarm_factory_init` - initialize a built-in preset (`software_factory`, `trading_quant`, `content_automation`, `math_research`) or custom stages.
   - `swarm_factory_gate` - update a stage gate status with optional evidence artifact and notes. **Server-enforced:** MCP calls always pass `human_approved: false`; agents can never self-approve gates where `requires_human_approval: true`.
+
+### 1.3 Resource-Aware Scheduling Tool (1)
+- **`swarm_resource_plan`** - probe live host CPU/RAM telemetry, classify system pressure (`low` | `normal` | `high` | `critical`), compute safe concurrency slots (`light_io`, `medium_dev`, `heavy_build`, `heavy_lto_release`, `max_total_agents`) and env caps (`CARGO_BUILD_JOBS`, `NODE_OPTIONS`, `RAYON_NUM_THREADS`), and pack DAG tasks (explicit `tasks` or auto-loaded open tasks from `swarm_id`) into CPU+RAM-bounded dispatch `waves` ordered by CPM criticality.
 
 ---
 
@@ -202,7 +205,7 @@ Initialize with `swarm_factory_init(swarm_id, template)`. Exact stage sequences:
 1. Call `orchestrator_capabilities` **once per thread** before the first `delegate_task`. Do not silently substitute unavailable providers/models; report and ask.
 2. Call `swarm_init` (setting `max_spawn_depth`, `max_active_members`, optional `cost_budget_usd` / `token_budget`, and `quota_policy`), register yourself (`swarm_add_member(name: "coordinator", role: "coordinator", workspace_mode: "shared")`), and call `swarm_factory_init` if using a pipeline.
 3. Hydrate prior context via `swarm_memory_search` and `swarm_skill_search` before authoring specs or tasks.
-4. Build the DAG (`swarm_task_create`, `swarm_task_dep`, `swarm_task_ready`), keeping `owned_paths` conflict-free. Spawn members in two phases: `swarm_add_member` (with `profile_id`) -> `delegate_task(mode: "async", isolation: workspace_mode)` -> `swarm_update_member` with `t3_thread_id` and `t3_task_id`.
+4. Build the DAG (`swarm_task_create`, `swarm_task_dep`, `swarm_task_ready`), keeping `owned_paths` conflict-free. Before dispatching parallel agents, call `swarm_resource_plan(swarm_id: ...)` to check host pressure, apply `recommended_env` (`CARGO_BUILD_JOBS`, `NODE_OPTIONS`, `RAYON_NUM_THREADS`), serialize `heavy_build` / exclusive `heavy_lto_release` waves, and backfill remaining headroom with `light_io` tasks (research, docs, reviews, critiques). Spawn members in two phases: `swarm_add_member` (with `profile_id`) -> `delegate_task(mode: "async", isolation: workspace_mode)` -> `swarm_update_member` with `t3_thread_id` and `t3_task_id`.
 5. Use `swarm_open_ui` + `preview_open` to open `http://127.0.0.1:<port>/swarm/<swarm_id>` when the user wants the live 5-tab dashboard (or `html_preview` + `html_render` with `/api/v1/swarms/:id/inline-html`).
 6. Wake handling (Mode A default when Mode B is off): do not poll `task_status`. On wakeup, call `swarm_board_read(since_seq: last_dispatched_seq)`, batch mentions per member into one `t3_thread_send`, skip `paused_quota`/`killed`, and save returned `t3_task_id`. Prioritize `kind: "user"` posts immediately.
 7. Monitor telemetry periodically via `swarm_telemetry`; trigger `swarm_checkpoint` + `freshContext: true` when context bloats or cache hit drops `< 40%`.

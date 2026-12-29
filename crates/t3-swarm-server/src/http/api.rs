@@ -9,7 +9,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use t3_swarm_core::{
     repo::{self, ControlRequest},
-    v2_repo, ArtifactKind, ControlAction, CoreError, MemoryTier, StageGateStatus, SwarmStatus,
+    resource_governor, v2_repo, ArtifactKind, ControlAction, CoreError, MemoryTier,
+    StageGateStatus, SwarmStatus,
 };
 
 const MAX_SCREENSHOT_BYTES: u64 = 32 * 1024 * 1024;
@@ -570,6 +571,18 @@ pub async fn list_quotas(State(state): State<AppState>) -> Response {
         )
             .into_response(),
         Err(e) => err_response(e),
+    }
+}
+
+pub async fn get_system_resources(State(state): State<AppState>) -> Response {
+    state.touch_activity();
+    match tokio::task::spawn_blocking(resource_governor::probe_host_resources_report).await {
+        Ok(report) => (StatusCode::OK, Json(report)).into_response(),
+        Err(e) => error_response_with_status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            format!("Failed to probe host resources: {e}"),
+        ),
     }
 }
 

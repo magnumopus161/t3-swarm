@@ -28,7 +28,7 @@ Universal multi-agent `/swarm` orchestrator and **Software Factory** plugin for 
 ## Highlights
 
 - **32 MCP tools** cover swarm state, the task DAG, the dashboard, Factory workflows, resource planning (`swarm_resource_plan`), and plan validation and persistence (`swarm_apply_plan`).
-- **43 built-in specialist profiles** include the Product Owner (`profile-product-owner`), Business Analyst (`profile-business-analyst`), and Brainstormer (`profile-brainstormer`). The [User Guide lists all profiles](./docs/USER_GUIDE.md#52-19-built-in-specialist-profiles).
+- **43 built-in specialist profiles** include the Product Owner (`profile-product-owner`), Business Analyst (`profile-business-analyst`), and Brainstormer (`profile-brainstormer`). The [User Guide lists all profiles](./docs/USER_GUIDE.md#52-43-built-in-specialist-profiles).
 - **Software Factory & 4 Multi-Domain Pipeline Presets** - built-in stage-gate workflows for `software_factory` (8 stages), `trading_quant` (7 stages), `content_automation` (7 stages), and `math_research` (6 stages), plus custom stages.
 - **DB-Enforced Human Approval Gates** - sensitive gates (`human_approval_gate` for live orders and public publishing) cannot be self-approved by agents (`swarm_factory_gate` hardcodes `human_approved: false`); only the CSRF-guarded dashboard endpoint `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` unlocks them.
 - **GitHub Next `pdd-kit` Proof-Driven Development** - workflows for `pdd-plan`, `pdd-prove` (Verus, Lean 4, TLA+, Pulse-C/C#), mutant killing, and `proof_report` Trust Trail artifacts (**Proven** / **Tested** / **Trusted Assumptions**) surfaced directly in the dashboard.

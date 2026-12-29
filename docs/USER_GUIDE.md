@@ -1,4 +1,4 @@
-# t3-swarm User Guide (v2.1)
+# t3-swarm User Guide (v2.2)
 
 Welcome to **t3-swarm**, a fast, single-binary Rust orchestrator that brings full multi-agent `/swarm` coordination, a **Software Factory** stage-gate pipeline, adversarial critiques, persistent FTS5 memory, token/cost telemetry, mathematical reliability verification, and universal multi-domain packs directly into **T3 Code** — with zero core modifications to T3 Code.
 
@@ -12,7 +12,7 @@ Welcome to **t3-swarm**, a fast, single-binary Rust orchestrator that brings ful
 4. [Visual Tour of the T3 Code Dashboard](#4-visual-tour-of-the-t3-code-dashboard)
 5. [Multi-Domain Playbooks & Universal Domain Packs (v2.1)](#5-multi-domain-playbooks--universal-domain-packs-v21)
 6. [Mathematical Reliability & Autonomous Token Optimization](#6-mathematical-reliability--autonomous-token-optimization)
-7. [Complete 29-Tool MCP Reference](#7-complete-29-tool-mcp-reference)
+7. [Complete 30-Tool MCP Reference](#7-complete-30-tool-mcp-reference)
 8. [CLI Cheat Sheet, Environment Variables & Troubleshooting](#8-cli-cheat-sheet-environment-variables--troubleshooting)
 
 ---
@@ -26,7 +26,7 @@ T3 Code Agent(s)
    |  stdio JSON-RPC (with automatic 401/404 session re-init)
    v
 t3-swarm mcp  --->  t3-swarm serve (127.0.0.1:4731)
-                       |-- Streamable HTTP MCP (/mcp, 29 tools)
+                       |-- Streamable HTTP MCP (/mcp, 30 tools)
                        |-- REST & WebSocket API (/api/v1/*, v1 + v2)
                        |-- Embedded 5-Tab Dashboard (/, /swarm/:id)
                        |-- SEP-1865 MCP App (/mcp-app.html) & Static Snapshot
@@ -117,7 +117,7 @@ Example healthy `t3-swarm doctor` output:
 }
 ```
 
-> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 29-tool MCP schema.
+> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 30-tool MCP schema.
 
 ---
 
@@ -203,6 +203,12 @@ The **Factory** tab centralizes operational telemetry: total USD cost, prompt ca
 
 ![Factory tab showing telemetry KPIs, cost and token budget bars, and per-member breakdown table](./images/05-factory-telemetry-budget.png)
 
+### Host Resources & Concurrency
+
+Open **Factory** to see the daemon host's CPU count, available RAM, pressure level, and recommended concurrency. Before dispatching tasks, call `swarm_resource_plan` with the swarm ID to obtain a plan for the open task DAG. Dispatch one wave at a time and apply the recommended `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS`, and `NODE_OPTIONS` to the corresponding worker commands. Request a fresh plan when host pressure changes. These values are scheduling recommendations that the coordinator applies.
+
+Inspect the same host snapshot with `t3-swarm doctor` or `GET /api/v1/system/resources`. The [scheduler specification](./spec/08-resource-aware-agent-scheduler.md) describes workload tiers and defaults.
+
 ### 4.6 Adversarial Debate, FTS5 Memory & Skills Catalog
 
 Scrolling down the **Factory** tab reveals:
@@ -269,7 +275,7 @@ All statistical and optimization engines live in pure Rust inside `crates/t3-swa
 
 ---
 
-## 7. Complete 29-Tool MCP Reference
+## 7. Complete 30-Tool MCP Reference
 
 | Category | Tools |
 | --- | --- |
@@ -279,6 +285,7 @@ All statistical and optimization engines live in pure Rust inside `crates/t3-swa
 | **Board, Control & UI (4)** | `swarm_post`, `swarm_board_read`, `swarm_control`, `swarm_open_ui` |
 | **Artifacts & Proof Reports (1)** | `swarm_artifact_add` |
 | **Telemetry & Budget (2)** | `swarm_usage_report`, `swarm_telemetry` |
+| **Host Resources (1)** | `swarm_resource_plan` |
 | **Adversarial Critique (1)** | `swarm_critique` |
 | **Compact Checkpoints (1)** | `swarm_checkpoint` |
 | **Persistent FTS5 Memory (2)** | `swarm_memory_put`, `swarm_memory_search` |
@@ -321,7 +328,7 @@ All statistical and optimization engines live in pure Rust inside `crates/t3-swa
 ### Troubleshooting
 
 - **Browser shows stale UI after an upgrade:** Press **Ctrl+F5** (or hard-reload the Preview pane) to clear cached `/assets/index-*.js` bundles.
-- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 29-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
+- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 30-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
 - **Upgrading on Windows fails with "file in use":** Run `t3-swarm stop`, rename `t3-swarm.exe` to `t3-swarm.exe.old-<timestamp>`, copy the new binary, then run `t3-swarm doctor`. (`scripts/install.ps1` does this automatically.)
 - **Screenshot artifact returns 403:** Only artifacts registered with `kind: "screenshot"` and extensions `.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`, or `.gif` on local disk are served by `/api/v1/artifacts/{id}/file`.
 - **Human approval button fails with 403:** Ensure the request originates from loopback and carries header `X-T3-Swarm-Human: 1`. Agents calling `swarm_factory_gate` can never approve human-only gates.

@@ -3,13 +3,19 @@
 [![CI](https://github.com/magnumopus161/t3-swarm/actions/workflows/ci.yml/badge.svg)](https://github.com/magnumopus161/t3-swarm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Rust Edition](https://img.shields.io/badge/Rust-2024%20Edition-orange.svg)](https://www.rust-lang.org/)
-[![Release](https://img.shields.io/badge/version-v2.1-emerald.svg)](https://github.com/magnumopus161/t3-swarm)
+[![Release](https://img.shields.io/badge/version-v2.2-emerald.svg)](https://github.com/magnumopus161/t3-swarm)
 
 Universal multi-agent `/swarm` orchestrator and **Software Factory** plugin for **T3 Code**, built as a single fast, self-contained **Rust binary** with an embedded dashboard UI (`Preact` + `TypeScript` + `React Flow` + `Inter`), **SQLite WAL + FTS5** durable state, **MCP Server (`rmcp`)**, **SEP-1865 MCP App (`ui://`)**, and zero core coupling to T3 Code.
 
 > **New here?** Start with the illustrated [**User Guide**](./docs/USER_GUIDE.md) — complete setup, T3 Code walkthrough, screenshots of all 5 dashboard tabs, multi-domain playbooks, and troubleshooting.
 
 ![t3-swarm v2.1 Overview Dashboard in T3 Code](./docs/images/01-overview-factory-gates.png)
+
+## What's New in v2.2
+
+- **Resource-aware scheduling** uses host CPU and available memory to recommend worker concurrency and group ready tasks into waves. Coordinators call `swarm_resource_plan` before dispatching parallel agents and apply its environment recommendations when launching builds.
+- **Host Resources & Concurrency** in Factory shows the host snapshot, pressure, and recommended worker slots. See the [scheduler specification](./docs/spec/08-resource-aware-agent-scheduler.md).
+- **Dashboard polish** improves readable status colors, responsive stage gates, and navigation in narrow panels.
 
 ## What's New in v2.1
 
@@ -40,7 +46,7 @@ T3 Code Agent(s)
    |  stdio (JSON-RPC)
    v
 t3-swarm mcp  --(auto-spawn & bearer token reload)-->  t3-swarm serve (127.0.0.1:4731)
-                                                          |-- Streamable HTTP MCP (/mcp, 29 tools)
+                                                          |-- Streamable HTTP MCP (/mcp, 30 tools)
                                                           |-- REST & WS API (/api/v1/*, v1 + v2)
                                                           |-- Embedded 5-Tab UI (/, /swarm/:id)
                                                           |-- Static Snapshot (/inline-html)
@@ -51,7 +57,7 @@ t3-swarm mcp  --(auto-spawn & bearer token reload)-->  t3-swarm serve (127.0.0.1
 
 - **Workspace crates:**
   - `crates/t3-swarm-core`: SQLite WAL + FTS5 schema (`0001_init.sql`, `0002_v2_factory.sql`), 16 built-in profiles, pricing table, skill harvester, transcript sync, IDs, state machines, `@mention` parser, DAG cycle detector, bounce guard, and recursive spawn guardrails.
-  - `crates/t3-swarm-server`: `rmcp` MCP server (29 tools) & resources, `axum` REST/WS server (v1 + v2 routes, safe screenshot streaming, CSRF-guarded human gate approval), loopback security, `@monitor` watchdog, Auto-Mode-B Wake Bridge, `rust-embed` assets.
+  - `crates/t3-swarm-server`: `rmcp` MCP server (30 tools) & resources, `axum` REST/WS server (v1 + v2 routes, safe screenshot streaming, CSRF-guarded human gate approval), loopback security, `@monitor` watchdog, Auto-Mode-B Wake Bridge, `rust-embed` assets.
   - `crates/t3-swarm-cli`: `t3-swarm` binary (`mcp`, `serve`, `status`, `open`, `stop`, `install-skill`, `harvest-skills`, `sync-usage`, `skill-import`, `doctor`).
 - **Frontend:** `ui/` (`Vite` + `Preact` + `TypeScript` + `@xyflow/react` + `lucide-preact` + embedded `Inter` Variable font).
 - **Agent protocol skill:** [skill/SKILL.md](./skill/SKILL.md) (`name: t3-swarm`).

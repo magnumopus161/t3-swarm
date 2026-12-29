@@ -306,7 +306,7 @@ impl ArmPosterior {
                 let w_prior = obs_variance / denom;
                 let w_obs = *variance / denom;
                 *mean = w_prior * *mean + w_obs * observed;
-                *variance = w_prior * *variance;
+                *variance *= w_prior;
                 Ok(())
             }
             Self::Beta { .. } => Err(OptimizerError::InvalidParameter {
@@ -1055,10 +1055,10 @@ fn find_cycle(
     let mut pos_in_stack = vec![None; tasks.len()];
 
     for &start in sorted_indices {
-        if state[start] == 0 {
-            if let Some(cycle) = dfs_cycle(start, tasks, succs, &mut state, &mut stack, &mut pos_in_stack) {
-                return cycle;
-            }
+        if state[start] == 0
+            && let Some(cycle) = dfs_cycle(start, tasks, succs, &mut state, &mut stack, &mut pos_in_stack)
+        {
+            return cycle;
         }
     }
     Vec::new()
@@ -1086,10 +1086,10 @@ fn dfs_cycle(
             cycle.push(tasks[v].task_id.clone());
             return Some(cycle);
         }
-        if state[v] == 0 {
-            if let Some(cycle) = dfs_cycle(v, tasks, succs, state, stack, pos_in_stack) {
-                return Some(cycle);
-            }
+        if state[v] == 0
+            && let Some(cycle) = dfs_cycle(v, tasks, succs, state, stack, pos_in_stack)
+        {
+            return Some(cycle);
         }
     }
 
@@ -1099,6 +1099,7 @@ fn dfs_cycle(
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extract_critical_path_dfs(
     u: usize,
     ef: &[f64],

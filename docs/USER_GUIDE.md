@@ -1,0 +1,328 @@
+# t3-swarm User Guide (v2.1)
+
+Welcome to **t3-swarm**, a fast, single-binary Rust orchestrator that brings full multi-agent `/swarm` coordination, a **Software Factory** stage-gate pipeline, adversarial critiques, persistent FTS5 memory, token/cost telemetry, mathematical reliability verification, and universal multi-domain packs directly into **T3 Code** — with zero core modifications to T3 Code.
+
+---
+
+## Table of Contents
+
+1. [Architecture & Zero-Coupling T3 Code Integration](#1-architecture--zero-coupling-t3-code-integration)
+2. [Installation & Setup in T3 Code](#2-installation--setup-in-t3-code)
+3. [Quickstart: Running Your First Swarm in T3 Code](#3-quickstart-running-your-first-swarm-in-t3-code)
+4. [Visual Tour of the T3 Code Dashboard](#4-visual-tour-of-the-t3-code-dashboard)
+5. [Multi-Domain Playbooks & Universal Domain Packs (v2.1)](#5-multi-domain-playbooks--universal-domain-packs-v21)
+6. [Mathematical Reliability & Autonomous Token Optimization](#6-mathematical-reliability--autonomous-token-optimization)
+7. [Complete 29-Tool MCP Reference](#7-complete-29-tool-mcp-reference)
+8. [CLI Cheat Sheet, Environment Variables & Troubleshooting](#8-cli-cheat-sheet-environment-variables--troubleshooting)
+
+---
+
+## 1. Architecture & Zero-Coupling T3 Code Integration
+
+`t3-swarm` runs as a lightweight loopback daemon plus a thin `stdio` MCP proxy. T3 Code launches `t3-swarm mcp` on demand; the proxy automatically starts the daemon if absent, authenticates using a rotating per-start CSPRNG bearer token stored in `daemon.json`, and forwards JSON-RPC requests over Streamable HTTP.
+
+```text
+T3 Code Agent(s)
+   |  stdio JSON-RPC (with automatic 401/404 session re-init)
+   v
+t3-swarm mcp  --->  t3-swarm serve (127.0.0.1:4731)
+                       |-- Streamable HTTP MCP (/mcp, 29 tools)
+                       |-- REST & WebSocket API (/api/v1/*, v1 + v2)
+                       |-- Embedded 5-Tab Dashboard (/, /swarm/:id)
+                       |-- SEP-1865 MCP App (/mcp-app.html) & Static Snapshot
+                       |-- @monitor Watchdog + >=90% / >=100% Budget Alerts
+                       |-- Auto-Mode-B Wake Bridge (T3_ACP_MCP_*)
+                       +-- SQLite WAL + FTS5 (swarm.db, schema v3)
+```
+
+### Key Runtime Guarantees
+
+- **Zero Core Coupling:** Works with any T3 Code installation via standard MCP registration and the `SKILL.md` agent protocol.
+- **Resilient Long-Lived MCP Proxy:** If the daemon restarts mid-session, `t3-swarm mcp` detects HTTP `401` (rotated bearer token), HTTP `404` (lost in-memory session ID), or transport errors, reloads `daemon.json`, replays cached `initialize` + `notifications/initialized`, and retries the caller's request seamlessly.
+- **Loopback Security:** Anti-DNS-rebinding `Host` guard across all endpoints; `.route_layer` bearer-token enforcement strictly on `/mcp` and `/_internal/shutdown` (so unknown public paths cleanly return `404 Not Found`); `Origin`/`Sec-Fetch-Site` CSRF checks on mutating dashboard endpoints; explicit `X-T3-Swarm-Human: 1` header required for human approval gates.
+- **Auto-Mode-B Wake Bridge:** Automatically activates Mode B (push wakeups) whenever `T3_SWARM_WAKE_MODE` is unset or `auto` and `T3_SWARM_WAKE_RPC_URL`, `T3_ACP_MCP_CALL`, or `T3_ACP_MCP_NODE` is present. Set `T3_SWARM_WAKE_MODE=coordinator` to force Coordinator-driven Mode A.
+- **Embedded Assets & Bee Favicon:** All dashboard assets (Preact, TypeScript, React Flow, Lucide Icons, offline Inter Variable font including Latin + Vietnamese subsets, and pixel-bee SVG `/favicon.ico`) are compiled directly into the Rust binary via `rust-embed`.
+
+---
+
+## 2. Installation & Setup in T3 Code
+
+### 2.1 Install the Binary & Agent Skill
+
+**Windows (PowerShell):**
+
+```powershell
+.\scripts\install.ps1
+```
+
+**macOS / Linux:**
+
+```sh
+./scripts/install.sh
+```
+
+The installer:
+1. Places `t3-swarm` / `t3-swarm.exe` in your platform local data directory (`%LOCALAPPDATA%\t3-swarm\bin\` on Windows, `${XDG_DATA_HOME:-$HOME/.local/share}/t3-swarm/bin/` on macOS/Linux).
+2. On Windows, safely renames any running locked binary (`t3-swarm.exe.old-<timestamp>`) before copying the replacement.
+3. Runs `t3-swarm install-skill` to copy the embedded v2.0 `SKILL.md` into Claude, Codex, and Agents skill directories.
+
+### 2.2 Register with T3 Code
+
+Register the MCP server inside T3 Code using `t3_mcp_server_update` (do not edit `settings.json` directly):
+
+- **Name:** `t3-swarm`
+- **Command:** installed path to `t3-swarm` or `t3-swarm.exe`
+- **Args:** `["mcp"]`
+- **Env:** `{}` (optional overrides listed in [Section 8](#8-cli-cheat-sheet-environment-variables--troubleshooting))
+
+### 2.3 Seed Local Skills & Run Diagnostics
+
+From the root of any project you want agents to understand:
+
+```sh
+# Refresh embedded SKILL.md across Claude, Codex, and Agents directories
+t3-swarm install-skill --force
+
+# Scan repo manifests, recent git-fix lessons, and local SKILL.md files into FTS5 memory & catalog
+t3-swarm harvest-skills .
+
+# Verify daemon health, WAL mode, effective wake mode, proof backends, and skills
+t3-swarm doctor
+```
+
+Example healthy `t3-swarm doctor` output:
+
+```json
+{
+  "daemon_running": true,
+  "daemon_port": 4731,
+  "db_wal_mode": "wal",
+  "wake_mode": "auto",
+  "wake_effective_mode": "mode_b",
+  "acp_mcp_call_set": true,
+  "acp_mcp_node_set": true,
+  "pdd_and_math_backends": {
+    "python": true,
+    "pdd": false,
+    "verus": false,
+    "lean": false,
+    "tlc": false,
+    "ast-grep": false
+  },
+  "skills": [
+    { "provider": "claude", "installed": true, "up_to_date": true },
+    { "provider": "codex", "installed": true, "up_to_date": true },
+    { "provider": "agents", "installed": true, "up_to_date": true }
+  ]
+}
+```
+
+> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 29-tool MCP schema.
+
+---
+
+## 3. Quickstart: Running Your First Swarm in T3 Code
+
+### 3.1 Copy-Paste Prompt Examples
+
+**Software Factory (Code + Review + Proof Trail):**
+
+> Start a `t3-swarm` using the `software_factory` preset to implement rate limiting across the API crate. Recruit `architect`, `backend-rust`, `critic`, and `prover`, run parallel workers with disjoint file ownership, require evidence-backed adversarial critiques, track token/cache telemetry, and keep the dashboard open.
+
+**Quant / Financial Research (with Mandatory Human Approval Gate):**
+
+> Run a `t3-swarm` with the `trading_quant` preset to analyze historical momentum signals on our CSV dataset, run a risk/drawdown audit, and stop at `human_approval_gate` before any external order action.
+
+**Content Automation:**
+
+> Run a `t3-swarm` with the `content_automation` preset to research trending topics, draft a release post, fact-check all claims with citations, and wait for human approval in the Factory dashboard before publishing.
+
+**Mathematics & Formal Research:**
+
+> Run a `t3-swarm` with the `math_research` preset to formalize the conjecture, dispatch two independent solvers plus a counterexample-hunting Python script, and summarize proof assumptions in a `proof_report` artifact.
+
+### 3.2 Coordinator Lifecycle Inside T3 Code
+
+1. **Bootstrap:** Call `swarm_init` (title, goal, repo, branch, `cost_budget_usd`, `token_budget`), then `swarm_factory_init` (built-in preset or custom stage specs).
+2. **Load Context:** Query `swarm_memory_search` (reuse lessons from prior swarms) and `swarm_skill_search` (match built-in specialist profiles and harvested repo skills).
+3. **Recruit & Plan DAG:** Spawn specialists with `swarm_add_member` (`profile_id`, `parent_member`, `can_spawn_helpers`, `workspace_mode`), create tasks with `swarm_task_create`, and wire dependencies with `swarm_task_dep`.
+4. **Dispatch Parallel Workers in T3 Code:**
+   - Call `orchestrator_capabilities` once per thread before the first `delegate_task`.
+   - Use `delegate_task` with `isolation: "worktree"` for concurrent code edits on disjoint files.
+   - Use **`t3_thread_transfer`** (`fork` / `merge_back`) to clone a warm prompt-cached coordinator context into a new worker thread.
+   - Use **`t3_thread_configure`** for live model hot-switching when a member needs a stronger model or hits quota limits.
+5. **Collaborate, Debate & Track:**
+   - Post updates on the Shared Board (`swarm_post`).
+   - Run evidence-backed peer challenges via `swarm_critique` (`critique` -> `rebuttal` -> `ruling`, each requiring a non-empty `evidence_ref` such as `file:line`, test output, or commit SHA).
+   - Record per-turn token/cache usage (`swarm_usage_report`) or import local transcripts afterward (`t3-swarm sync-usage`).
+   - Save compact checkpoints (`swarm_checkpoint`) before context compaction (`freshContext: true`).
+6. **Quota Failover & Zero-Polling Resume:**
+   - Call `swarm_quota_route` to mark exhausted models and automatically pick the next healthy fallback.
+   - When all candidates are exhausted, `swarm_quota_route` emits a ready-to-pass `schedule_task` payload to wake the swarm after the reset timestamp — no polling loops needed.
+7. **Stage Gates & Human Approval:**
+   - Agents advance automated gates with `swarm_factory_gate` (which always enforces `human_approved: false` on the server).
+   - Gates marked `requires_human_approval: true` stay locked until you click **Approve Gate** in the dashboard.
+8. **Distill & Finish:** Store verified decisions and bug-fix lessons with `swarm_memory_put`, attach `proof_report` or `screenshot` artifacts with `swarm_artifact_add`, and share the live dashboard link (`swarm_open_ui`).
+
+---
+
+## 4. Visual Tour of the T3 Code Dashboard
+
+All screenshots below were captured live inside **T3 Code's Preview panel** (`1280x800`) against the self-hosted `t3-swarm` v2.1 dogfooding swarm (`swm_0sun61mttwn7`).
+
+### 4.1 Overview, PDD Proof Report & Stage Gates
+
+The **Overview** tab opens with the obsidian-and-bee header (swarm switcher, `Live` WebSocket indicator, member state counters, and `Close` control), task progress bar, bounce-budget guard, **PDD Proof Report Trust Trail** (`Proven` / `Tested` / `Trusted`), **Stage Gates** strip, and switchable task views (**Checklist**, **Kanban**, **Dependency DAG**).
+
+- Whenever a swarm registers `screenshot` artifacts, a **Visual Screenshot Timeline** strip appears above the task list with Prev/Next navigation and an Escape-dismissible zoom modal.
+- Pending gates with `requires_human_approval: true` render an inline **Approve Gate** button backed by `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` (requiring both CSRF validation and `X-T3-Swarm-Human: 1`).
+
+![Overview tab showing task progress, PDD Proof Report Trust Trail, Stage Gates, and task checklist](./images/01-overview-factory-gates.png)
+
+### 4.2 Interactive Bee Graph & Deterministic Event Replay
+
+The **Graph** tab uses **React Flow** to visualize directed `@mention` edges (edge width scales with mention count), role-colored pixel-bee avatars (the Coordinator wears a crown), and a full **Deterministic Replay Scrubber** over the 17 canonical lifecycle event types (`1x` / `2x` / `5x`, step back/forward, `Fit`, `Reset`, `Hide inactive`, `Expand @all`).
+
+![Graph tab showing React Flow bee topology and deterministic event replay timeline](./images/02-graph-bee-topology.png)
+
+### 4.3 Shared Board & User Steer Composer
+
+The **Board** tab is the append-only audit log of briefs, updates, reviews, verdicts, alerts, and user steers. Filter by sender (`From`), recipient (`To`), message `Kind`, linked `Task`, or full-text search. Use the bottom composer to post a live steer directly to `@coordinator`, `@all`, or any specialist (`Ctrl+Enter` to send).
+
+![Board tab showing filtered adversarial critique, rebuttal, ruling, and verdict messages](./images/03-board-adversarial-critiques.png)
+
+### 4.4 Members, Specialist Profiles & Per-Member Telemetry
+
+The **Members** tab groups agents by live state (`Coordinator`, `Active`, `Waiting (0-token)`, `Paused (Quota)`, `Retired (Killed)`), showing each member's assigned specialist profile (`profile-architect`, `profile-backend-rust`, `profile-critic`, `profile-prover`, `profile-optimizer`), spawn depth (`d1`, `d2`), token/USD/cache-hit pill (highlighting `<40%` cache hit rates in warning amber), read cursor, and quick actions (**Graph**, **Switch Model**, **Kill**).
+
+![Members tab showing specialist profile badges, 0-token waiting states, and telemetry pills](./images/04-members-profiles-telemetry.png)
+
+### 4.5 Factory Control: Telemetry, Budgets & Prompt Cache
+
+The **Factory** tab centralizes operational telemetry: total USD cost, prompt cache hit rate, input/output/cache-read token totals, cost and token budget progress bars (watchdog alerts fire at `>=90%` and `>=100%`), a per-member breakdown table, and automatic optimization hints. The tab badge only lights up for genuinely open root critiques or pending human-approval gates.
+
+![Factory tab showing telemetry KPIs, cost and token budget bars, and per-member breakdown table](./images/05-factory-telemetry-budget.png)
+
+### 4.6 Adversarial Debate, FTS5 Memory & Skills Catalog
+
+Scrolling down the **Factory** tab reveals:
+- **Debate & Critiques:** threaded `critique` / `rebuttal` / `ruling` cards with severity, round number, status, and clickable-looking `evidence_ref` chips. Resolving a thread via `ruling` closes both the root critique and any child rebuttals in the same swarm (`0 open / 6 total` below).
+- **Persistent Memory (FTS5):** live BM25 full-text search filtered by tier (`semantic`, `episodic`, `lesson`, `decision`), confidence score, tags, and hit count.
+- **Skills Catalog:** searchable catalog of all 16 built-in specialist profiles plus harvested repository and local `SKILL.md` skills (68 indexed in the live capture below).
+- **Quotas & Failover:** provider/model availability cards, reset timestamps, cooldown timers, and configured fallback routes.
+
+![Factory tab scrolled view showing resolved debate thread, FTS5 persistent memory, and 68-entry skills catalog](./images/06-factory-debates-memory-skills.png)
+
+---
+
+## 5. Multi-Domain Playbooks & Universal Domain Packs (v2.1)
+
+### 5.1 Built-in Pipeline Presets (`swarm_factory_init`)
+
+| Preset | Stages | Human-Approval Gate |
+| --- | --- | --- |
+| `software_factory` | `intake` -> `spec` -> `design_review` -> `implement` -> `verify` -> `pdd_prove` -> `merge` -> `release` | Optional (via custom stages) |
+| `trading_quant` | `market_data` -> `thesis_analysis` -> `risk_audit` -> `backtest_sim` -> `human_approval_gate` -> `execute_order` -> `post_trade_journal` | **Yes** (`human_approval_gate`) |
+| `content_automation` | `topic_research` -> `outline_brief` -> `draft_copy` -> `fact_check_critic` -> `media_visual` -> `human_approval_gate` -> `schedule_publish` | **Yes** (`human_approval_gate`) |
+| `math_research` | `problem_formalize` -> `parallel_solvers` -> `counterexample_hunt` -> `formal_proof` -> `independent_verify` -> `final_writeup` | Optional |
+
+### 5.2 16 Built-in Specialist Profiles
+
+Seeded idempotently on daemon startup:
+
+- **Engineering & Delivery:** `profile-architect`, `profile-backend-rust`, `profile-frontend-ui`, `profile-db-perf`, `profile-sec-auditor`, `profile-qa-e2e`, `profile-devops-ci`
+- **Review, Proof & Efficiency:** `profile-critic`, `profile-judge`, `profile-optimizer`, `profile-prover` (GitHub Next `pdd-kit` Trust Trail: Proven / Tested / Trusted Assumptions)
+- **Non-Coding Domains:** `profile-quant-analyst`, `profile-risk-officer`, `profile-content-strategist`, `profile-fact-checker`, `profile-math-researcher`
+
+### 5.3 Universal Domain Packs (`domain_packs.rs`) & Risk-Tier 0/1/2
+
+In v2.1, `t3-swarm-core` ships a declarative 5-block **`DomainPack`** schema (`artifacts`, `roles`, `stages`, `verifier_tier`, `mcp_bindings`) with zero-dependency JSON and TOML round-tripping:
+
+- **10 Starter Domain Packs:** Software Engineering, Quant/Finance, Growth/SEO/Content, Math/Science, Data/ML, Legal/Compliance, Security/Red-Team, Product/Design, Operations/Business, and Academic Research.
+- **On-the-Fly Domain & Verifier Synthesizer:** When a task brief does not match any existing pack above threshold, the synthesizer deterministically generates a valid `DomainPack` (roles, stages, verification rubric, and verifier command template).
+- **Universal Risk-Tier Classification:**
+  - **Tier 0 (Read-Only / Sandbox):** fully autonomous (research, analysis, simulations, drafts).
+  - **Tier 1 (Reversible Write):** requires automated verifier or Wald-SPRT `Accept` (branch commits, tests, staging docs).
+  - **Tier 2 (Irreversible / External Side-Effect):** strictly enforces non-abstaining Conformal confidence **plus** `requires_human_approval: true` (live trading orders, public publishing, external emails, production deploys, legal/medical actions).
+
+---
+
+## 6. Mathematical Reliability & Autonomous Token Optimization
+
+All statistical and optimization engines live in pure Rust inside `crates/t3-swarm-core` with zero heavy BLAS/ML dependencies (see [docs/spec/06-mathematical-reliability-engine.md](./spec/06-mathematical-reliability-engine.md) and [docs/spec/07-v2.1-autonomous-optimizer-and-universal-domains.md](./spec/07-v2.1-autonomous-optimizer-and-universal-domains.md)):
+
+- **`reliability.rs` (Schema v3: `agent_calibration`, `blind_votes`, `reliability_evals`):**
+  - **Blind Commit-Reveal:** SHA-256 hash commitments prevent peer conformity shift before votes are revealed.
+  - **Beta-Binomial Dawid-Skene + MAP-EM:** learns each agent's sensitivity and specificity rather than trusting raw majority votes.
+  - **Kish `n_eff` & Same-Family Discount (`1/sqrt(m)`):** corrects for correlated LLM judges from the same model family.
+  - **Cost-Aware Wald-SPRT Governor:** stops debate/review as soon as discounted log-likelihood ratio crosses asymmetric false-positive/false-negative boundaries (`Accept` / `Reject` / `Continue`).
+  - **Split-Conformal Abstention & Error Attribution:** guarantees finite-sample coverage and flags uncertain decisions for escalation/human review.
+  - **Absorbing DTMC Solver `(I - Q)^(-1)`:** exact fundamental matrix calculation for retry-loop completion vs budget-exhaustion probability.
+- **`optimizer.rs` (Token & Coordination Efficiency):**
+  - **BwK Dual Shadow-Price Router (`lambda`) + Thompson Sampling + VoI Escalation:** dynamically balances quality minus `lambda * cost` as remaining budget tightens.
+  - **Zero-LLM Submodular Lazy-Greedy Context Compactor (CELF):** selects the highest-relevance, lowest-redundancy memory/board subset under a strict token budget with `(1 - 1/e)` optimality.
+  - **DAG Critical-Path Method (CPM) Scheduler:** identifies zero-slack bottleneck tasks (`slack == 0`) so strong models focus on the critical path.
+  - **AgentPrune Sparse Filter & DyLAN Importance Pruning:** trims irrelevant cross-agent chatter and identifies low-contribution nodes.
+- **`workflow_evolver.rs` (Self-Evolving Workflows):**
+  - **AFlow-lite MCTS / UCB1 Archive & Pareto Frontier:** evolves workflow mutations while tracking pass rate, token cost, and latency.
+  - **Proper Scoring Rules (Brier & Log Score) + Peer Prediction:** rewards calibrated probability forecasts and feeds soft conjugate updates back into `agent_calibration`.
+
+---
+
+## 7. Complete 29-Tool MCP Reference
+
+| Category | Tools |
+| --- | --- |
+| **Lifecycle & Discovery (5)** | `swarm_init`, `swarm_list`, `swarm_get`, `swarm_status`, `swarm_update` |
+| **Members & Recursive Spawn (3)** | `swarm_add_member`, `swarm_update_member`, `swarm_kill_member` |
+| **Task DAG (5)** | `swarm_task_create`, `swarm_task_list`, `swarm_task_ready`, `swarm_task_update`, `swarm_task_dep` |
+| **Board, Control & UI (4)** | `swarm_post`, `swarm_board_read`, `swarm_control`, `swarm_open_ui` |
+| **Artifacts & Proof Reports (1)** | `swarm_artifact_add` |
+| **Telemetry & Budget (2)** | `swarm_usage_report`, `swarm_telemetry` |
+| **Adversarial Critique (1)** | `swarm_critique` |
+| **Compact Checkpoints (1)** | `swarm_checkpoint` |
+| **Persistent FTS5 Memory (2)** | `swarm_memory_put`, `swarm_memory_search` |
+| **Skills & Specialist Profiles (2)** | `swarm_skill_search`, `swarm_skill_upsert` |
+| **Quota Failover (1)** | `swarm_quota_route` |
+| **Factory Stage Gates (2)** | `swarm_factory_init`, `swarm_factory_gate` *(always passes `human_approved: false`)* |
+
+> For full JSON schemas, parameters, and REST equivalents, see [docs/spec/02-mcp-tools-and-api.md](./spec/02-mcp-tools-and-api.md) and [docs/spec/05-v2-software-factory-and-pdd.md](./spec/05-v2-software-factory-and-pdd.md).
+
+---
+
+## 8. CLI Cheat Sheet, Environment Variables & Troubleshooting
+
+### CLI Commands
+
+| Command | Purpose |
+| --- | --- |
+| `t3-swarm mcp` | Thin `stdio` <-> Streamable HTTP proxy (auto-starts daemon; recovers on 401/404) |
+| `t3-swarm serve [--daemon] [--port <n>] [--no-idle-exit]` | Run the loopback HTTP/WS/MCP daemon |
+| `t3-swarm status` | Print daemon running status, PID, port, and data directory |
+| `t3-swarm open [swarm_id] [--print-only]` | Ensure daemon is running and open or print dashboard URL |
+| `t3-swarm stop` | Gracefully shut down the running daemon |
+| `t3-swarm install-skill [--dir <path>] [--force]` | Install embedded `SKILL.md` to Claude, Codex, and Agents directories |
+| `t3-swarm harvest-skills [path] [--dry-run]` | Index repo manifests, recent git-fix lessons, and local `SKILL.md` files |
+| `t3-swarm sync-usage [--swarm <id>] [--member <name>] [--path <p>] [--dry-run]` | Import Claude/Codex/Antigravity JSONL transcript usage idempotently |
+| `t3-swarm skill-import <path> [--domain <d>] [--tags <csv>]` | Import a single `SKILL.md` or directory of skills into `skills_catalog` |
+| `t3-swarm doctor` | Emit structured JSON diagnostics (WAL mode, wake mode, proof backends, skills) |
+
+### Environment Variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `T3_SWARM_HOME` | Local data dir + `/t3-swarm` | Stores `swarm.db`, `daemon.json`, and `daemon.lock` |
+| `T3_SWARM_PORT` | `4731` | Preferred loopback port (falls back to ephemeral port if busy) |
+| `T3_SWARM_IDLE_TIMEOUT_SECS` | `1800` (`--daemon`) | Auto-exit idle timeout in seconds (`0` disables) |
+| `T3_SWARM_WAKE_MODE` | `auto` | `auto` activates Mode B when RPC/ACP env vars exist; `coordinator` forces Mode A |
+| `T3_SWARM_WAKE_RPC_URL` | *(unset)* | Optional loopback JSON-RPC wake endpoint (`127.0.0.1`, `localhost`, `::1` only) |
+| `T3_SWARM_WAKE_RPC_TOKEN` | *(unset)* | Optional bearer token for `T3_SWARM_WAKE_RPC_URL` |
+
+### Troubleshooting
+
+- **Browser shows stale UI after an upgrade:** Press **Ctrl+F5** (or hard-reload the Preview pane) to clear cached `/assets/index-*.js` bundles.
+- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 29-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
+- **Upgrading on Windows fails with "file in use":** Run `t3-swarm stop`, rename `t3-swarm.exe` to `t3-swarm.exe.old-<timestamp>`, copy the new binary, then run `t3-swarm doctor`. (`scripts/install.ps1` does this automatically.)
+- **Screenshot artifact returns 403:** Only artifacts registered with `kind: "screenshot"` and extensions `.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`, or `.gif` on local disk are served by `/api/v1/artifacts/{id}/file`.
+- **Human approval button fails with 403:** Ensure the request originates from loopback and carries header `X-T3-Swarm-Human: 1`. Agents calling `swarm_factory_gate` can never approve human-only gates.
+- **Missing proof backends (`pdd`, `verus`, `lean`, `tlc`, `ast-grep`):** These are optional external tools reported by `t3-swarm doctor`. Without them, `t3-swarm` continues to operate normally using unit/integration tests and the pure-Rust reliability engine.

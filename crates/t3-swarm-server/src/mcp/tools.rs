@@ -597,17 +597,17 @@ impl SwarmMcpServer {
         match repo::apply_control(&self.state.db, &req) {
             Ok(out) => {
                 self.state.publish_events(&out.events);
-                if is_user_post && !out.idempotent_replay {
-                    if let Ok(post_res) =
+                if is_user_post
+                    && !out.idempotent_replay
+                    && let Ok(post_res) =
                         serde_json::from_value::<PostBoardResult>(out.data.clone())
-                    {
-                        self.state.wake_dispatcher.enqueue_from_post(
-                            &self.state.db,
-                            Some(&self.state.event_hub),
-                            &post_res.post,
-                            &post_res.wake_targets,
-                        );
-                    }
+                {
+                    self.state.wake_dispatcher.enqueue_from_post(
+                        &self.state.db,
+                        Some(&self.state.event_hub),
+                        &post_res.post,
+                        &post_res.wake_targets,
+                    );
                 }
                 ok_result(
                     format!("Applied control action to `{}` ({} events emitted).", p.swarm_id, out.events.len()),

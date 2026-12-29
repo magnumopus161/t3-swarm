@@ -452,7 +452,7 @@ export function FactoryTab({
             <span>Debate &amp; Critiques</span>
           </h3>
           <span class={styles.kpiSub}>
-            {critiques.filter((c) => c.status === 'open').length} open / {critiques.length} total
+            {critiques.filter((c) => c.stance === 'critique' && c.status === 'open').length} open / {critiques.length} total
           </span>
         </div>
         <div class={styles.sectionBody}>

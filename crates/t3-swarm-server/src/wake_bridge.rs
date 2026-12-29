@@ -214,14 +214,13 @@ pub fn evaluate_guard(
 
     // 5. Per-member cooldown (bypassed for PostKind::User)
     let member_key = (req.swarm_id.clone(), req.member_id.clone());
-    if req.post_kind != PostKind::User {
-        if let Some(last) = state.last_wake_by_member.get(&member_key) {
-            if now.duration_since(*last) < cfg.member_cooldown {
-                return GuardDecision::Suppress {
-                    reason: "cooldown_active",
-                };
-            }
-        }
+    if req.post_kind != PostKind::User
+        && let Some(last) = state.last_wake_by_member.get(&member_key)
+        && now.duration_since(*last) < cfg.member_cooldown
+    {
+        return GuardDecision::Suppress {
+            reason: "cooldown_active",
+        };
     }
 
     // 6. Per-swarm rolling 60s rate limit
@@ -422,12 +421,11 @@ impl WakeBridge for LocalRpcWakeBridge {
             if !status.is_success() {
                 return Err(format!("wake RPC returned HTTP {status}: {}", text.trim()));
             }
-            if !text.trim().is_empty() {
-                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
-                    if let Some(err) = parsed.get("error").filter(|v| !v.is_null()) {
-                        return Err(format!("wake RPC JSON-RPC error: {err}"));
-                    }
-                }
+            if !text.trim().is_empty()
+                && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text)
+                && let Some(err) = parsed.get("error").filter(|v| !v.is_null())
+            {
+                return Err(format!("wake RPC JSON-RPC error: {err}"));
             }
             Ok(())
         })
@@ -889,10 +887,10 @@ fn emit_system_alert(
         metadata: Some(json!({ "source": "wake_bridge", "reason": reason })),
         client_request_id: None,
     };
-    if let Ok(out) = repo::post_board(db, &req) {
-        if let Some(hub) = event_hub {
-            hub.publish_all(&out.events);
-        }
+    if let Ok(out) = repo::post_board(db, &req)
+        && let Some(hub) = event_hub
+    {
+        hub.publish_all(&out.events);
     }
 }
 

@@ -21,20 +21,21 @@ pub fn build_router(state: AppState) -> Router {
 
     let mcp_router = Router::new()
         .nest_service("/mcp", mcp_service)
-        .layer(middleware::from_fn_with_state(
+        .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_bearer_token,
         ));
 
     let internal_router = Router::new()
         .route("/_internal/shutdown", post(api::internal_shutdown))
-        .layer(middleware::from_fn_with_state(
+        .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_bearer_token,
         ));
 
     Router::new()
         .route("/", get(assets::index_handler))
+        .route("/favicon.ico", get(assets::favicon_handler))
         .route("/swarm/{swarm_id}", get(assets::swarm_page_handler))
         .route("/assets/{*rest}", get(assets::asset_handler))
         .route("/mcp-app.html", get(assets::asset_handler))

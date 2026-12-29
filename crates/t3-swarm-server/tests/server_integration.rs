@@ -17,10 +17,10 @@ fn parse_sse_or_json(content_type: &str, body: &str) -> Value {
         for line in body.lines() {
             if let Some(rest) = line.strip_prefix("data:") {
                 let s = rest.trim();
-                if !s.is_empty() {
-                    if let Ok(v) = serde_json::from_str::<Value>(s) {
-                        last = v;
-                    }
+                if !s.is_empty()
+                    && let Ok(v) = serde_json::from_str::<Value>(s)
+                {
+                    last = v;
                 }
             }
         }

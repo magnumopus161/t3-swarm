@@ -440,6 +440,7 @@ fn ensure_writable_swarm(swarm: &Swarm) -> Result<(), CoreError> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn insert_post_internal(
     tx: &Transaction<'_>,
     swarm: &Swarm,
@@ -471,48 +472,47 @@ fn insert_post_internal(
     let mut exceeded_pairs: Vec<(String, String, u32)> = Vec::new();
     let mut suppressed_ids: HashSet<String> = HashSet::new();
 
-    if let Some(auth_m) = author {
-        if !matches!(kind, PostKind::System | PostKind::User | PostKind::Alert)
-            && !matches!(auth_m.role, MemberRole::Coordinator | MemberRole::Monitor)
-        {
-            let window_start = (chrono::Utc::now()
-                - chrono::Duration::seconds(i64::from(swarm.bounce_window_secs)))
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            let mut stmt = tx.prepare(
-                "SELECT * FROM board_posts WHERE swarm_id = ?1 AND created_at >= ?2 ORDER BY post_seq ASC",
-            )?;
-            let recent: Vec<BoardPost> = stmt
-                .query_map(params![swarm.swarm_id, window_start], map_post)?
-                .collect::<Result<Vec<_>, _>>()?;
+    if let Some(auth_m) = author
+        && !matches!(kind, PostKind::System | PostKind::User | PostKind::Alert)
+        && !matches!(auth_m.role, MemberRole::Coordinator | MemberRole::Monitor)
+    {
+        let window_start = (chrono::Utc::now()
+            - chrono::Duration::seconds(i64::from(swarm.bounce_window_secs)))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let mut stmt = tx.prepare(
+            "SELECT * FROM board_posts WHERE swarm_id = ?1 AND created_at >= ?2 ORDER BY post_seq ASC",
+        )?;
+        let recent: Vec<BoardPost> = stmt
+            .query_map(params![swarm.swarm_id, window_start], map_post)?
+            .collect::<Result<Vec<_>, _>>()?;
 
-            for target in &resolved_members {
-                if target.role == MemberRole::Coordinator || target.role == MemberRole::Monitor {
-                    continue;
-                }
-                let (reversals, exceeded) = evaluate_bounce(
-                    &recent,
-                    &auth_m.member_id,
-                    &target.member_id,
-                    task_id,
-                    swarm.max_bounce_budget,
-                );
-                if exceeded {
-                    bounce_exceeded = true;
-                    suppressed_ids.insert(target.member_id.clone());
-                    exceeded_pairs.push((auth_m.name.clone(), target.name.clone(), reversals));
-                }
+        for target in &resolved_members {
+            if target.role == MemberRole::Coordinator || target.role == MemberRole::Monitor {
+                continue;
+            }
+            let (reversals, exceeded) = evaluate_bounce(
+                &recent,
+                &auth_m.member_id,
+                &target.member_id,
+                task_id,
+                swarm.max_bounce_budget,
+            );
+            if exceeded {
+                bounce_exceeded = true;
+                suppressed_ids.insert(target.member_id.clone());
+                exceeded_pairs.push((auth_m.name.clone(), target.name.clone(), reversals));
             }
         }
     }
 
     let post_seq = alloc_post_seq(tx, &swarm.swarm_id, now)?;
-    if let Some(rseq) = reply_to_seq {
-        if rseq >= post_seq || rseq < 1 {
-            return Err(CoreError::InvalidArgument(format!(
-                "reply_to_seq {rseq} must be between 1 and {}",
-                post_seq - 1
-            )));
-        }
+    if let Some(rseq) = reply_to_seq
+        && (rseq >= post_seq || rseq < 1)
+    {
+        return Err(CoreError::InvalidArgument(format!(
+            "reply_to_seq {rseq} must be between 1 and {}",
+            post_seq - 1
+        )));
     }
 
     let post = BoardPost {
@@ -625,18 +625,17 @@ fn insert_post_internal(
         if let Some(coord) = members
             .iter()
             .find(|m| m.role == MemberRole::Coordinator && m.state != MemberState::Killed)
+            && wake_seen.insert(coord.member_id.clone())
         {
-            if wake_seen.insert(coord.member_id.clone()) {
-                wake_targets.push(WakeTarget {
-                    member_id: coord.member_id.clone(),
-                    name: coord.name.clone(),
-                    role: coord.role,
-                    state: coord.state,
-                    t3_thread_id: coord.t3_thread_id.clone(),
-                    t3_task_id: coord.t3_task_id.clone(),
-                    reason: format!("bounce budget exceeded at post #{post_seq}; escalation required"),
-                });
-            }
+            wake_targets.push(WakeTarget {
+                member_id: coord.member_id.clone(),
+                name: coord.name.clone(),
+                role: coord.role,
+                state: coord.state,
+                t3_thread_id: coord.t3_thread_id.clone(),
+                t3_task_id: coord.t3_task_id.clone(),
+                reason: format!("bounce budget exceeded at post #{post_seq}; escalation required"),
+            });
         }
     }
 
@@ -1108,16 +1107,12 @@ pub fn list_swarms(db: &SwarmDb, status_filter: Option<SwarmStatus>) -> Result<V
             let mut stmt = conn.prepare(
                 "SELECT * FROM swarms WHERE status = ?1 ORDER BY updated_at DESC",
             )?;
-            let out = stmt
-                .query_map(params![st.as_str()], map_swarm)?
-                .collect::<Result<Vec<_>, _>>()?;
-            out
+            stmt.query_map(params![st.as_str()], map_swarm)?
+                .collect::<Result<Vec<_>, _>>()?
         } else {
             let mut stmt = conn.prepare("SELECT * FROM swarms ORDER BY updated_at DESC")?;
-            let out = stmt
-                .query_map([], map_swarm)?
-                .collect::<Result<Vec<_>, _>>()?;
-            out
+            stmt.query_map([], map_swarm)?
+                .collect::<Result<Vec<_>, _>>()?
         };
 
         let mut summaries = Vec::with_capacity(swarms.len());
@@ -1278,19 +1273,19 @@ pub fn add_members(
         // Enforce token/cost budget cap before spawning new agents
         if swarm.cost_budget_usd.is_some() || swarm.token_budget.is_some() {
             let (used_tok, used_cost) = super::v2_repo::swarm_usage_totals_conn(tx, &swarm.swarm_id)?;
-            if let Some(cb) = swarm.cost_budget_usd.filter(|b| *b > 0.0) {
-                if used_cost >= cb {
-                    return Err(CoreError::Conflict(format!(
-                        "swarm cost budget exceeded ({used_cost:.4} >= {cb:.4} USD)"
-                    )));
-                }
+            if let Some(cb) = swarm.cost_budget_usd.filter(|b| *b > 0.0)
+                && used_cost >= cb
+            {
+                return Err(CoreError::Conflict(format!(
+                    "swarm cost budget exceeded ({used_cost:.4} >= {cb:.4} USD)"
+                )));
             }
-            if let Some(tb) = swarm.token_budget.filter(|b| *b > 0) {
-                if used_tok >= tb {
-                    return Err(CoreError::Conflict(format!(
-                        "swarm token budget exceeded ({used_tok} >= {tb} tokens)"
-                    )));
-                }
+            if let Some(tb) = swarm.token_budget.filter(|b| *b > 0)
+                && used_tok >= tb
+            {
+                return Err(CoreError::Conflict(format!(
+                    "swarm token budget exceeded ({used_tok} >= {tb} tokens)"
+                )));
             }
         }
 
@@ -1833,6 +1828,7 @@ pub fn post_board(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn read_board(
     db: &SwarmDb,
     swarm_id: &str,
@@ -1855,21 +1851,21 @@ pub fn read_board(
         Ok((filtered, latest))
     })?;
 
-    if advance_cursor {
-        if let Some(reader) = reader_member {
-            let max_seq = posts.1;
-            let _ = db.write(|tx| {
-                let m = resolve_member_ref_conn(tx, swarm_id, reader)?;
-                if max_seq > m.last_read_post_seq {
-                    tx.execute(
-                        "UPDATE members SET last_read_post_seq = ?3, updated_at = ?4
-                         WHERE swarm_id = ?1 AND member_id = ?2",
-                        params![swarm_id, m.member_id, max_seq, now_rfc3339()],
-                    )?;
-                }
-                Ok(())
-            });
-        }
+    if advance_cursor
+        && let Some(reader) = reader_member
+    {
+        let max_seq = posts.1;
+        let _ = db.write(|tx| {
+            let m = resolve_member_ref_conn(tx, swarm_id, reader)?;
+            if max_seq > m.last_read_post_seq {
+                tx.execute(
+                    "UPDATE members SET last_read_post_seq = ?3, updated_at = ?4
+                     WHERE swarm_id = ?1 AND member_id = ?2",
+                    params![swarm_id, m.member_id, max_seq, now_rfc3339()],
+                )?;
+            }
+            Ok(())
+        });
     }
 
     Ok(posts)

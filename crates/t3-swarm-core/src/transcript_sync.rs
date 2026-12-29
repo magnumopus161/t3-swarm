@@ -69,9 +69,11 @@ pub fn parse_transcript_jsonl(content: &str, file_hint: &str) -> Vec<ParsedUsage
                     "anthropic"
                 } else if model.as_deref().is_some_and(|m| m.contains("gemini")) {
                     "antigravity"
-                } else if model.as_deref().is_some_and(|m| m.contains("gpt") || m.contains("codex") || m.starts_with("o3") || m.starts_with("o4")) {
-                    "openai"
-                } else if file_hint.to_ascii_lowercase().contains("codex") {
+                } else if model
+                    .as_deref()
+                    .is_some_and(|m| m.contains("gpt") || m.contains("codex") || m.starts_with("o3") || m.starts_with("o4"))
+                    || file_hint.to_ascii_lowercase().contains("codex")
+                {
                     "openai"
                 } else if file_hint.to_ascii_lowercase().contains("antigravity") {
                     "antigravity"

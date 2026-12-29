@@ -1316,11 +1316,12 @@ pub fn solve_linear_system(a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>, Reliab
         }
 
         let pivot_val = mat[col][col];
-        for r in (col + 1)..n {
-            let factor = mat[r][col] / pivot_val;
-            mat[r][col] = 0.0;
-            for c in (col + 1)..=n {
-                mat[r][c] -= factor * mat[col][c];
+        let pivot_row_tail = mat[col][(col + 1)..=n].to_vec();
+        for row in mat.iter_mut().take(n).skip(col + 1) {
+            let factor = row[col] / pivot_val;
+            row[col] = 0.0;
+            for (dst, src) in row[(col + 1)..=n].iter_mut().zip(&pivot_row_tail) {
+                *dst -= factor * src;
             }
         }
     }

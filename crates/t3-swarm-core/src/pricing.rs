@@ -22,9 +22,7 @@ pub fn lookup_pricing(provider: Option<&str>, model: Option<&str>) -> ModelPrici
         ModelPricing { input_per_m: 0.80, cache_read_per_m: 0.08, cache_write_per_m: 1.00, output_per_m: 4.0 }
     } else if m.contains("o4-mini") || m.contains("mini") {
         ModelPricing { input_per_m: 1.10, cache_read_per_m: 0.275, cache_write_per_m: 1.10, output_per_m: 4.40 }
-    } else if m.contains("o3") {
-        ModelPricing { input_per_m: 2.0, cache_read_per_m: 0.50, cache_write_per_m: 2.0, output_per_m: 8.0 }
-    } else if m.contains("gpt-4.1") {
+    } else if m.contains("o3") || m.contains("gpt-4.1") {
         ModelPricing { input_per_m: 2.0, cache_read_per_m: 0.50, cache_write_per_m: 2.0, output_per_m: 8.0 }
     } else if m.contains("gpt-5") || m.contains("codex") || p.contains("openai") || p.contains("codex") {
         ModelPricing { input_per_m: 1.50, cache_read_per_m: 0.15, cache_write_per_m: 1.50, output_per_m: 10.0 }

@@ -127,17 +127,17 @@ pub async fn post_control(
     match repo::apply_control(&state.db, &req) {
         Ok(outcome) => {
             state.publish_events(&outcome.events);
-            if is_user_post && !outcome.idempotent_replay {
-                if let Ok(post_res) =
+            if is_user_post
+                && !outcome.idempotent_replay
+                && let Ok(post_res) =
                     serde_json::from_value::<repo::PostBoardResult>(outcome.data.clone())
-                {
-                    state.wake_dispatcher.enqueue_from_post(
-                        &state.db,
-                        Some(&state.event_hub),
-                        &post_res.post,
-                        &post_res.wake_targets,
-                    );
-                }
+            {
+                state.wake_dispatcher.enqueue_from_post(
+                    &state.db,
+                    Some(&state.event_hub),
+                    &post_res.post,
+                    &post_res.wake_targets,
+                );
             }
             (
                 StatusCode::OK,

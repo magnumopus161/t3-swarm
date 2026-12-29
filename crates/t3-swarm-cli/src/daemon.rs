@@ -47,10 +47,10 @@ pub fn write_discovery_atomic(paths: &RuntimePaths, disc: &DaemonDiscovery) -> s
 }
 
 pub fn remove_discovery_if_owner(paths: &RuntimePaths, owner_pid: u32) {
-    if let Some(disc) = read_discovery(paths) {
-        if disc.pid == owner_pid {
-            let _ = fs::remove_file(&paths.discovery_path);
-        }
+    if let Some(disc) = read_discovery(paths)
+        && disc.pid == owner_pid
+    {
+        let _ = fs::remove_file(&paths.discovery_path);
     }
 }
 
@@ -193,10 +193,10 @@ pub async fn ensure_daemon(paths: &RuntimePaths) -> Result<DaemonDiscovery, Stri
 
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        if let Some(disc) = read_discovery(paths) {
-            if is_daemon_healthy(disc.port).await {
-                return Ok(disc);
-            }
+        if let Some(disc) = read_discovery(paths)
+            && is_daemon_healthy(disc.port).await
+        {
+            return Ok(disc);
         }
         tokio::time::sleep(Duration::from_millis(80)).await;
     }

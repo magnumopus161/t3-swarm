@@ -3,11 +3,22 @@
 [![CI](https://github.com/magnumopus161/t3-swarm/actions/workflows/ci.yml/badge.svg)](https://github.com/magnumopus161/t3-swarm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Rust Edition](https://img.shields.io/badge/Rust-2024%20Edition-orange.svg)](https://www.rust-lang.org/)
-[![Release](https://img.shields.io/badge/version-v2.0-emerald.svg)](https://github.com/magnumopus161/t3-swarm)
+[![Release](https://img.shields.io/badge/version-v2.1-emerald.svg)](https://github.com/magnumopus161/t3-swarm)
 
 Universal multi-agent `/swarm` orchestrator and **Software Factory** plugin for **T3 Code**, built as a single fast, self-contained **Rust binary** with an embedded dashboard UI (`Preact` + `TypeScript` + `React Flow` + `Inter`), **SQLite WAL + FTS5** durable state, **MCP Server (`rmcp`)**, **SEP-1865 MCP App (`ui://`)**, and zero core coupling to T3 Code.
 
-## What's New in v2.0
+> **New here?** Start with the illustrated [**User Guide**](./docs/USER_GUIDE.md) — complete setup, T3 Code walkthrough, screenshots of all 5 dashboard tabs, multi-domain playbooks, and troubleshooting.
+
+![t3-swarm v2.1 Overview Dashboard in T3 Code](./docs/images/01-overview-factory-gates.png)
+
+## What's New in v2.1
+
+- **Autonomous Token & Coordination Optimizer (`optimizer.rs`)** - pure-Rust BwK dual shadow-price router (`lambda`) + Thompson Sampling + VoI escalation, zero-LLM submodular lazy-greedy (CELF) context compactor, DAG Critical-Path Method (CPM) scheduler, AgentPrune sparse communication filter, and DyLAN agent importance pruning.
+- **Universal Domain Packs (`domain_packs.rs`)** - declarative 5-block `DomainPack` schema (zero-dep JSON/TOML), **10 starter multi-domain packs** (Software, Quant/Finance, Growth/SEO/Content, Math/Science, Data/ML, Legal/Compliance, Security/Red-Team, Product/Design, Ops/Business, Research), On-the-Fly Domain & Verifier Synthesizer, and **Universal Risk-Tier 0/1/2** human-approval enforcement.
+- **Self-Evolving Workflows (`workflow_evolver.rs`)** - AFlow-lite MCTS/UCB1 archive with safe mutations & 3-objective Pareto frontier, plus Brier/Log strictly proper scoring rules and collusion-guarded peer prediction feeding `agent_calibration`.
+- **Self-Hosted Audit & Reliability Hardening** - automatic MCP stdio proxy session re-initialization on `401` and `404`, Axum `.route_layer` auth scoping (clean `404` for unknown routes + SVG pixel-bee `/favicon.ico`), resolved critique threads automatically closing child rebuttals, `ok_result` structured JSON fallback, `McpAppTransport` tool alignment, header title truncation fix, and **zero-warning `cargo clippy --workspace --all-targets -- -D warnings`**.
+
+## Highlights (v2.0 Core)
 
 - **29 MCP Tools** - 17 core lifecycle/member/board/DAG/UI tools plus **12 v2 Factory tools** (`swarm_artifact_add`, `swarm_usage_report`, `swarm_telemetry`, `swarm_critique`, `swarm_checkpoint`, `swarm_memory_put`, `swarm_memory_search`, `swarm_skill_search`, `swarm_skill_upsert`, `swarm_quota_route`, `swarm_factory_init`, `swarm_factory_gate`).
 - **16 Built-in Specialist Profiles** - seeded idempotently on daemon startup across architecture, Rust backend, frontend UI, database/perf, security auditing, QA/E2E, DevOps/CI, adversarial red-team review (`profile-critic`), arbitration (`profile-judge`), token optimization (`profile-optimizer`), formal verification (`profile-prover`), quantitative finance (`profile-quant-analyst`, `profile-risk-officer`), content (`profile-content-strategist`, `profile-fact-checker`), and mathematics (`profile-math-researcher`).
@@ -127,9 +138,11 @@ cargo build --release
 
 ## Documentation
 
+- **Illustrated User Guide:** [docs/USER_GUIDE.md](./docs/USER_GUIDE.md)
 - Technical specifications index: [docs/spec/README.md](./docs/spec/README.md)
 - v2.0 Software Factory & PDD Kit spec: [docs/spec/05-v2-software-factory-and-pdd.md](./docs/spec/05-v2-software-factory-and-pdd.md)
-- Mathematical Reliability Engine spec & roadmap: [docs/spec/06-mathematical-reliability-engine.md](./docs/spec/06-mathematical-reliability-engine.md)
+- Mathematical Reliability Engine spec: [docs/spec/06-mathematical-reliability-engine.md](./docs/spec/06-mathematical-reliability-engine.md)
+- v2.1 Autonomous Optimizer & Universal Domain Packs spec: [docs/spec/07-v2.1-autonomous-optimizer-and-universal-domains.md](./docs/spec/07-v2.1-autonomous-optimizer-and-universal-domains.md)
 - Agent protocol skill (v2.0): [skill/SKILL.md](./skill/SKILL.md)
 - Source repository: [github.com/magnumopus161/t3-swarm](https://github.com/magnumopus161/t3-swarm)
 

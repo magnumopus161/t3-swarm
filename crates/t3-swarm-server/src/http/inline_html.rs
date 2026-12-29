@@ -127,11 +127,9 @@ pub fn render_inline_html(snap: &SwarmSnapshot) -> String {
         );
     }
 
-    let pct = if snap.stats.tasks_total == 0 {
-        0
-    } else {
-        (snap.stats.tasks_done * 100) / snap.stats.tasks_total
-    };
+    let pct = (snap.stats.tasks_done * 100)
+        .checked_div(snap.stats.tasks_total)
+        .unwrap_or(0);
 
     let mut task_rows = String::new();
     for t in &snap.tasks {

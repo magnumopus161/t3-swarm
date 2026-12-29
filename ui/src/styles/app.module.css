@@ -41,7 +41,7 @@
 .switcherWrap {
   position: relative;
   min-width: 0;
-  max-width: 300px;
+  max-width: min(460px, 52vw);
   flex: 0 1 auto;
 }
 
@@ -50,6 +50,8 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   height: 28px;
   padding: 0 8px 0 4px;
   border: 1px solid transparent;
@@ -61,12 +63,18 @@
   color: var(--foreground);
 }
 
+.switcherBtn svg {
+  flex-shrink: 0;
+}
+
 .switcherBtn:hover {
   background: var(--muted);
   border-color: var(--border);
 }
 
 .switcherTitle {
+  min-width: 0;
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

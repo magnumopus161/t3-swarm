@@ -33,10 +33,10 @@ fn is_loopback_origin(origin: &str) -> bool {
 }
 
 fn extract_token(headers: &HeaderMap) -> Option<&str> {
-    if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-        if let Some(tok) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer ")) {
-            return Some(tok.trim());
-        }
+    if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())
+        && let Some(tok) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer "))
+    {
+        return Some(tok.trim());
     }
     headers
         .get("x-t3-swarm-token")
@@ -50,21 +50,21 @@ fn token_matches(expected: &str, supplied: &str) -> bool {
 
 /// Anti-DNS-rebinding guard applied across all daemon endpoints.
 pub async fn loopback_host_guard(req: Request, next: Next) -> Response {
-    if let Some(host) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) {
-        if !is_loopback_host(host) {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error": {
-                        "code": "FORBIDDEN",
-                        "message": "Non-loopback Host header rejected (DNS rebinding guard).",
-                        "retryable": false,
-                        "details": { "host": host }
-                    }
-                })),
-            )
-                .into_response();
-        }
+    if let Some(host) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok())
+        && !is_loopback_host(host)
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Non-loopback Host header rejected (DNS rebinding guard).",
+                    "retryable": false,
+                    "details": { "host": host }
+                }
+            })),
+        )
+            .into_response();
     }
     next.run(req).await
 }
@@ -116,36 +116,36 @@ pub fn verify_control_csrf(state: &AppState, headers: &HeaderMap) -> Result<(), 
         ));
     }
 
-    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
-        if !is_loopback_origin(origin) {
-            return Err((
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error": {
-                        "code": "FORBIDDEN",
-                        "message": "Cross-origin control request rejected.",
-                        "retryable": false,
-                        "details": { "origin": origin }
-                    }
-                })),
-            ));
-        }
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok())
+        && !is_loopback_origin(origin)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Cross-origin control request rejected.",
+                    "retryable": false,
+                    "details": { "origin": origin }
+                }
+            })),
+        ));
     }
 
-    if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
-        if !matches!(sfs, "same-origin" | "none" | "same-site") {
-            return Err((
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error": {
-                        "code": "FORBIDDEN",
-                        "message": "Cross-site fetch rejected.",
-                        "retryable": false,
-                        "details": { "sec_fetch_site": sfs }
-                    }
-                })),
-            ));
-        }
+    if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
+        && !matches!(sfs, "same-origin" | "none" | "same-site")
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Cross-site fetch rejected.",
+                    "retryable": false,
+                    "details": { "sec_fetch_site": sfs }
+                }
+            })),
+        ));
     }
 
     Ok(())

@@ -117,6 +117,7 @@ fn resolve_member_opt(conn: &Connection, swarm_id: &str, name_or_id: Option<&str
     super::repo::get_member_by_name_or_id(conn, swarm_id, key).ok().flatten()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn format_rehydration_prompt(
     member_name: Option<&str>,
     task_id: Option<&str>,
@@ -341,42 +342,40 @@ pub fn record_usage(db: &SwarmDb, req: &RecordUsageRequest) -> Result<UsageEntry
                 now,
             ],
         )?;
-        if inserted == 0 {
-            if let Some(ref turn_ref) = req.turn_ref {
-                if let Some(existing) = tx
-                    .query_row(
-                        "SELECT usage_id, swarm_id, member_id, task_id, provider, model, source, turn_ref,
-                                input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
-                                reasoning_tokens, cost_usd, created_at
-                         FROM usage_ledger
-                         WHERE swarm_id = ?1 AND member_id IS ?2 AND turn_ref = ?3
-                         LIMIT 1",
-                        params![req.swarm_id, member_id, turn_ref],
-                        |r| {
-                            Ok(UsageEntry {
-                                usage_id: r.get("usage_id")?,
-                                swarm_id: r.get("swarm_id")?,
-                                member_id: r.get("member_id")?,
-                                task_id: r.get("task_id")?,
-                                provider: r.get("provider")?,
-                                model: r.get("model")?,
-                                source: r.get("source")?,
-                                turn_ref: r.get("turn_ref")?,
-                                input_tokens: r.get("input_tokens")?,
-                                cache_read_tokens: r.get("cache_read_tokens")?,
-                                cache_write_tokens: r.get("cache_write_tokens")?,
-                                output_tokens: r.get("output_tokens")?,
-                                reasoning_tokens: r.get("reasoning_tokens")?,
-                                cost_usd: r.get("cost_usd")?,
-                                created_at: r.get("created_at")?,
-                            })
-                        },
-                    )
-                    .optional()?
-                {
-                    return Ok(existing);
-                }
-            }
+        if inserted == 0
+            && let Some(ref turn_ref) = req.turn_ref
+            && let Some(existing) = tx
+                .query_row(
+                    "SELECT usage_id, swarm_id, member_id, task_id, provider, model, source, turn_ref,
+                            input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
+                            reasoning_tokens, cost_usd, created_at
+                     FROM usage_ledger
+                     WHERE swarm_id = ?1 AND member_id IS ?2 AND turn_ref = ?3
+                     LIMIT 1",
+                    params![req.swarm_id, member_id, turn_ref],
+                    |r| {
+                        Ok(UsageEntry {
+                            usage_id: r.get("usage_id")?,
+                            swarm_id: r.get("swarm_id")?,
+                            member_id: r.get("member_id")?,
+                            task_id: r.get("task_id")?,
+                            provider: r.get("provider")?,
+                            model: r.get("model")?,
+                            source: r.get("source")?,
+                            turn_ref: r.get("turn_ref")?,
+                            input_tokens: r.get("input_tokens")?,
+                            cache_read_tokens: r.get("cache_read_tokens")?,
+                            cache_write_tokens: r.get("cache_write_tokens")?,
+                            output_tokens: r.get("output_tokens")?,
+                            reasoning_tokens: r.get("reasoning_tokens")?,
+                            cost_usd: r.get("cost_usd")?,
+                            created_at: r.get("created_at")?,
+                        })
+                    },
+                )
+                .optional()?
+        {
+            return Ok(existing);
         }
         let usage_id = tx.last_insert_rowid();
         Ok(UsageEntry {
@@ -666,7 +665,8 @@ pub fn post_critique(
     let round = req.round.unwrap_or(1).max(1);
     let status = req.resolution_status.unwrap_or(match req.stance {
         CritiqueStance::Ruling => CritiqueStatus::Resolved,
-        _ => CritiqueStatus::Open,
+        CritiqueStance::Rebuttal => CritiqueStatus::Rebutted,
+        CritiqueStance::Critique => CritiqueStatus::Open,
     });
     let resolved_at = matches!(status, CritiqueStatus::Resolved | CritiqueStatus::Accepted | CritiqueStatus::Overruled)
         .then(|| now.clone());
@@ -706,21 +706,25 @@ pub fn post_critique(
         )?;
 
         if let Some(parent_id) = req.parent_critique_id.as_deref() {
-            let parent_status = match req.stance {
-                CritiqueStance::Rebuttal => Some("rebutted"),
-                CritiqueStance::Ruling => Some(
-                    req.resolution_status
+            match req.stance {
+                CritiqueStance::Rebuttal => {
+                    tx.execute(
+                        "UPDATE critiques SET status = 'rebutted' WHERE critique_id = ?1 AND swarm_id = ?2 AND status = 'open'",
+                        params![parent_id, req.swarm_id],
+                    )?;
+                }
+                CritiqueStance::Ruling => {
+                    let ps = req
+                        .resolution_status
                         .unwrap_or(CritiqueStatus::Resolved)
-                        .as_str(),
-                ),
-                CritiqueStance::Critique => None,
-            };
-            if let Some(ps) = parent_status {
-                let res_ts = (ps != "rebutted").then_some(now.as_str());
-                tx.execute(
-                    "UPDATE critiques SET status = ?2, resolved_at = COALESCE(?3, resolved_at) WHERE critique_id = ?1 AND swarm_id = ?4",
-                    params![parent_id, ps, res_ts, req.swarm_id],
-                )?;
+                        .as_str();
+                    let res_ts = (ps != "rebutted").then_some(now.as_str());
+                    tx.execute(
+                        "UPDATE critiques SET status = ?2, resolved_at = COALESCE(?3, resolved_at) WHERE (critique_id = ?1 OR parent_critique_id = ?1) AND swarm_id = ?4 AND status IN ('open', 'rebutted')",
+                        params![parent_id, ps, res_ts, req.swarm_id],
+                    )?;
+                }
+                CritiqueStance::Critique => {}
             }
         }
 
@@ -1082,10 +1086,10 @@ pub fn memory_search(
             Ok(out)
         })();
 
-        if let Ok(list) = fts_res {
-            if !list.is_empty() {
-                return Ok(list);
-            }
+        if let Ok(list) = fts_res
+            && !list.is_empty()
+        {
+            return Ok(list);
         }
 
         let like_pat = format!("%{q}%");
@@ -1417,10 +1421,10 @@ pub fn quota_next_route(
             .find(|q| q.provider == target.provider && q.model == target.model);
         match match_q {
             Some(q) if q.status == QuotaStatus::Exhausted => {
-                if let Some(ref rs) = q.reset_at {
-                    if earliest_reset.as_ref().is_none_or(|cur| rs < cur) {
-                        earliest_reset = Some(rs.clone());
-                    }
+                if let Some(ref rs) = q.reset_at
+                    && earliest_reset.as_ref().is_none_or(|cur| rs < cur)
+                {
+                    earliest_reset = Some(rs.clone());
                 }
             }
             _ => {
@@ -1564,6 +1568,7 @@ pub fn init_factory_pipeline(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update_stage_gate(
     db: &SwarmDb,
     swarm_id: &str,
@@ -1824,6 +1829,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(crit.status, CritiqueStatus::Open);
+
+        let (rebut, _, _) = post_critique(
+            &db,
+            &PostCritiqueRequest {
+                swarm_id: sid.clone(),
+                task_id: None,
+                author: Some("coordinator".into()),
+                target: Some("coordinator".into()),
+                stance: CritiqueStance::Rebuttal,
+                severity: CritiqueSeverity::Blocker,
+                evidence_ref: "src/http/api.rs:88".into(),
+                claim: "CSRF validation already wired".into(),
+                repro_or_fix: None,
+                round: Some(1),
+                parent_critique_id: Some(crit.critique_id.clone()),
+                resolution_status: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(rebut.status, CritiqueStatus::Rebutted);
+
+        let (ruling, _, _) = post_critique(
+            &db,
+            &PostCritiqueRequest {
+                swarm_id: sid.clone(),
+                task_id: None,
+                author: Some("coordinator".into()),
+                target: Some("coordinator".into()),
+                stance: CritiqueStance::Ruling,
+                severity: CritiqueSeverity::Blocker,
+                evidence_ref: "tests/v2_http_integration.rs".into(),
+                claim: "Verified and resolved".into(),
+                repro_or_fix: None,
+                round: Some(1),
+                parent_critique_id: Some(crit.critique_id.clone()),
+                resolution_status: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(ruling.status, CritiqueStatus::Resolved);
+        let all_crits = list_critiques(&db, &sid).unwrap();
+        assert!(all_crits.iter().all(|c| c.status == CritiqueStatus::Resolved));
 
         // 5. Checkpoint & rehydration prompt
         let ck = save_checkpoint(

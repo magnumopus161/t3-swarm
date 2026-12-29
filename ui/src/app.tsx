@@ -123,7 +123,7 @@ export function App() {
   const unread = unreadBoardCount.value;
   const bundle = v2Bundle.value;
   const factoryBadge =
-    (bundle?.critiques.filter((c) => c.status === 'open').length ?? 0) +
+    (bundle?.critiques.filter((c) => c.stance === 'critique' && c.status === 'open').length ?? 0) +
     (bundle?.stage_gates.filter(
       (g) => g.requires_human_approval && !g.approved_by_human && g.status !== 'passed' && g.status !== 'waived',
     ).length ?? 0);

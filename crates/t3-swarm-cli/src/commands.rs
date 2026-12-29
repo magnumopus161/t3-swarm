@@ -36,11 +36,11 @@ pub async fn cmd_serve(
 ) -> Result<(), String> {
     paths.ensure_dir().map_err(|e| e.to_string())?;
     let Some(_lock_guard) = try_acquire_daemon_lock(paths).map_err(|e| e.to_string())? else {
-        if let Some(disc) = read_discovery(paths) {
-            if is_daemon_healthy(disc.port).await {
-                tracing::info!(port = disc.port, pid = disc.pid, "t3-swarm daemon already running");
-                return Ok(());
-            }
+        if let Some(disc) = read_discovery(paths)
+            && is_daemon_healthy(disc.port).await
+        {
+            tracing::info!(port = disc.port, pid = disc.pid, "t3-swarm daemon already running");
+            return Ok(());
         }
         return Err("another t3-swarm daemon holds daemon.lock".into());
     };
@@ -361,15 +361,15 @@ pub fn collect_doctor_report(
     let mut db_readable = false;
     let mut db_wal_mode: Option<String> = None;
     let mut swarm_count: Option<usize> = None;
-    if db_exists {
-        if let Ok(db) = SwarmDb::open(&paths.db_path) {
-            if let Ok(mode) = db.journal_mode() {
-                db_wal_mode = Some(mode);
-            }
-            if let Ok(swarms) = repo::list_swarms(&db, None) {
-                db_readable = true;
-                swarm_count = Some(swarms.len());
-            }
+    if db_exists
+        && let Ok(db) = SwarmDb::open(&paths.db_path)
+    {
+        if let Ok(mode) = db.journal_mode() {
+            db_wal_mode = Some(mode);
+        }
+        if let Ok(swarms) = repo::list_swarms(&db, None) {
+            db_readable = true;
+            swarm_count = Some(swarms.len());
         }
     }
 
@@ -838,13 +838,12 @@ fn collect_skill_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        if fname.eq_ignore_ascii_case("SKILL.md") {
-            out.push(p);
-        } else if depth == 0
-            && p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-            && !fname.eq_ignore_ascii_case("README.md")
+        if fname.eq_ignore_ascii_case("SKILL.md")
+            || (depth == 0
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+                && !fname.eq_ignore_ascii_case("README.md"))
         {
             out.push(p);
         }
@@ -914,7 +913,7 @@ pub fn import_skills_from_path(
         let domain = domain_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .or_else(|| fm.domain.as_deref())
+            .or(fm.domain.as_deref())
             .unwrap_or("local")
             .to_string();
 
@@ -998,14 +997,14 @@ mod tests {
         paths.ensure_dir().unwrap();
         let _db = SwarmDb::open(&paths.db_path).unwrap();
 
-        let installed = install_skill_to_dirs(&[skills_root.clone()], false).unwrap();
+        let installed = install_skill_to_dirs(std::slice::from_ref(&skills_root), false).unwrap();
         assert_eq!(installed.len(), 1);
         assert_eq!(installed[0]["status"], "installed");
         let skill_file = skills_root.join("t3-swarm").join("SKILL.md");
         assert_eq!(std::fs::read_to_string(&skill_file).unwrap(), EMBEDDED_SKILL_MD);
 
         // Re-running without force detects already up to date
-        let second = install_skill_to_dirs(&[skills_root.clone()], false).unwrap();
+        let second = install_skill_to_dirs(std::slice::from_ref(&skills_root), false).unwrap();
         assert_eq!(second[0]["status"], "already_up_to_date");
 
         // Doctor reports DB readable in WAL mode and skill installed & up to date
@@ -1041,7 +1040,7 @@ mod tests {
         assert_eq!(stale_report["skills"][0]["installed"], true);
         assert_eq!(stale_report["skills"][0]["up_to_date"], false);
 
-        let updated = install_skill_to_dirs(&[skills_root.clone()], true).unwrap();
+        let updated = install_skill_to_dirs(std::slice::from_ref(&skills_root), true).unwrap();
         assert_eq!(updated[0]["status"], "updated");
         assert_eq!(std::fs::read_to_string(&skill_file).unwrap(), EMBEDDED_SKILL_MD);
 
@@ -1161,14 +1160,14 @@ mod tests {
         .unwrap();
 
         let paths = RuntimePaths::from_home(home);
-        let dry = harvest_skills_with_roots(&paths, &repo_dir, &[skill_root.clone()], true).unwrap();
+        let dry = harvest_skills_with_roots(&paths, &repo_dir, std::slice::from_ref(&skill_root), true).unwrap();
         assert_eq!(dry["dry_run"], true);
         assert!(dry["skills_found"].as_u64().unwrap() >= 2);
         assert_eq!(dry["skills_upserted"], 0);
         assert!(!paths.db_path.exists());
 
         let first =
-            harvest_skills_with_roots(&paths, &repo_dir, &[skill_root.clone()], false).unwrap();
+            harvest_skills_with_roots(&paths, &repo_dir, std::slice::from_ref(&skill_root), false).unwrap();
         assert!(first["skills_upserted"].as_u64().unwrap() >= 2);
         assert_eq!(first["memories_inserted"], 1);
         assert_eq!(first["memories_skipped_existing"], 0);
@@ -1248,7 +1247,7 @@ mod tests {
             &paths,
             Some(&sw.swarm_id),
             None,
-            &[transcript.clone()],
+            std::slice::from_ref(&transcript),
             true,
         )
         .unwrap();
@@ -1260,7 +1259,7 @@ mod tests {
             &paths,
             Some(&sw.swarm_id),
             None,
-            &[transcript.clone()],
+            std::slice::from_ref(&transcript),
             false,
         )
         .unwrap();

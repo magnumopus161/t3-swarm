@@ -540,6 +540,23 @@ describe('v2.0 Factory UI', () => {
     expect(screen.getByText('Ready')).toBeTruthy();
   });
 
+  it('counts only open root critiques in Debate header (ignores historical open rebuttals)', () => {
+    const resolvedWithLegacyOpenRebuttal: Critique[] = [
+      { ...SAMPLE_CRITIQUES[0], status: 'resolved' },
+      { ...SAMPLE_CRITIQUES[1], status: 'open' },
+    ];
+    render(
+      <FactoryTab
+        swarm={makeSwarm()}
+        bundle={{ ...makeBundle(), critiques: resolvedWithLegacyOpenRebuttal }}
+        onSearchMemory={vi.fn().mockResolvedValue([])}
+        onSearchSkills={vi.fn().mockResolvedValue([])}
+        onListQuotas={vi.fn().mockResolvedValue([])}
+      />,
+    );
+    expect(screen.getByText('0 open / 2 total')).toBeTruthy();
+  });
+
   it('implements WebTransport v2 endpoints with 404 fallback, approval header, and safe unwrapping', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

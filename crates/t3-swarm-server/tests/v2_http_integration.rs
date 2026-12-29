@@ -621,6 +621,45 @@ async fn v2_http_endpoints_end_to_end() {
     assert_eq!(quotas_resp["quotas"][0]["model"], "gpt-5");
     assert_eq!(quotas_resp["quotas"][0]["status"], "exhausted");
 
+    // 7. Public fallback must return 404 (not 401), favicon must return SVG 200,
+    // and protected routes must continue requiring bearer auth.
+    let missing_route = client
+        .get(format!("{base}/does-not-exist"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_route.status(), reqwest::StatusCode::NOT_FOUND);
+
+    let favicon = client
+        .get(format!("{base}/favicon.ico"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(favicon.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        favicon
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/svg+xml")
+    );
+
+    let mcp_no_auth = client
+        .post(format!("{base}/mcp"))
+        .header("Content-Type", "application/json")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(mcp_no_auth.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+    let shutdown_no_auth = client
+        .post(format!("{base}/_internal/shutdown"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(shutdown_no_auth.status(), reqwest::StatusCode::UNAUTHORIZED);
+
     shutdown.cancel();
     handle.await.unwrap();
 }

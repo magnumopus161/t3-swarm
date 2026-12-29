@@ -102,25 +102,23 @@ pub fn harvest_repo(repo_root: &Path, local_skill_roots: &[PathBuf]) -> HarvestR
     }
 
     // 2. Harvest recurring fix commits from git log
-    if repo_root.join(".git").exists() {
-        if let Ok(output) = Command::new("git")
+    if repo_root.join(".git").exists()
+        && let Ok(output) = Command::new("git")
             .args(["-C", &repo_root.to_string_lossy(), "log", "--grep=fix", "-n", "12", "--oneline"])
             .output()
-        {
-            if output.status.success() {
-                let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !text.is_empty() {
-                    memories.push(HarvestedMemory {
-                        repo_scope: repo_scope.clone(),
-                        tier: MemoryTier::Lesson,
-                        title: format!("{repo_name} recent bug-fix lessons"),
-                        content: format!(
-                            "Recent fix commits (avoid repeating these regressions):\n{text}"
-                        ),
-                        tags: vec!["fixes".into(), "lessons".into(), repo_scope.clone()],
-                    });
-                }
-            }
+        && output.status.success()
+    {
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !text.is_empty() {
+            memories.push(HarvestedMemory {
+                repo_scope: repo_scope.clone(),
+                tier: MemoryTier::Lesson,
+                title: format!("{repo_name} recent bug-fix lessons"),
+                content: format!(
+                    "Recent fix commits (avoid repeating these regressions):\n{text}"
+                ),
+                tags: vec!["fixes".into(), "lessons".into(), repo_scope.clone()],
+            });
         }
     }
 

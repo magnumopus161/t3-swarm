@@ -76,7 +76,7 @@ async fn server_rest_mcp_and_ui_end_to_end() {
         .unwrap();
     assert_eq!(unauth.status(), reqwest::StatusCode::UNAUTHORIZED);
 
-    // 3. MCP initialize -> notifications/initialized -> tools/list (29 tools + _meta.ui.resourceUri)
+    // 3. MCP initialize -> notifications/initialized -> tools/list (30 tools + _meta.ui.resourceUri)
     let init_resp = client
         .post(format!("{base}/mcp"))
         .header("Authorization", format!("Bearer {token}"))
@@ -138,7 +138,7 @@ async fn server_rest_mcp_and_ui_end_to_end() {
     let list_body = list_resp.text().await.unwrap();
     let list_json = parse_sse_or_json(&list_ct, &list_body);
     let tools = list_json["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 29, "expected 29 MCP tools, got {}", tools.len());
+    assert_eq!(tools.len(), 30, "expected 30 MCP tools, got {}", tools.len());
     let tool_names: Vec<&str> = tools
         .iter()
         .filter_map(|t| t["name"].as_str())
@@ -156,6 +156,7 @@ async fn server_rest_mcp_and_ui_end_to_end() {
         "swarm_quota_route",
         "swarm_factory_init",
         "swarm_factory_gate",
+        "swarm_resource_plan",
     ] {
         assert!(
             tool_names.contains(&expected_name),
@@ -928,6 +929,68 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
     assert_ne!(quota_rt["result"]["isError"], true);
     assert_eq!(quota_rt["result"]["structuredContent"]["route"]["decision"], "failover");
     assert_eq!(quota_rt["result"]["structuredContent"]["route"]["provider"], "anthropic");
+
+    // 7. Smoke-test swarm_resource_plan with explicit DAG tasks
+    let plan_res = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        23,
+        "swarm_resource_plan",
+        json!({
+            "tasks": [
+                { "task_id": "spec", "tier": "light_io", "est_duration_secs": 20.0, "depends_on": [] },
+                { "task_id": "build", "tier": "heavy_build", "est_duration_secs": 180.0, "depends_on": ["spec"] }
+            ]
+        }),
+    )
+    .await;
+    assert_ne!(plan_res["result"]["isError"], true);
+    let plan_sc = &plan_res["result"]["structuredContent"];
+    assert_eq!(plan_sc["source"], "explicit_tasks");
+    assert!(plan_sc["logical_cpus"].as_u64().unwrap_or(0) >= 1);
+    assert!(plan_sc["recommended_slots"]["max_total_agents"].as_u64().unwrap_or(0) >= 1);
+    assert!(plan_sc["recommended_env"]["CARGO_BUILD_JOBS"].is_string());
+    assert!(plan_sc["recommended_env"]["NODE_OPTIONS"].is_string());
+    assert!(plan_sc["recommended_env"]["RAYON_NUM_THREADS"].is_string());
+    let waves = plan_sc["waves"].as_array().expect("waves array");
+    assert_eq!(waves.len(), 2);
+    assert_eq!(waves[0]["tasks"][0]["task_id"], "spec");
+    assert_eq!(waves[1]["tasks"][0]["task_id"], "build");
+
+    // Smoke-test swarm_resource_plan auto-reading open tasks from swarm_id
+    let auto_task_res = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        24,
+        "swarm_task_create",
+        json!({
+            "swarm_id": swarm_id,
+            "title": "Run cargo test verification",
+            "verification_cmd": "cargo test --workspace"
+        }),
+    )
+    .await;
+    assert_ne!(auto_task_res["result"]["isError"], true);
+    let auto_plan = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        25,
+        "swarm_resource_plan",
+        json!({ "swarm_id": swarm_id }),
+    )
+    .await;
+    assert_ne!(auto_plan["result"]["isError"], true);
+    assert_eq!(auto_plan["result"]["structuredContent"]["source"], "swarm_tasks");
+    assert_eq!(
+        auto_plan["result"]["structuredContent"]["waves"][0]["tasks"][0]["tier"],
+        "heavy_build"
+    );
 
     shutdown.cancel();
     handle.await.unwrap();

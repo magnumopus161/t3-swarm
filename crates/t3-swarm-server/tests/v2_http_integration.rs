@@ -621,7 +621,50 @@ async fn v2_http_endpoints_end_to_end() {
     assert_eq!(quotas_resp["quotas"][0]["model"], "gpt-5");
     assert_eq!(quotas_resp["quotas"][0]["status"], "exhausted");
 
-    // 7. Public fallback must return 404 (not 401), favicon must return SVG 200,
+    // 7. GET /api/v1/system/resources
+    let sys_resp = client
+        .get(format!("{base}/api/v1/system/resources"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sys_resp.status(), reqwest::StatusCode::OK);
+    let sys: Value = sys_resp.json().await.unwrap();
+    let logical = sys["logical_cpus"].as_u64().expect("logical_cpus");
+    let physical = sys["physical_cpus"].as_u64().expect("physical_cpus");
+    assert!(logical >= 1);
+    assert!(physical >= 1 && physical <= logical);
+    let total_ram = sys["total_ram_mb"].as_u64().expect("total_ram_mb");
+    let avail_ram = sys["available_ram_mb"].as_u64().expect("available_ram_mb");
+    assert!(total_ram >= 512);
+    assert!(avail_ram <= total_ram);
+    let ram_pct = sys["ram_used_pct"].as_f64().expect("ram_used_pct");
+    assert!((0.0..=100.0).contains(&ram_pct));
+    assert!(sys["load_avg_1m"].is_null() || sys["load_avg_1m"].is_number());
+    assert!(matches!(
+        sys["pressure"].as_str(),
+        Some("low" | "normal" | "high" | "critical")
+    ));
+    let slots = sys["recommended_slots"].as_object().expect("recommended_slots");
+    for key in [
+        "light_io",
+        "medium_dev",
+        "heavy_build",
+        "heavy_lto_release",
+        "max_total_agents",
+    ] {
+        assert!(slots.contains_key(key), "missing slot key {key}");
+    }
+    assert!(slots["max_total_agents"].as_u64().unwrap_or(0) >= 1);
+    let env = sys["recommended_env"].as_object().expect("recommended_env");
+    assert!(env["CARGO_BUILD_JOBS"].is_string());
+    assert!(env["NODE_OPTIONS"].is_string());
+    assert!(env["RAYON_NUM_THREADS"].is_string());
+    assert!(env["NODE_OPTIONS"]
+        .as_str()
+        .unwrap()
+        .contains("--max-old-space-size="));
+
+    // 8. Public fallback must return 404 (not 401), favicon must return SVG 200,
     // and protected routes must continue requiring bearer auth.
     let missing_route = client
         .get(format!("{base}/does-not-exist"))

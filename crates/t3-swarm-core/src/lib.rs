@@ -11,6 +11,7 @@ pub mod optimizer;
 pub mod pricing;
 pub mod profiles;
 pub mod reliability;
+pub mod resource_governor;
 pub mod skill_harvester;
 pub mod state_machine;
 pub mod transcript_sync;

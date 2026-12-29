@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use t3_swarm_core::{
     config::configured_port,
-    generate_auth_token, now_rfc3339, repo,
+    generate_auth_token, now_rfc3339, repo, resource_governor,
     skill_harvester, transcript_sync,
     v2_repo::{self, MemoryPutRequest, RecordUsageRequest, UpsertSkillRequest},
     DaemonDiscovery, MemberRole, RuntimePaths, SkillSourceType, SwarmDb, SwarmStatus,
@@ -380,6 +380,7 @@ pub fn collect_doctor_report(
         .unwrap_or_else(|| "auto".to_string());
     let wake_effective_mode = detect_wake_effective_mode(|k| std::env::var(k).ok());
     let pdd_and_math_backends = detect_pdd_and_math_backends();
+    let host_resources = resource_governor::probe_host_resources_report();
     let has_env = |key: &str| {
         std::env::var(key)
             .ok()
@@ -425,6 +426,7 @@ pub fn collect_doctor_report(
         "acp_mcp_call_set": has_env("T3_ACP_MCP_CALL"),
         "acp_mcp_node_set": has_env("T3_ACP_MCP_NODE"),
         "pdd_and_math_backends": pdd_and_math_backends,
+        "host_resources": host_resources,
         "skills": skills,
     })
 }
@@ -1033,6 +1035,27 @@ mod tests {
         for key in ["pdd", "verus", "lean", "tlc", "python", "ast-grep"] {
             assert!(backends.contains_key(key), "missing backend key {key}");
         }
+        let hr = report["host_resources"]
+            .as_object()
+            .expect("host_resources object");
+        for key in [
+            "logical_cpus",
+            "physical_cpus",
+            "total_ram_mb",
+            "available_ram_mb",
+            "ram_used_pct",
+            "load_avg_1m",
+            "recommended_slots",
+            "recommended_env",
+            "pressure",
+        ] {
+            assert!(hr.contains_key(key), "missing host_resources key {key}");
+        }
+        assert!(hr["logical_cpus"].as_u64().unwrap_or(0) >= 1);
+        assert!(hr["recommended_slots"]["max_total_agents"].as_u64().unwrap_or(0) >= 1);
+        assert!(hr["recommended_env"]["CARGO_BUILD_JOBS"].is_string());
+        assert!(hr["recommended_env"]["RAYON_NUM_THREADS"].is_string());
+        assert!(hr["recommended_env"]["NODE_OPTIONS"].is_string());
 
         // Overwrite with stale content -> doctor flags up_to_date false; force repairs it
         std::fs::write(&skill_file, "stale").unwrap();

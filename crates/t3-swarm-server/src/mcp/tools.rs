@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use rmcp::{
     handler::server::{
         router::tool::ToolRouter,
@@ -18,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use t3_swarm_core::{
     repo::{self, *},
+    resource_governor::{self, GovernorPolicy, HostResourcesReport, ScheduledTaskSpec},
     v2_repo::{self, *},
     ArtifactKind, ControlAction, CoreError, CritiqueSeverity, CritiqueStance, CritiqueStatus,
     CustomStageSpec, MemberRole, MemberState, MemoryTier, PostKind, QuotaRouteTarget,
@@ -63,7 +66,7 @@ fn normalize_quota_policy(raw: Option<Value>) -> Option<Value> {
 }
 
 // ============================================================================
-// Tool Input DTOs (all 29 canonical MCP tools)
+// Tool Input DTOs (all 30 canonical MCP tools)
 // ============================================================================
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -461,6 +464,14 @@ pub struct SwarmFactoryGateParams {
     pub evidence_artifact_id: Option<String>,
     pub member: Option<String>,
     pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmResourcePlanParams {
+    /// Optional swarm ID used to auto-load open tasks and DAG edges when `tasks` is omitted.
+    pub swarm_id: Option<String>,
+    /// Optional explicit task specs to pack into safe CPU+RAM dispatch waves.
+    pub tasks: Option<Vec<ScheduledTaskSpec>>,
 }
 
 // ============================================================================
@@ -1416,6 +1427,115 @@ impl SwarmMcpServer {
             }
             other => err_result(CoreError::InvalidArgument(format!("invalid swarm_factory_gate action '{other}'; expected 'update' or 'list'"))),
         }
+    }
+
+    // --- Host Resource Admission & Wave Scheduler (1) ---
+
+    #[tool(name = "swarm_resource_plan", description = "Probe live host CPU/RAM telemetry, compute safe concurrency slots and env limits, and pack DAG tasks into CPU+RAM dispatch waves.")]
+    async fn swarm_resource_plan(&self, Parameters(p): Parameters<SwarmResourcePlanParams>) -> Result<CallToolResult, McpError> {
+        let (specs, source): (Vec<ScheduledTaskSpec>, &'static str) = match p.tasks {
+            Some(explicit) => (explicit, "explicit_tasks"),
+            None => match p.swarm_id.as_deref() {
+                Some(swarm_id) => {
+                    let (tasks, deps) = match repo::list_tasks(&self.state.db, swarm_id, None, None) {
+                        Ok(pair) => pair,
+                        Err(e) => return err_result(e),
+                    };
+                    let open_tasks: Vec<_> = tasks
+                        .into_iter()
+                        .filter(|t| !t.status.is_terminal())
+                        .collect();
+                    let open_ids: HashSet<String> =
+                        open_tasks.iter().map(|t| t.task_id.clone()).collect();
+                    let mut dep_map: HashMap<String, Vec<String>> = HashMap::new();
+                    for edge in deps {
+                        if open_ids.contains(&edge.task_id)
+                            && open_ids.contains(&edge.depends_on_task_id)
+                        {
+                            dep_map
+                                .entry(edge.task_id)
+                                .or_default()
+                                .push(edge.depends_on_task_id);
+                        }
+                    }
+                    let inferred = open_tasks
+                        .into_iter()
+                        .map(|t| {
+                            let tier = resource_governor::infer_workload_tier(
+                                &t.title,
+                                &t.description,
+                                t.verification_cmd.as_deref(),
+                                &t.metadata,
+                            );
+                            let est_duration_secs = t
+                                .metadata
+                                .get("est_duration_secs")
+                                .and_then(|v| v.as_f64())
+                                .filter(|v| v.is_finite() && *v >= 0.0)
+                                .unwrap_or_else(|| tier.default_duration_secs());
+                            let mut depends_on = dep_map.remove(&t.task_id).unwrap_or_default();
+                            depends_on.sort();
+                            ScheduledTaskSpec {
+                                task_id: t.task_id,
+                                tier,
+                                est_duration_secs,
+                                depends_on,
+                            }
+                        })
+                        .collect();
+                    (inferred, "swarm_tasks")
+                }
+                None => (Vec::new(), "host_only"),
+            },
+        };
+
+        let host = match tokio::task::spawn_blocking(resource_governor::probe_host_resources).await {
+            Ok(h) => h,
+            Err(e) => return err_result(CoreError::Io(std::io::Error::other(format!("failed to probe host resources: {e}")))),
+        };
+        let policy = GovernorPolicy::default();
+        let admission = resource_governor::compute_concurrency_slots(&host, &policy);
+        let plan = match resource_governor::plan_dispatch_waves(&host, &policy, &specs) {
+            Ok(pl) => pl,
+            Err(e) => return err_result(e.into()),
+        };
+        let host_report = HostResourcesReport::from_host_and_admission(&host, &admission);
+        let summary = format!(
+            "Host pressure={} ({}/{} MB free, {}p/{}t) — slots: light_io={}, medium_dev={}, heavy_build={}, lto={} | {} wave(s) planned from {} ({} warning(s)).",
+            host_report.pressure.as_str(),
+            host_report.available_ram_mb,
+            host_report.total_ram_mb,
+            host_report.physical_cpus,
+            host_report.logical_cpus,
+            host_report.recommended_slots.light_io,
+            host_report.recommended_slots.medium_dev,
+            host_report.recommended_slots.heavy_build,
+            host_report.recommended_slots.heavy_lto_release,
+            plan.waves.len(),
+            source,
+            plan.warnings.len(),
+        );
+        ok_result(
+            summary,
+            json!({
+                "logical_cpus": host_report.logical_cpus,
+                "physical_cpus": host_report.physical_cpus,
+                "total_ram_mb": host_report.total_ram_mb,
+                "available_ram_mb": host_report.available_ram_mb,
+                "ram_used_pct": host_report.ram_used_pct,
+                "load_avg_1m": host_report.load_avg_1m,
+                "pressure": host_report.pressure,
+                "usable_cpus": plan.usable_cpus,
+                "usable_ram_mb": plan.usable_ram_mb,
+                "recommended_slots": host_report.recommended_slots,
+                "recommended_env": host_report.recommended_env,
+                "cpm_makespan_secs": plan.cpm_makespan_secs,
+                "estimated_wave_makespan_secs": plan.estimated_wave_makespan_secs,
+                "waves": plan.waves,
+                "warnings": plan.warnings,
+                "source": source,
+            }),
+        )
     }
 }
 

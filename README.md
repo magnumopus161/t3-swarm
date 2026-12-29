@@ -13,6 +13,7 @@ Universal multi-agent `/swarm` orchestrator and **Software Factory** plugin for 
 
 ## What's New in v2.2
 
+- **Planning swarms** turn a bounded delivery objective into a validated task DAG. Ask for plan-only mode to review the saved plan, or authorize delivery in the same prompt. See [Plan and deliver from one prompt](#plan-and-deliver-from-one-prompt).
 - **Resource-aware scheduling** uses host CPU and available memory to recommend worker concurrency and group ready tasks into waves. Coordinators call `swarm_resource_plan` before dispatching parallel agents and apply its environment recommendations when launching builds.
 - **Host Resources & Concurrency** in Factory shows the host snapshot, pressure, and recommended worker slots. See the [scheduler specification](./docs/spec/08-resource-aware-agent-scheduler.md).
 - **Dashboard polish** improves readable status colors, responsive stage gates, and navigation in narrow panels.
@@ -24,10 +25,10 @@ Universal multi-agent `/swarm` orchestrator and **Software Factory** plugin for 
 - **Self-Evolving Workflows (`workflow_evolver.rs`)** - AFlow-lite MCTS/UCB1 archive with safe mutations & 3-objective Pareto frontier, plus Brier/Log strictly proper scoring rules and collusion-guarded peer prediction feeding `agent_calibration`.
 - **Self-Hosted Audit & Reliability Hardening** - automatic MCP stdio proxy session re-initialization on `401` and `404`, Axum `.route_layer` auth scoping (clean `404` for unknown routes + SVG pixel-bee `/favicon.ico`), resolved critique threads automatically closing child rebuttals, `ok_result` structured JSON fallback, `McpAppTransport` tool alignment, header title truncation fix, and **zero-warning `cargo clippy --workspace --all-targets -- -D warnings`**.
 
-## Highlights (v2.0 Core)
+## Highlights
 
-- **29 MCP Tools** - 17 core lifecycle/member/board/DAG/UI tools plus **12 v2 Factory tools** (`swarm_artifact_add`, `swarm_usage_report`, `swarm_telemetry`, `swarm_critique`, `swarm_checkpoint`, `swarm_memory_put`, `swarm_memory_search`, `swarm_skill_search`, `swarm_skill_upsert`, `swarm_quota_route`, `swarm_factory_init`, `swarm_factory_gate`).
-- **16 Built-in Specialist Profiles** - seeded idempotently on daemon startup across architecture, Rust backend, frontend UI, database/perf, security auditing, QA/E2E, DevOps/CI, adversarial red-team review (`profile-critic`), arbitration (`profile-judge`), token optimization (`profile-optimizer`), formal verification (`profile-prover`), quantitative finance (`profile-quant-analyst`, `profile-risk-officer`), content (`profile-content-strategist`, `profile-fact-checker`), and mathematics (`profile-math-researcher`).
+- **31 MCP tools** cover swarm state, the task DAG, the dashboard, Factory workflows, resource planning (`swarm_resource_plan`), and plan validation and persistence (`swarm_apply_plan`).
+- **19 built-in specialist profiles** include the Product Owner (`profile-product-owner`), Business Analyst (`profile-business-analyst`), and Brainstormer (`profile-brainstormer`). The [User Guide lists all profiles](./docs/USER_GUIDE.md#52-19-built-in-specialist-profiles).
 - **Software Factory & 4 Multi-Domain Pipeline Presets** - built-in stage-gate workflows for `software_factory` (8 stages), `trading_quant` (7 stages), `content_automation` (7 stages), and `math_research` (6 stages), plus custom stages.
 - **DB-Enforced Human Approval Gates** - sensitive gates (`human_approval_gate` for live orders and public publishing) cannot be self-approved by agents (`swarm_factory_gate` hardcodes `human_approved: false`); only the CSRF-guarded dashboard endpoint `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` unlocks them.
 - **GitHub Next `pdd-kit` Proof-Driven Development** - workflows for `pdd-plan`, `pdd-prove` (Verus, Lean 4, TLA+, Pulse-C/C#), mutant killing, and `proof_report` Trust Trail artifacts (**Proven** / **Tested** / **Trusted Assumptions**) surfaced directly in the dashboard.
@@ -46,7 +47,7 @@ T3 Code Agent(s)
    |  stdio (JSON-RPC)
    v
 t3-swarm mcp  --(auto-spawn & bearer token reload)-->  t3-swarm serve (127.0.0.1:4731)
-                                                          |-- Streamable HTTP MCP (/mcp, 30 tools)
+                                                          |-- Streamable HTTP MCP (/mcp, 31 tools)
                                                           |-- REST & WS API (/api/v1/*, v1 + v2)
                                                           |-- Embedded 5-Tab UI (/, /swarm/:id)
                                                           |-- Static Snapshot (/inline-html)
@@ -56,8 +57,8 @@ t3-swarm mcp  --(auto-spawn & bearer token reload)-->  t3-swarm serve (127.0.0.1
 ```
 
 - **Workspace crates:**
-  - `crates/t3-swarm-core`: SQLite WAL + FTS5 schema (`0001_init.sql`, `0002_v2_factory.sql`), 16 built-in profiles, pricing table, skill harvester, transcript sync, IDs, state machines, `@mention` parser, DAG cycle detector, bounce guard, and recursive spawn guardrails.
-  - `crates/t3-swarm-server`: `rmcp` MCP server (30 tools) & resources, `axum` REST/WS server (v1 + v2 routes, safe screenshot streaming, CSRF-guarded human gate approval), loopback security, `@monitor` watchdog, Auto-Mode-B Wake Bridge, `rust-embed` assets.
+  - `crates/t3-swarm-core`: SQLite WAL + FTS5 schema (`0001_init.sql`, `0002_v2_factory.sql`), 19 built-in profiles, pricing table, skill harvester, transcript sync, IDs, state machines, `@mention` parser, DAG cycle detector, bounce guard, and recursive spawn guardrails.
+  - `crates/t3-swarm-server`: `rmcp` MCP server (31 tools) & resources, `axum` REST/WS server (v1 + v2 routes, safe screenshot streaming, CSRF-guarded human gate approval), loopback security, `@monitor` watchdog, Auto-Mode-B Wake Bridge, `rust-embed` assets.
   - `crates/t3-swarm-cli`: `t3-swarm` binary (`mcp`, `serve`, `status`, `open`, `stop`, `install-skill`, `harvest-skills`, `sync-usage`, `skill-import`, `doctor`).
 - **Frontend:** `ui/` (`Vite` + `Preact` + `TypeScript` + `@xyflow/react` + `lucide-preact` + embedded `Inter` Variable font).
 - **Agent protocol skill:** [skill/SKILL.md](./skill/SKILL.md) (`name: t3-swarm`).
@@ -93,6 +94,16 @@ Verify health, effective wake mode, and installed proof/math backends:
 ```sh
 t3-swarm doctor
 ```
+
+### Plan and deliver from one prompt
+
+Paste this into a T3 Code thread in your project.
+
+> Use the `t3-swarm` skill to plan and deliver a local CSV export for the existing report command. Add `--format csv` with a header row, preserve the default text output, and add a regression test for each format. Keep changes to the report command and its tests. Have the Product Owner define scope, the Business Analyst write acceptance criteria, and the Brainstormer compare implementation options. As Coordinator, save the task DAG with `swarm_apply_plan`, then delegate implementation and independent verification as resources allow. Keep delivery local and report the verified results.
+
+For **plan-only mode**, ask the Coordinator to stop after saving the DAG and return the swarm ID, task dependencies, and open decisions. Implementation and verification wait for a follow-up request to execute.
+
+The daemon validates and persists the DAG through `swarm_apply_plan`. The T3 Code Coordinator calls native or T3 delegation tools to run agents. During delivery it checks `swarm_task_ready` and `swarm_resource_plan` and launches eligible work that fits the recommended wave. Resource recommendations are advisory. External actions require separate user authorization. See the [planning workflow in the User Guide](./docs/USER_GUIDE.md#32-planning-swarm-workflow).
 
 ## CLI Commands
 

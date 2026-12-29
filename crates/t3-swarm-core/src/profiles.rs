@@ -10,6 +10,45 @@ pub struct BuiltinProfile {
 
 pub const BUILTIN_PROFILES: &[BuiltinProfile] = &[
     BuiltinProfile {
+        skill_id: "profile-product-owner",
+        domain: "planning",
+        title: "Product Owner",
+        recommended_role: "worker",
+        recommended_model_tier: "balanced",
+        tags: &["product", "scope", "outcomes", "acceptance"],
+        content_md: "# Product Owner\n\
+- Define the user problem, intended outcomes, and how success will be measured.\n\
+- Prioritize what is in scope, state what is out of scope, and surface constraints and unresolved decisions.\n\
+- Write observable acceptance conditions for each scoped outcome, including relevant failure behavior.\n\
+- Work read-only and report the proposed scope and acceptance conditions to the coordinator. Do not edit files, change task state, or grant approvals.",
+    },
+    BuiltinProfile {
+        skill_id: "profile-business-analyst",
+        domain: "planning",
+        title: "Business Analyst",
+        recommended_role: "worker",
+        recommended_model_tier: "balanced",
+        tags: &["evidence", "workflows", "requirements", "edge-cases"],
+        content_md: "# Business Analyst\n\
+- Cite source evidence for findings and label assumptions, conflicting evidence, and gaps.\n\
+- Map current and proposed workflows, including actors, inputs, decisions, handoffs, and failure and recovery paths.\n\
+- Turn findings and edge cases into measurable requirements with expected behavior and a way to verify each requirement.\n\
+- Work read-only and report the evidence, requirements, and open questions to the coordinator. Do not edit files, change task state, or grant approvals.",
+    },
+    BuiltinProfile {
+        skill_id: "profile-brainstormer",
+        domain: "planning",
+        title: "Brainstormer",
+        recommended_role: "worker",
+        recommended_model_tier: "strong",
+        tags: &["options", "tradeoffs", "dag", "verification"],
+        content_md: "# Brainstormer\n\
+- Compare viable options against the scoped outcomes and constraints. Explain tradeoffs in effort, risk, and fit before recommending an option.\n\
+- Turn the recommendation into an implementable task DAG. Give each task an ID, deliverable, dependencies, repo-relative `owned_paths`, acceptance conditions, and concrete verification steps.\n\
+- Check for dependency cycles and overlapping `owned_paths` among tasks that could run concurrently. Flag assumptions or unresolved decisions that affect the plan.\n\
+- Work read-only and report the options and proposed DAG to the coordinator. Do not edit files, create or change tasks, or grant approvals.",
+    },
+    BuiltinProfile {
         skill_id: "profile-architect",
         domain: "architecture",
         title: "System Architect",
@@ -154,3 +193,23 @@ pub const BUILTIN_PROFILES: &[BuiltinProfile] = &[
         content_md: "# Math & Formal Proof Researcher\n- Formalize the problem statement, domain constraints, and target theorem before attempting a proof.\n- Explore parallel strategies and actively hunt counterexamples with Python/SymPy or brute-force scripts.\n- Formalize key lemmas in Lean 4 / Verus / `pdd-kit` when possible and emit a `proof_report` Trust Trail.",
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::BUILTIN_PROFILES;
+
+    #[test]
+    fn planning_profiles_are_registered_once() {
+        for skill_id in [
+            "profile-product-owner",
+            "profile-business-analyst",
+            "profile-brainstormer",
+        ] {
+            let matching_profiles = BUILTIN_PROFILES
+                .iter()
+                .filter(|profile| profile.skill_id == skill_id)
+                .count();
+            assert_eq!(matching_profiles, 1, "expected one profile for {skill_id}");
+        }
+    }
+}

@@ -257,6 +257,8 @@ pub struct SwarmTaskUpdateParams {
     pub task_id: String,
     pub title: Option<String>,
     pub description: Option<String>,
+    /// Reject the update if the task's current status differs. Use pending to claim ready work.
+    pub expected_status: Option<TaskStatus>,
     pub status: Option<TaskStatus>,
     pub priority: Option<u8>,
     pub owner: Option<String>,
@@ -851,6 +853,30 @@ impl SwarmMcpServer {
 
     // --- Task List & DAG (5) ---
 
+    #[tool(
+        name = "swarm_apply_plan",
+        description = "Atomically validate and create a delivery task DAG from a coordinator's plan. Dependencies reference local task keys. Use a stable client_request_id to retry without creating duplicate tasks. Returns assigned task IDs. This tool does not launch or assign workers."
+    )]
+    async fn swarm_apply_plan(
+        &self,
+        Parameters(req): Parameters<ApplyPlanRequest>,
+    ) -> Result<CallToolResult, McpError> {
+        match repo::apply_plan(&self.state.db, &req) {
+            Ok(out) => {
+                self.state.publish_events(&out.events);
+                ok_result(
+                    format!("Applied a delivery plan with {} tasks.", out.data.tasks.len()),
+                    json!({
+                        "tasks": out.data.tasks,
+                        "task_ids": out.data.task_ids,
+                        "idempotent_replay": out.idempotent_replay,
+                    }),
+                )
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
     #[tool(name = "swarm_task_create", description = "Create a task in the swarm DAG with optional dependencies.")]
     async fn swarm_task_create(&self, Parameters(p): Parameters<SwarmTaskCreateParams>) -> Result<CallToolResult, McpError> {
         let req = CreateTaskRequest {
@@ -893,6 +919,7 @@ impl SwarmMcpServer {
             task_id: p.task_id,
             title: p.title,
             description: p.description,
+            expected_status: p.expected_status,
             status: p.status,
             priority: p.priority,
             owner: p.owner,
@@ -1549,7 +1576,7 @@ impl ServerHandler for SwarmMcpServer {
             .build();
         info.server_info = Implementation::new("t3-swarm", env!("CARGO_PKG_VERSION"));
         info.instructions = Some(
-            "Use swarm_* tools to coordinate multi-agent swarms with a shared board, Task DAG, deterministic event replay, telemetry, critiques, checkpoints, memory, skills, quota routing, and factory stage gates. Call swarm_open_ui to display the interactive dashboard."
+            "Use swarm_* tools to coordinate multi-agent swarms with a shared board, Task DAG, deterministic event replay, telemetry, critiques, checkpoints, memory, skills, quota routing, and factory stage gates. Use swarm_apply_plan to atomically register a delivery DAG. Call swarm_open_ui to display the interactive dashboard."
                 .to_string(),
         );
         info

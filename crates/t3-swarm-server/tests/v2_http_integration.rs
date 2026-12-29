@@ -66,7 +66,7 @@ async fn v2_http_endpoints_end_to_end() {
 
     let db = SwarmDb::open_in_memory().unwrap();
     let seeded = v2_repo::seed_builtin_profiles(&db).unwrap();
-    assert_eq!(seeded, 16);
+    assert_eq!(seeded, t3_swarm_core::profiles::BUILTIN_PROFILES.len());
 
     let main_swarm = repo::init_swarm(
         &db,

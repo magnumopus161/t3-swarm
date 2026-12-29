@@ -514,6 +514,7 @@ mod tests {
         repo::update_task(
             &db,
             &UpdateTaskRequest {
+                expected_status: None,
                 swarm_id: sid.clone(),
                 task_id: task.task_id.clone(),
                 title: None,
@@ -818,6 +819,7 @@ mod tests {
         repo::update_task(
             &db1,
             &UpdateTaskRequest {
+                expected_status: None,
                 swarm_id: sw1.swarm_id.clone(),
                 task_id: t1.task_id,
                 title: None,

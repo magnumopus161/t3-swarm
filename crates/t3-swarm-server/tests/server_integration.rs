@@ -138,7 +138,7 @@ async fn server_rest_mcp_and_ui_end_to_end() {
     let list_body = list_resp.text().await.unwrap();
     let list_json = parse_sse_or_json(&list_ct, &list_body);
     let tools = list_json["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 30, "expected 30 MCP tools, got {}", tools.len());
+    assert_eq!(tools.len(), 31, "expected 31 MCP tools, got {}", tools.len());
     let tool_names: Vec<&str> = tools
         .iter()
         .filter_map(|t| t["name"].as_str())
@@ -157,6 +157,7 @@ async fn server_rest_mcp_and_ui_end_to_end() {
         "swarm_factory_init",
         "swarm_factory_gate",
         "swarm_resource_plan",
+        "swarm_apply_plan",
     ] {
         assert!(
             tool_names.contains(&expected_name),
@@ -560,7 +561,10 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
     let skill_list = all_skills["result"]["structuredContent"]["skills"]
         .as_array()
         .expect("skills array");
-    assert!(skill_list.len() >= 16, "expected >=16 seeded profiles, got {}", skill_list.len());
+    for profile in ["profile-product-owner", "profile-business-analyst", "profile-brainstormer"] {
+        assert!(skill_list.iter().any(|skill| skill["skill_id"] == profile));
+    }
+    assert!(skill_list.len() >= t3_swarm_core::profiles::BUILTIN_PROFILES.len());
 
     let prover_res = mcp_call_tool(
         &client,
@@ -991,6 +995,105 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
         auto_plan["result"]["structuredContent"]["waves"][0]["tasks"][0]["tier"],
         "heavy_build"
     );
+
+    let before = mcp_call_tool(
+        &client, &base, &token, sid_opt, 26, "swarm_get", json!({ "swarm_id": swarm_id }),
+    ).await;
+    let before_snapshot = &before["result"]["structuredContent"];
+    let mut delivery = json!({
+        "swarm_id": swarm_id,
+        "client_request_id": "delivery-test-v1",
+        "plan": [
+            {
+                "key": "verify",
+                "title": "Verify output",
+                "description": "Check the saved report after it is written.",
+                "acceptance_criteria": ["The report has a results table."],
+                "depends_on": ["write"],
+                "profile_id": "profile-does-not-exist"
+            },
+            {
+                "key": "write",
+                "title": "Write report",
+                "description": "Save the results in the workspace.",
+                "acceptance_criteria": ["The report has a results table."],
+                "owned_paths": ["docs/report.md"],
+                "profile_id": "profile-backend-rust",
+                "workload_tier": "light_io",
+                "est_duration_secs": 45
+            }
+        ]
+    });
+    let rejected = mcp_call_tool(
+        &client, &base, &token, sid_opt, 27, "swarm_apply_plan", delivery.clone(),
+    ).await;
+    assert_eq!(rejected["result"]["isError"], true);
+    let unchanged = mcp_call_tool(
+        &client, &base, &token, sid_opt, 28, "swarm_get", json!({ "swarm_id": swarm_id }),
+    ).await;
+    assert_eq!(unchanged["result"]["structuredContent"]["tasks"], before_snapshot["tasks"]);
+    assert_eq!(
+        unchanged["result"]["structuredContent"]["latest_event_seq"],
+        before_snapshot["latest_event_seq"],
+    );
+
+    delivery["plan"][0]["profile_id"] = json!("profile-qa-e2e");
+    let mut cyclic = delivery.clone();
+    cyclic["plan"][1]["depends_on"] = json!(["verify"]);
+    let cycle = mcp_call_tool(
+        &client, &base, &token, sid_opt, 29, "swarm_apply_plan", cyclic,
+    ).await;
+    assert_eq!(cycle["result"]["isError"], true);
+
+    let mut conflict = delivery.clone();
+    conflict["plan"][0]["depends_on"] = json!([]);
+    conflict["plan"][0]["owned_paths"] = json!(["DOCS"]);
+    let overlap = mcp_call_tool(
+        &client, &base, &token, sid_opt, 30, "swarm_apply_plan", conflict,
+    ).await;
+    assert_eq!(overlap["result"]["isError"], true);
+
+    let applied = mcp_call_tool(
+        &client, &base, &token, sid_opt, 31, "swarm_apply_plan", delivery.clone(),
+    ).await;
+    assert_ne!(applied["result"]["isError"], true, "{applied:?}");
+    let applied = &applied["result"]["structuredContent"];
+    assert_eq!(applied["tasks"].as_array().unwrap().len(), 2);
+    assert_eq!(applied["tasks"][0]["metadata"]["workload_tier"], "light_io");
+    assert_eq!(applied["tasks"][0]["metadata"]["acceptance_criteria"][0], "The report has a results table.");
+    let write_id = &applied["task_ids"]["write"];
+    let verify_id = &applied["task_ids"]["verify"];
+    let retried = mcp_call_tool(
+        &client, &base, &token, sid_opt, 32, "swarm_apply_plan", delivery,
+    ).await;
+    assert_eq!(retried["result"]["structuredContent"]["idempotent_replay"], true);
+    assert_eq!(retried["result"]["structuredContent"]["task_ids"], applied["task_ids"]);
+
+    let ready = mcp_call_tool(
+        &client, &base, &token, sid_opt, 33, "swarm_task_ready", json!({ "swarm_id": swarm_id }),
+    ).await;
+    let ready_tasks = ready["result"]["structuredContent"]["tasks"].as_array().unwrap();
+    assert!(ready_tasks.iter().any(|task| task["task_id"] == *write_id));
+    assert!(!ready_tasks.iter().any(|task| task["task_id"] == *verify_id));
+
+    let claim_args = |task_id| json!({
+        "swarm_id": swarm_id,
+        "task_id": task_id,
+        "expected_status": "pending",
+        "status": "in_progress"
+    });
+    let not_ready = mcp_call_tool(
+        &client, &base, &token, sid_opt, 34, "swarm_task_update", claim_args(verify_id),
+    ).await;
+    assert_eq!(not_ready["result"]["isError"], true);
+    let claimed = mcp_call_tool(
+        &client, &base, &token, sid_opt, 35, "swarm_task_update", claim_args(write_id),
+    ).await;
+    assert_ne!(claimed["result"]["isError"], true, "{claimed:?}");
+    let duplicate = mcp_call_tool(
+        &client, &base, &token, sid_opt, 36, "swarm_task_update", claim_args(write_id),
+    ).await;
+    assert_eq!(duplicate["result"]["isError"], true);
 
     shutdown.cancel();
     handle.await.unwrap();

@@ -1719,7 +1719,7 @@ mod tests {
         .unwrap();
 
         // 1. Built-in profiles (16 universal multi-domain profiles incl. PDD Prover, Quant, Risk, Content, Fact Checker, Math)
-        assert_eq!(seed_builtin_profiles(&db).unwrap(), 16);
+        assert_eq!(seed_builtin_profiles(&db).unwrap(), BUILTIN_PROFILES.len());
         assert!(skill_search(&db, Some("Red Team"), None).unwrap().len() == 1);
         let pdd_skills = skill_search(&db, Some("pdd-kit"), None).unwrap();
         assert!(pdd_skills.len() >= 2 && pdd_skills.iter().any(|s| s.skill_id == "profile-prover"));

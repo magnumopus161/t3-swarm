@@ -12,7 +12,7 @@ Welcome to **t3-swarm**, a fast, single-binary Rust orchestrator that brings ful
 4. [Visual Tour of the T3 Code Dashboard](#4-visual-tour-of-the-t3-code-dashboard)
 5. [Multi-Domain Playbooks & Universal Domain Packs (v2.1)](#5-multi-domain-playbooks--universal-domain-packs-v21)
 6. [Mathematical Reliability & Autonomous Token Optimization](#6-mathematical-reliability--autonomous-token-optimization)
-7. [Complete 30-Tool MCP Reference](#7-complete-30-tool-mcp-reference)
+7. [Complete 31-Tool MCP Reference](#7-complete-31-tool-mcp-reference)
 8. [CLI Cheat Sheet, Environment Variables & Troubleshooting](#8-cli-cheat-sheet-environment-variables--troubleshooting)
 
 ---
@@ -26,7 +26,7 @@ T3 Code Agent(s)
    |  stdio JSON-RPC (with automatic 401/404 session re-init)
    v
 t3-swarm mcp  --->  t3-swarm serve (127.0.0.1:4731)
-                       |-- Streamable HTTP MCP (/mcp, 30 tools)
+                       |-- Streamable HTTP MCP (/mcp, 31 tools)
                        |-- REST & WebSocket API (/api/v1/*, v1 + v2)
                        |-- Embedded 5-Tab Dashboard (/, /swarm/:id)
                        |-- SEP-1865 MCP App (/mcp-app.html) & Static Snapshot
@@ -117,7 +117,7 @@ Example healthy `t3-swarm doctor` output:
 }
 ```
 
-> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 30-tool MCP schema.
+> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 31-tool MCP schema.
 
 ---
 
@@ -141,12 +141,34 @@ Example healthy `t3-swarm doctor` output:
 
 > Run a `t3-swarm` with the `math_research` preset to formalize the conjecture, dispatch two independent solvers plus a counterexample-hunting Python script, and summarize proof assumptions in a `proof_report` artifact.
 
-### 3.2 Coordinator Lifecycle Inside T3 Code
+### 3.2 Planning swarm workflow
+
+Start with a bounded objective, the files or features in scope, and how you want the result verified. Paste a single prompt into a T3 Code thread in the project.
+
+> Use the `t3-swarm` skill in plan-only mode for a local CSV export on the existing report command. Plan `--format csv` with a header row, preserve the default text output, and include one regression test per format. Scope the work to the report command and its tests. Have the Product Owner define scope, the Business Analyst write acceptance criteria, and the Brainstormer compare implementation options. As Coordinator, turn their recommendations into tasks for a worker and an independent verifier, then validate and save the DAG with `swarm_apply_plan`. Return the swarm ID, task dependencies, and open decisions. Stop before implementation and verification.
+
+| Participant | Responsibility |
+| --- | --- |
+| Product Owner (PO), `profile-product-owner` | Defines the outcome, priorities, and scope boundaries. |
+| Business Analyst (BA), `profile-business-analyst` | Turns the objective into requirements, edge cases, and testable acceptance criteria. |
+| Brainstormer, `profile-brainstormer` | Compares viable approaches and documents their tradeoffs. |
+| Coordinator | Resolves planning input into a task DAG and calls native or T3 delegation tools to run planning and delivery agents. |
+| Worker | Implements an assigned task within its file scope and records verification evidence for review. |
+| Verifier | Independently checks the worker's result against the acceptance criteria and reports a verdict. |
+
+1. The Coordinator initializes the swarm and delegates planning roles as needed. It combines their input into tasks with acceptance criteria, owned paths, verification steps, and dependencies.
+2. The Coordinator submits the plan with `swarm_apply_plan`. The daemon validates the task DAG and saves the tasks and dependencies in one transaction. In **plan-only mode**, the Coordinator returns the saved plan for review and stops before dispatching implementation or verification.
+3. To run the saved plan, ask the Coordinator to execute it using the swarm ID. To authorize local delivery in the original prompt, ask it to execute the validated plan after saving. The Coordinator uses `swarm_task_ready` to check dependency readiness and `swarm_resource_plan` to check current host capacity and suggested waves. It claims an eligible task using `swarm_task_update` with `expected_status: "pending"` before launching its worker. If the task already started or its prerequisites are unfinished, the claim fails. The Coordinator replans as work completes or host pressure changes.
+
+The daemon owns validation and durable state. The T3 Code agent owns execution, including decisions about when to call native or T3 delegations. The resource planner suggests concurrency and build settings. The Coordinator applies them when launching work, and machine-wide limits remain outside the planner's scope. External actions such as publishing, deploying, or placing orders require separate user authorization.
+
+### 3.3 Coordinator Lifecycle Inside T3 Code
 
 1. **Bootstrap:** Call `swarm_init` (title, goal, repo, branch, `cost_budget_usd`, `token_budget`), then `swarm_factory_init` (built-in preset or custom stage specs).
 2. **Load Context:** Query `swarm_memory_search` (reuse lessons from prior swarms) and `swarm_skill_search` (match built-in specialist profiles and harvested repo skills).
-3. **Recruit & Plan DAG:** Spawn specialists with `swarm_add_member` (`profile_id`, `parent_member`, `can_spawn_helpers`, `workspace_mode`), create tasks with `swarm_task_create`, and wire dependencies with `swarm_task_dep`.
-4. **Dispatch Parallel Workers in T3 Code:**
+3. **Register members and save the plan.** Use `swarm_add_member` to record member profiles and workspace modes. Use `swarm_apply_plan` to validate and persist a task DAG, or use `swarm_task_create` and `swarm_task_dep` for individual tasks and dependencies.
+4. **Dispatch eligible workers in T3 Code.**
+   - Check `swarm_task_ready` and `swarm_resource_plan` before launching work that fits the current wave.
    - Call `orchestrator_capabilities` once per thread before the first `delegate_task`.
    - Use `delegate_task` with `isolation: "worktree"` for concurrent code edits on disjoint files.
    - Use **`t3_thread_transfer`** (`fork` / `merge_back`) to clone a warm prompt-cached coordinator context into a new worker thread.
@@ -207,7 +229,7 @@ The **Factory** tab centralizes operational telemetry: total USD cost, prompt ca
 
 ### Host Resources & Concurrency
 
-Open **Factory** to see the daemon host's CPU count, available RAM, pressure level, and recommended concurrency. Before dispatching tasks, call `swarm_resource_plan` with the swarm ID to obtain a plan for the open task DAG. Dispatch one wave at a time and apply the recommended `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS`, and `NODE_OPTIONS` to the corresponding worker commands. Request a fresh plan when host pressure changes. These values are scheduling recommendations that the coordinator applies.
+Open **Factory** to see the daemon host's CPU count, available RAM, pressure level, and recommended concurrency. Use `swarm_task_ready` for dependency readiness and call `swarm_resource_plan` with the swarm ID to plan waves for the open task DAG. Dispatch ready tasks that fit the current wave and apply the recommended `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS`, and `NODE_OPTIONS` to the corresponding worker commands. Request a fresh plan when host pressure changes. These are advisory settings for the Coordinator's launches.
 
 Inspect the same host snapshot with `t3-swarm doctor` or `GET /api/v1/system/resources`. The [scheduler specification](./spec/08-resource-aware-agent-scheduler.md) describes workload tiers and defaults.
 
@@ -216,7 +238,7 @@ Inspect the same host snapshot with `t3-swarm doctor` or `GET /api/v1/system/res
 Scrolling down the **Factory** tab reveals:
 - **Debate & Critiques:** threaded `critique` / `rebuttal` / `ruling` cards with severity, round number, status, and clickable-looking `evidence_ref` chips. Resolving a thread via `ruling` closes both the root critique and any child rebuttals in the same swarm (`0 open / 6 total` below).
 - **Persistent Memory (FTS5):** live BM25 full-text search filtered by tier (`semantic`, `episodic`, `lesson`, `decision`), confidence score, tags, and hit count.
-- **Skills Catalog:** searchable catalog of all 16 built-in specialist profiles plus harvested repository and local `SKILL.md` skills (68 indexed in the live capture below).
+- **Skills Catalog:** searchable catalog of all 19 built-in specialist profiles plus harvested repository and local `SKILL.md` skills (68 indexed in the live capture below).
 - **Quotas & Failover:** provider/model availability cards, reset timestamps, cooldown timers, and configured fallback routes.
 
 ![Factory tab scrolled view showing resolved debate thread, FTS5 persistent memory, and 68-entry skills catalog](./images/06-factory-debates-memory-skills.png)
@@ -234,10 +256,11 @@ Scrolling down the **Factory** tab reveals:
 | `content_automation` | `topic_research` -> `outline_brief` -> `draft_copy` -> `fact_check_critic` -> `media_visual` -> `human_approval_gate` -> `schedule_publish` | **Yes** (`human_approval_gate`) |
 | `math_research` | `problem_formalize` -> `parallel_solvers` -> `counterexample_hunt` -> `formal_proof` -> `independent_verify` -> `final_writeup` | Optional |
 
-### 5.2 16 Built-in Specialist Profiles
+### 5.2 19 Built-in Specialist Profiles
 
 Seeded idempotently on daemon startup:
 
+- **Planning** includes `profile-product-owner`, `profile-business-analyst`, and `profile-brainstormer`.
 - **Engineering & Delivery:** `profile-architect`, `profile-backend-rust`, `profile-frontend-ui`, `profile-db-perf`, `profile-sec-auditor`, `profile-qa-e2e`, `profile-devops-ci`
 - **Review, Proof & Efficiency:** `profile-critic`, `profile-judge`, `profile-optimizer`, `profile-prover` (GitHub Next `pdd-kit` Trust Trail: Proven / Tested / Trusted Assumptions)
 - **Non-Coding Domains:** `profile-quant-analyst`, `profile-risk-officer`, `profile-content-strategist`, `profile-fact-checker`, `profile-math-researcher`
@@ -277,13 +300,13 @@ All statistical and optimization engines live in pure Rust inside `crates/t3-swa
 
 ---
 
-## 7. Complete 30-Tool MCP Reference
+## 7. Complete 31-Tool MCP Reference
 
 | Category | Tools |
 | --- | --- |
 | **Lifecycle & Discovery (5)** | `swarm_init`, `swarm_list`, `swarm_get`, `swarm_status`, `swarm_update` |
 | **Members & Recursive Spawn (3)** | `swarm_add_member`, `swarm_update_member`, `swarm_kill_member` |
-| **Task DAG (5)** | `swarm_task_create`, `swarm_task_list`, `swarm_task_ready`, `swarm_task_update`, `swarm_task_dep` |
+| **Task DAG (6)** | `swarm_apply_plan`, `swarm_task_create`, `swarm_task_list`, `swarm_task_ready`, `swarm_task_update`, `swarm_task_dep` |
 | **Board, Control & UI (4)** | `swarm_post`, `swarm_board_read`, `swarm_control`, `swarm_open_ui` |
 | **Artifacts & Proof Reports (1)** | `swarm_artifact_add` |
 | **Telemetry & Budget (2)** | `swarm_usage_report`, `swarm_telemetry` |
@@ -295,7 +318,9 @@ All statistical and optimization engines live in pure Rust inside `crates/t3-swa
 | **Quota Failover (1)** | `swarm_quota_route` |
 | **Factory Stage Gates (2)** | `swarm_factory_init`, `swarm_factory_gate` *(always passes `human_approved: false`)* |
 
-> For full JSON schemas, parameters, and REST equivalents, see [docs/spec/02-mcp-tools-and-api.md](./spec/02-mcp-tools-and-api.md) and [docs/spec/05-v2-software-factory-and-pdd.md](./spec/05-v2-software-factory-and-pdd.md).
+Use `swarm_apply_plan` with a `swarm_id` and a `plan` of tasks. Each task supplies a `key`, `title`, `description`, and `acceptance_criteria`. Optional `depends_on` entries reference keys in the same plan. The response includes the saved `tasks` and a `task_ids` map from plan keys to stored IDs. Reuse the same `client_request_id` when retrying the same submission to avoid duplicates. The daemon saves the plan in either mode, and execution begins when the Coordinator delegates work under the user's delivery request.
+
+> For more on the core and Factory tools, see [docs/spec/02-mcp-tools-and-api.md](./spec/02-mcp-tools-and-api.md) and [docs/spec/05-v2-software-factory-and-pdd.md](./spec/05-v2-software-factory-and-pdd.md).
 
 ---
 
@@ -330,7 +355,7 @@ All statistical and optimization engines live in pure Rust inside `crates/t3-swa
 ### Troubleshooting
 
 - **Browser shows stale UI after an upgrade:** Press **Ctrl+F5** (or hard-reload the Preview pane) to clear cached `/assets/index-*.js` bundles.
-- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 30-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
+- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 31-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
 - **Upgrading on Windows fails with "file in use":** Run `t3-swarm stop`, rename `t3-swarm.exe` to `t3-swarm.exe.old-<timestamp>`, copy the new binary, then run `t3-swarm doctor`. (`scripts/install.ps1` does this automatically.)
 - **Screenshot artifact returns 403:** Only artifacts registered with `kind: "screenshot"` and extensions `.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`, or `.gif` on local disk are served by `/api/v1/artifacts/{id}/file`.
 - **Human approval button fails with 403:** Ensure the request originates from loopback and carries header `X-T3-Swarm-Human: 1`. Agents calling `swarm_factory_gate` can never approve human-only gates.

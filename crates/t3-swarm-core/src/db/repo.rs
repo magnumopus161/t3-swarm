@@ -12,6 +12,8 @@ use crate::domain::*;
 use crate::error::CoreError;
 use crate::ids::*;
 use crate::mention::{parse_mentions, resolve_mentions};
+use crate::optimizer::{CpmTask, compute_cpm_schedule};
+use crate::resource_governor::WorkloadTier;
 use crate::state_machine::*;
 
 #[derive(Debug, Clone)]
@@ -825,12 +827,46 @@ pub struct CreateTaskRequest {
     pub pr_url: Option<String>,
 }
 
+/// A task in a coordinator-proposed backlog. Dependencies use plan-local keys.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlannedTask {
+    pub key: String,
+    pub title: String,
+    pub description: String,
+    pub acceptance_criteria: Vec<String>,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub owned_paths: Vec<String>,
+    pub profile_id: Option<String>,
+    pub workload_tier: Option<WorkloadTier>,
+    pub est_duration_secs: Option<f64>,
+    pub verification_cmd: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyPlanRequest {
+    pub swarm_id: String,
+    pub plan: Vec<PlannedTask>,
+    pub client_request_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppliedPlan {
+    pub tasks: Vec<Task>,
+    pub task_ids: BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateTaskRequest {
     pub swarm_id: String,
     pub task_id: String,
     pub title: Option<String>,
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_status: Option<TaskStatus>,
     pub status: Option<TaskStatus>,
     pub priority: Option<u8>,
     pub owner: Option<String>,
@@ -1895,112 +1931,7 @@ pub fn create_task(db: &SwarmDb, req: &CreateTaskRequest) -> Result<MutationOutc
         ensure_writable_swarm(&swarm)?;
         let now = now_rfc3339();
 
-        let task_id = if let Some(ref custom) = req.task_id {
-            validate_task_id(custom)?;
-            let exists: Option<String> = tx
-                .query_row(
-                    "SELECT task_id FROM tasks WHERE swarm_id = ?1 AND task_id = ?2",
-                    params![req.swarm_id, custom],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if exists.is_some() {
-                return Err(CoreError::TaskIdConflict(format!(
-                    "task_id '{custom}' already exists in swarm '{}'",
-                    req.swarm_id
-                )));
-            }
-            custom.clone()
-        } else {
-            let num = alloc_task_num(tx, &req.swarm_id, &now)?;
-            TaskId::from_seq(num).0
-        };
-
-        let owner_id = if let Some(ref o) = req.owner {
-            Some(resolve_member_ref_conn(tx, &req.swarm_id, o)?.member_id)
-        } else {
-            None
-        };
-        let reviewer_id = if let Some(ref r) = req.reviewer {
-            Some(resolve_member_ref_conn(tx, &req.swarm_id, r)?.member_id)
-        } else {
-            None
-        };
-
-        let priority = req.priority.unwrap_or(2).min(4);
-        let max_attempts = req.max_attempts.unwrap_or(3).clamp(1, 20);
-        let metadata = req.metadata.clone().unwrap_or_else(|| json!({}));
-
-        let merge_status = req.merge_status.clone().unwrap_or_else(|| "none".to_string());
-        tx.execute(
-            "INSERT INTO tasks (
-                swarm_id, task_id, parent_task_id, title, description, status, priority,
-                owner_member_id, reviewer_member_id, owned_paths_json, verification_cmd,
-                attempt_count, max_attempts, blocked_reason, auto_blocked_by_dep,
-                result_summary, metadata_json, created_at, updated_at, started_at, completed_at,
-                stage, merge_status, branch_name, head_sha, pr_url
-             ) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?8, ?9, ?10, 0, ?11, NULL, 0, NULL, ?12, ?13, ?13, NULL, NULL, ?14, ?15, ?16, ?17, ?18)",
-            params![
-                req.swarm_id,
-                task_id,
-                req.parent_task_id,
-                req.title.trim(),
-                req.description,
-                i64::from(priority),
-                owner_id,
-                reviewer_id,
-                serde_json::to_string(&req.owned_paths)?,
-                req.verification_cmd,
-                i64::from(max_attempts),
-                serde_json::to_string(&metadata)?,
-                now,
-                req.stage,
-                merge_status,
-                req.branch_name,
-                req.head_sha,
-                req.pr_url,
-            ],
-        )?;
-
-        let task = fetch_task_conn(tx, &req.swarm_id, &task_id)?;
-        let mut events = vec![append_event(
-            tx,
-            &req.swarm_id,
-            EventType::TaskCreated,
-            None,
-            Some(&task.task_id),
-            json!({ "task": task }),
-            &now,
-        )?];
-
-        if !req.depends_on.is_empty() {
-            let mut deps = fetch_deps_conn(tx, &req.swarm_id)?;
-            for up in &req.depends_on {
-                let _ = fetch_task_conn(tx, &req.swarm_id, up)?;
-                check_add_dependency(&deps, &task_id, up)?;
-                tx.execute(
-                    "INSERT OR IGNORE INTO task_dependencies (swarm_id, task_id, depends_on_task_id, created_at)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![req.swarm_id, task_id, up, now],
-                )?;
-                let dep = TaskDependency {
-                    swarm_id: req.swarm_id.clone(),
-                    task_id: task_id.clone(),
-                    depends_on_task_id: up.clone(),
-                    created_at: now.clone(),
-                };
-                deps.push(dep.clone());
-                events.push(append_event(
-                    tx,
-                    &req.swarm_id,
-                    EventType::TaskDepAdded,
-                    None,
-                    Some(&task_id),
-                    json!({ "dependency": dep, "task_id": task_id, "depends_on_task_id": up }),
-                    &now,
-                )?);
-            }
-        }
+        let (task, events) = insert_task(tx, req, &now)?;
 
         save_idempotency(
             tx,
@@ -2017,6 +1948,291 @@ pub fn create_task(db: &SwarmDb, req: &CreateTaskRequest) -> Result<MutationOutc
             idempotent_replay: false,
         })
     })
+}
+
+fn insert_task(
+    tx: &Transaction<'_>,
+    req: &CreateTaskRequest,
+    now: &str,
+) -> Result<(Task, Vec<EventEnvelope>), CoreError> {
+    let task_id = if let Some(ref custom) = req.task_id {
+        validate_task_id(custom)?;
+        let exists: Option<String> = tx
+            .query_row(
+                "SELECT task_id FROM tasks WHERE swarm_id = ?1 AND task_id = ?2",
+                params![req.swarm_id, custom],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_some() {
+            return Err(CoreError::TaskIdConflict(format!(
+                "task_id '{custom}' already exists in swarm '{}'",
+                req.swarm_id
+            )));
+        }
+        custom.clone()
+    } else {
+        let num = alloc_task_num(tx, &req.swarm_id, now)?;
+        TaskId::from_seq(num).0
+    };
+
+    let owner_id = if let Some(ref o) = req.owner {
+        Some(resolve_member_ref_conn(tx, &req.swarm_id, o)?.member_id)
+    } else {
+        None
+    };
+    let reviewer_id = if let Some(ref r) = req.reviewer {
+        Some(resolve_member_ref_conn(tx, &req.swarm_id, r)?.member_id)
+    } else {
+        None
+    };
+
+    let priority = req.priority.unwrap_or(2).min(4);
+    let max_attempts = req.max_attempts.unwrap_or(3).clamp(1, 20);
+    let metadata = req.metadata.clone().unwrap_or_else(|| json!({}));
+
+    let merge_status = req.merge_status.clone().unwrap_or_else(|| "none".to_string());
+    tx.execute(
+        "INSERT INTO tasks (
+            swarm_id, task_id, parent_task_id, title, description, status, priority,
+            owner_member_id, reviewer_member_id, owned_paths_json, verification_cmd,
+            attempt_count, max_attempts, blocked_reason, auto_blocked_by_dep,
+            result_summary, metadata_json, created_at, updated_at, started_at, completed_at,
+            stage, merge_status, branch_name, head_sha, pr_url
+         ) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?8, ?9, ?10, 0, ?11, NULL, 0, NULL, ?12, ?13, ?13, NULL, NULL, ?14, ?15, ?16, ?17, ?18)",
+        params![
+            req.swarm_id,
+            task_id,
+            req.parent_task_id,
+            req.title.trim(),
+            req.description,
+            i64::from(priority),
+            owner_id,
+            reviewer_id,
+            serde_json::to_string(&req.owned_paths)?,
+            req.verification_cmd,
+            i64::from(max_attempts),
+            serde_json::to_string(&metadata)?,
+            now,
+            req.stage,
+            merge_status,
+            req.branch_name,
+            req.head_sha,
+            req.pr_url,
+        ],
+    )?;
+
+    let task = fetch_task_conn(tx, &req.swarm_id, &task_id)?;
+    let mut events = vec![append_event(
+        tx,
+        &req.swarm_id,
+        EventType::TaskCreated,
+        None,
+        Some(&task.task_id),
+        json!({ "task": task }),
+        now,
+    )?];
+
+    if !req.depends_on.is_empty() {
+        let mut deps = fetch_deps_conn(tx, &req.swarm_id)?;
+        for up in &req.depends_on {
+            let _ = fetch_task_conn(tx, &req.swarm_id, up)?;
+            check_add_dependency(&deps, &task_id, up)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO task_dependencies (swarm_id, task_id, depends_on_task_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![req.swarm_id, task_id, up, now],
+            )?;
+            let dep = TaskDependency {
+                swarm_id: req.swarm_id.clone(),
+                task_id: task_id.clone(),
+                depends_on_task_id: up.clone(),
+                created_at: now.to_string(),
+            };
+            deps.push(dep.clone());
+            events.push(append_event(
+                tx,
+                &req.swarm_id,
+                EventType::TaskDepAdded,
+                None,
+                Some(&task_id),
+                json!({ "dependency": dep, "task_id": task_id, "depends_on_task_id": up }),
+                now,
+            )?);
+        }
+    }
+    Ok((task, events))
+}
+
+pub fn apply_plan(
+    db: &SwarmDb,
+    req: &ApplyPlanRequest,
+) -> Result<MutationOutcome<AppliedPlan>, CoreError> {
+    const TOOL: &str = "swarm_apply_plan";
+    let order = validate_plan(&req.plan)?;
+    let req_hash = hash_request(req)?;
+    let by_key: BTreeMap<_, _> = req.plan.iter().map(|task| (task.key.as_str(), task)).collect();
+
+    db.write(|tx| {
+        if let Some(cached) = check_idempotency::<AppliedPlan>(
+            tx,
+            TOOL,
+            &req.swarm_id,
+            req.client_request_id.as_deref(),
+            &req_hash,
+        )? {
+            return Ok(MutationOutcome {
+                data: cached,
+                events: vec![],
+                idempotent_replay: true,
+            });
+        }
+
+        ensure_writable_swarm(&fetch_swarm_conn(tx, &req.swarm_id)?)?;
+        let now = now_rfc3339();
+        let mut data = AppliedPlan { tasks: Vec::new(), task_ids: BTreeMap::new() };
+        let mut events = Vec::new();
+
+        for key in &order {
+            let planned = by_key[key.as_str()];
+            if let Some(profile_id) = &planned.profile_id {
+                let exists: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM skills_catalog WHERE skill_id = ?1)",
+                    [profile_id],
+                    |row| row.get(0),
+                )?;
+                if !exists {
+                    return Err(CoreError::InvalidArgument(format!(
+                        "Task '{}' references unknown profile '{}'",
+                        planned.key, profile_id,
+                    )));
+                }
+            }
+
+            let mut seen = HashSet::new();
+            let depends_on = planned.depends_on.iter()
+                .filter(|dependency| seen.insert(dependency.as_str()))
+                .map(|dependency| data.task_ids[dependency].clone())
+                .collect();
+
+            let create = CreateTaskRequest {
+                swarm_id: req.swarm_id.clone(),
+                task_id: None,
+                parent_task_id: None,
+                title: planned.title.clone(),
+                description: planned.description.clone(),
+                priority: None,
+                owner: None,
+                reviewer: None,
+                owned_paths: planned.owned_paths.clone(),
+                verification_cmd: planned.verification_cmd.clone(),
+                max_attempts: None,
+                depends_on,
+                metadata: Some(json!({
+                    "plan_key": planned.key,
+                    "acceptance_criteria": planned.acceptance_criteria,
+                    "profile_id": planned.profile_id,
+                    "workload_tier": planned.workload_tier,
+                    "est_duration_secs": planned.est_duration_secs,
+                })),
+                client_request_id: None,
+                stage: None,
+                merge_status: None,
+                branch_name: None,
+                head_sha: None,
+                pr_url: None,
+            };
+            let (task, created_events) = insert_task(tx, &create, &now)?;
+            data.task_ids.insert(key.clone(), task.task_id.clone());
+            data.tasks.push(task);
+            events.extend(created_events);
+        }
+
+        save_idempotency(
+            tx, TOOL, &req.swarm_id, req.client_request_id.as_deref(), &req_hash, &data, &now,
+        )?;
+        Ok(MutationOutcome { data, events, idempotent_replay: false })
+    })
+}
+
+fn validate_plan(plan: &[PlannedTask]) -> Result<Vec<String>, CoreError> {
+    if plan.is_empty() || plan.len() > 64 {
+        return Err(CoreError::InvalidArgument("A plan must contain 1 to 64 tasks".into()));
+    }
+
+    let mut paths_by_key = BTreeMap::new();
+    for task in plan {
+        if !(1..=48).contains(&task.key.len())
+            || !task.key.bytes().next().is_some_and(|c| c.is_ascii_lowercase())
+            || !task.key.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+        {
+            return Err(CoreError::InvalidArgument(format!("Invalid plan task key '{}'", task.key)));
+        }
+        if task.title.trim().is_empty() || task.description.trim().is_empty()
+            || task.acceptance_criteria.is_empty()
+            || task.acceptance_criteria.iter().any(|criterion| criterion.trim().is_empty())
+        {
+            return Err(CoreError::InvalidArgument(format!(
+                "Task '{}' requires a title, description, and nonempty acceptance criteria",
+                task.key,
+            )));
+        }
+
+        let mut normalized = Vec::new();
+        for raw in &task.owned_paths {
+            let path = raw.replace('\\', "/");
+            let path = path.trim_end_matches('/');
+            let path = path.strip_prefix("./").unwrap_or(path);
+            if raw.trim() != raw || raw.chars().any(char::is_control)
+                || path.contains([':', '*', '?'])
+                || path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+            {
+                return Err(CoreError::InvalidArgument(format!(
+                    "Task '{}' must use concrete workspace-relative owned paths",
+                    task.key,
+                )));
+            }
+            normalized.push(path.to_lowercase());
+        }
+        paths_by_key.insert(task.key.as_str(), normalized);
+    }
+
+    let schedule = compute_cpm_schedule(&plan.iter().map(|task| CpmTask {
+        task_id: task.key.clone(),
+        duration: task.est_duration_secs.unwrap_or(0.0),
+        depends_on: task.depends_on.clone(),
+    }).collect::<Vec<_>>())?;
+
+    let by_key: BTreeMap<_, _> = plan.iter().map(|task| (task.key.as_str(), task)).collect();
+    let mut ancestors: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
+    for key in &schedule.topological_order {
+        let task = by_key[key.as_str()];
+        let mut upstream = HashSet::new();
+        for dependency in &task.depends_on {
+            upstream.insert(dependency.as_str());
+            upstream.extend(&ancestors[dependency.as_str()]);
+        }
+        for other in ancestors.keys() {
+            if upstream.contains(other) {
+                continue;
+            }
+            if paths_by_key[key.as_str()].iter().any(|a| {
+                paths_by_key[other].iter().any(|b| {
+                    a == b
+                        || a.strip_prefix(b.as_str()).is_some_and(|suffix| suffix.starts_with('/'))
+                        || b.strip_prefix(a.as_str()).is_some_and(|suffix| suffix.starts_with('/'))
+                })
+            }) {
+                return Err(CoreError::InvalidArgument(format!(
+                    "Unordered tasks '{}' and '{}' have overlapping owned paths; add a dependency or split ownership",
+                    other, key,
+                )));
+            }
+        }
+        ancestors.insert(task.key.as_str(), upstream);
+    }
+
+    Ok(schedule.topological_order)
 }
 
 pub fn update_task(db: &SwarmDb, req: &UpdateTaskRequest) -> Result<MutationOutcome<Task>, CoreError> {
@@ -2039,6 +2255,36 @@ pub fn update_task(db: &SwarmDb, req: &UpdateTaskRequest) -> Result<MutationOutc
         let swarm = fetch_swarm_conn(tx, &req.swarm_id)?;
         ensure_writable_swarm(&swarm)?;
         let mut task = fetch_task_conn(tx, &req.swarm_id, &req.task_id)?;
+        if let Some(expected) = req.expected_status {
+            if task.status != expected {
+                return Err(CoreError::Conflict(format!(
+                    "Task '{}' has status {}, expected {}",
+                    task.task_id,
+                    task.status.as_str(),
+                    expected.as_str(),
+                )));
+            }
+            if expected == TaskStatus::Pending && req.status == Some(TaskStatus::InProgress) {
+                let waiting: bool = tx.query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM task_dependencies d
+                        LEFT JOIN tasks upstream
+                          ON upstream.swarm_id = d.swarm_id
+                         AND upstream.task_id = d.depends_on_task_id
+                        WHERE d.swarm_id = ?1 AND d.task_id = ?2
+                          AND (upstream.status IS NULL OR upstream.status NOT IN ('done', 'cancelled'))
+                    )",
+                    params![req.swarm_id, req.task_id],
+                    |row| row.get(0),
+                )?;
+                if waiting {
+                    return Err(CoreError::Conflict(format!(
+                        "Task '{}' has unfinished dependencies",
+                        task.task_id,
+                    )));
+                }
+            }
+        }
         let now = now_rfc3339();
         let old_status = task.status;
 
@@ -2564,6 +2810,7 @@ pub fn apply_control(
                     title: None,
                     description: None,
                     status: *status,
+                    expected_status: None,
                     priority: None,
                     owner: owner.clone(),
                     reviewer: reviewer.clone(),

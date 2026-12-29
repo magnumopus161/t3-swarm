@@ -1,6 +1,6 @@
 ---
 name: t3-swarm
-description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 30 MCP tools, 16 specialist profiles, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
+description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 31 MCP tools, 19 specialist profiles, evidence-backed planning and automatic dispatch, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
 ---
 
 # `t3-swarm` v2.0 Agent Protocol (`/swarm` for T3 Code)
@@ -9,7 +9,7 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
 
 ---
 
-## 1. MCP Tool Contract (30 Tools Total)
+## 1. MCP Tool Contract (31 Tools Total)
 
 ### 1.1 Core v1 Tools (17)
 - **Lifecycle (5):** `swarm_init`, `swarm_update`, `swarm_get`, `swarm_list`, `swarm_control`
@@ -29,7 +29,7 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
   - `swarm_memory_put` - persist cross-swarm knowledge (`semantic`, `episodic`, `lesson`, or `decision`) scoped by `repo_scope` (or `_global_`).
   - `swarm_memory_search` - query SQLite FTS5 (`bm25`) with automatic safe `LIKE` fallback.
 - **Skills & Specialist Profiles Catalog (2):**
-  - `swarm_skill_search` - look up the 16 built-in specialist profiles, local `SKILL.md` entries, and harvested repo skills.
+  - `swarm_skill_search` - look up the 19 built-in specialist profiles, local `SKILL.md` entries, and harvested repo skills.
   - `swarm_skill_upsert` - insert or update reusable domain skills or post-mortem playbooks.
 - **Quota-Aware Failover (1):** `swarm_quota_route` - report provider/model quota status (`available`, `exhausted`, `degraded`), inspect quotas, or resolve the next healthy route (or emit a `schedule_task_payload` when all candidates are exhausted).
 - **Stage-Gate Pipelines (2):**
@@ -38,6 +38,29 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
 
 ### 1.3 Resource-Aware Scheduling Tool (1)
 - **`swarm_resource_plan`** - probe live host CPU/RAM telemetry, classify system pressure (`low` | `normal` | `high` | `critical`), compute safe concurrency slots (`light_io`, `medium_dev`, `heavy_build`, `heavy_lto_release`, `max_total_agents`) and env caps (`CARGO_BUILD_JOBS`, `NODE_OPTIONS`, `RAYON_NUM_THREADS`), and pack DAG tasks (explicit `tasks` or auto-loaded open tasks from `swarm_id`) into CPU+RAM-bounded dispatch `waves` ordered by CPM criticality.
+
+### 1.4 Plan Application Tool (1)
+
+`swarm_apply_plan` atomically persists a validated plan as tasks and dependencies. `depends_on` refers to other keys in the same plan. The response contains `tasks`, `task_ids` (a map from plan key to persisted task ID), and `idempotent_replay`. The coordinator uses the IDs for dispatch.
+
+```ts
+declare function swarm_apply_plan(input: {
+  swarm_id: string
+  client_request_id?: string
+  plan: Array<{
+    key: string
+    title: string
+    description: string
+    acceptance_criteria: string[]
+    depends_on?: string[]
+    owned_paths?: string[]
+    profile_id?: string
+    workload_tier?: "light_io" | "medium_dev" | "heavy_build" | "heavy_lto_release"
+    est_duration_secs?: number
+    verification_cmd?: string
+  }>
+}): { tasks: Task[], task_ids: Record<string, string>, idempotent_replay: boolean }
+```
 
 ---
 
@@ -65,9 +88,9 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
 
 ---
 
-## 3. Built-in Specialist Profiles (16)
+## 3. Built-in Specialist Profiles (19)
 
-All 16 profiles are seeded idempotently into `skills_catalog` on daemon startup. Query full instructions with `swarm_skill_search` and bind `profile_id` when calling `swarm_add_member`.
+All 19 profiles are seeded idempotently into `skills_catalog` on daemon startup. Query full instructions with `swarm_skill_search` and bind `profile_id` when calling `swarm_add_member`.
 
 | `skill_id` | Domain | Title | Role | Tier | Focus |
 | --- | --- | --- | --- | --- | --- |
@@ -87,6 +110,9 @@ All 16 profiles are seeded idempotently into `skills_catalog` on daemon startup.
 | `profile-content-strategist` | `content` | Content & Distribution Strategist | `worker` | `balanced` | Audience intent, hooks, multi-channel copy, `schedule_task` drafts, human publish gate |
 | `profile-fact-checker` | `research` | Fact Checker & Source Verifier | `verifier` | `balanced` | Primary-source verification of claims, stats, quotes, tickers, URLs; blocks open majors |
 | `profile-math-researcher` | `math` | Math & Formal Proof Researcher | `worker` | `strong` | Theorem formalization, parallel strategies, SymPy/script counterexamples, Lean 4/Verus proofs |
+| `profile-product-owner` | `planning` | Product Owner | `worker` | `balanced` | Read-only planning for user outcomes, scope, priorities, and measurable success criteria |
+| `profile-business-analyst` | `planning` | Business Analyst | `worker` | `balanced` | Read-only requirements analysis, current behavior, constraints, and edge cases |
+| `profile-brainstormer` | `planning` | Brainstormer | `worker` | `strong` | Read-only comparison of options, evidence-backed recommendation, and draft DAG |
 
 Add project-specific skills via `swarm_skill_upsert` or CLI commands `t3-swarm harvest-skills [path]` and `t3-swarm skill-import <path>`.
 
@@ -202,15 +228,15 @@ Initialize with `swarm_factory_init(swarm_id, template)`. Exact stage sequences:
 ## 10. Role Protocols
 
 ### 10.1 Coordinator
-1. Call `orchestrator_capabilities` **once per thread** before the first `delegate_task`. Do not silently substitute unavailable providers/models; report and ask.
-2. Call `swarm_init` (setting `max_spawn_depth`, `max_active_members`, optional `cost_budget_usd` / `token_budget`, and `quota_policy`), register yourself (`swarm_add_member(name: "coordinator", role: "coordinator", workspace_mode: "shared")`), and call `swarm_factory_init` if using a pipeline.
+1. Select the execution route in §12.3 for each agent and use the registered profile instructions in its brief.
+2. Resume the existing swarm for this delivery when available. For a new delivery, call `swarm_init` (setting `max_spawn_depth`, `max_active_members`, optional `cost_budget_usd` / `token_budget`, and `quota_policy`), register yourself (`swarm_add_member(name: "coordinator", role: "coordinator", workspace_mode: "shared")`), and call `swarm_factory_init` if using a pipeline.
 3. Hydrate prior context via `swarm_memory_search` and `swarm_skill_search` before authoring specs or tasks.
-4. Build the DAG (`swarm_task_create`, `swarm_task_dep`, `swarm_task_ready`), keeping `owned_paths` conflict-free. Before dispatching parallel agents, call `swarm_resource_plan(swarm_id: ...)` to check host pressure, apply `recommended_env` (`CARGO_BUILD_JOBS`, `NODE_OPTIONS`, `RAYON_NUM_THREADS`), run independent heavy builds together when the plan puts them in the same wave, keep `heavy_lto_release` waves exclusive, and backfill remaining headroom with `light_io` tasks (research, docs, reviews, critiques). Use separate build output directories for workers that would otherwise share a build lock. Replan before the next wave if available RAM or host pressure changes. Spawn members in two phases: `swarm_add_member` (with `profile_id`) -> `delegate_task(mode: "async", isolation: workspace_mode)` -> `swarm_update_member` with `t3_thread_id` and `t3_task_id`.
+4. For an explicitly activated delivery, use the planning, application, and dispatch workflow in §12. Use `swarm_task_create` and `swarm_task_dep` for explicitly requested individual task edits. Use the same readiness, scheduling, and claim checks whenever dispatching tasks.
 5. Use `swarm_open_ui` + `preview_open` to open `http://127.0.0.1:<port>/swarm/<swarm_id>` when the user wants the live 5-tab dashboard (or `html_preview` + `html_render` with `/api/v1/swarms/:id/inline-html`).
 6. Wake handling (Mode A default when Mode B is off): do not poll `task_status`. On wakeup, call `swarm_board_read(since_seq: last_dispatched_seq)`, batch mentions per member into one `t3_thread_send`, skip `paused_quota`/`killed`, and save returned `t3_task_id`. Prioritize `kind: "user"` posts immediately.
 7. Monitor telemetry periodically via `swarm_telemetry`; trigger `swarm_checkpoint` + `freshContext: true` when context bloats or cache hit drops `< 40%`.
 8. On `VERDICT: PASS`, land worktree changes (merge/cherry-pick or apply `git diff --binary`), run smoke tests, mark task `done`, call `task_cancel` on live runs, then call `swarm_kill_member(..., worktree_landed: true)`.
-9. On `429`/quota exhaustion, call `swarm_quota_route`: either hot-switch via `t3_thread_configure` (or fresh delegate from checkpoint) or schedule wakeup via `schedule_task` using `schedule_task_payload`.
+9. On `429` or quota exhaustion, follow §12.5 and reconcile the existing claim before resuming or changing the execution route.
 10. When all tasks are terminal and required gates pass (including human gates approved in the UI), call `swarm_control(action: { type: "complete" })` and report concisely.
 
 ### 10.2 Worker
@@ -238,7 +264,7 @@ Initialize with `swarm_factory_init(swarm_id, template)`. Exact stage sequences:
 
 ## 11. Prompt Templates
 
-### 11.1 Worker Brief (`delegate_task.task`)
+### 11.1 Worker Brief
 
 ```text
 Swarm: <swarm_id> | Member: <member_name> (role: worker, member_id: <member_id>, profile: <profile_id>)
@@ -251,7 +277,7 @@ Required verification commands: <commands>
 
 Protocol:
 1. Use `t3-swarm` MCP tools (v2.0). Do not spawn subagents unless `can_spawn_helpers` is true.
-2. Read relevant context via `swarm_memory_search` and set task `in_progress` before editing.
+2. Read relevant context via `swarm_memory_search` and verify the coordinator's `in_progress` claim before editing.
 3. On completion: commit on worktree (or emit `git diff --binary`), register artifacts via `swarm_artifact_add`, set task `in_review`, post `swarm_post(kind: "review")` mentioning `@verifier` with branch/SHA and actual test results.
 4. On 429/quota error: stop retrying, save `swarm_checkpoint`, report exhaustion via `swarm_quota_route`, set `state: "paused_quota"`, post `kind: "alert"` mentioning `@coordinator`, and end turn.
 5. Before pausing at any human-approval gate or yielding: set `state: "waiting"` and end turn with `post_seq` and `wake_targets`.
@@ -295,3 +321,79 @@ Compact checkpoint prompt:
 <rehydration_prompt returned by swarm_checkpoint>
 First step: Call `swarm_board_read(swarm_id: "<swarm_id>", since_seq: <anchor_seq>)`, confirm worktree/diff state if isolated, and continue <task_id>.
 ```
+
+---
+
+## 12. Plan and Deliver
+
+### 12.1 Activation
+
+- **Delivery** begins when the user explicitly activates `t3-swarm` and gives an objective to deliver. For example, “Use the `t3-swarm` skill to add CSV export to the reports screen and verify it.” Run the planning group, validate and apply its plan, then dispatch ready work automatically within the authorized scope. Applying a plan grants no additional permissions and leaves human gates subject to §6.
+- **Plan-only** requests such as “Use the `t3-swarm` skill to propose a plan for CSV export. Planning only.” or a host-enforced plan mode end with the proposed plan, its evidence, and open decisions. Use planning agents only if permitted by that mode. If the user explicitly requests saving the plan and the host permits writes, call `swarm_apply_plan` to save it without any implementation claims. A later delivery request may execute the saved task IDs.
+- A request for ordinary help or a mention of the skill leaves automatic planning and dispatch inactive. A restart or wake continues a recorded delivery within its current authorization. Activate this skill by its `t3-swarm` name in T3 Code.
+
+### 12.2 Planning and validation
+
+1. Record the objective, user constraints, and success measures. Read the relevant repository or source material, prior swarm state, and lessons. Look up the three registered planning profiles with `swarm_skill_search` and bind each `profile_id` to a distinct member with `swarm_add_member` when a matching member is unavailable. Use the catalog role and tier, subject to the host's routing rules.
+2. Give the **Product Owner** (`profile-product-owner`) and **Business Analyst** (`profile-business-analyst`) the same objective, material, and constraints. Run them independently in parallel when the host, quotas, and permissions allow. Check live agent capacity with `swarm_resource_plan()` for this planning step and run them in sequence when only one slot is available.
+   - The Product Owner returns the target user outcome, priorities, scope boundaries, and measurable success criteria.
+   - The Business Analyst returns current behavior, requirement-to-evidence references, constraints, edge cases, and unresolved dependencies.
+3. Give both compact briefs to the **Brainstormer** (`profile-brainstormer`) as inputs. Ask for viable approaches and tradeoffs, a recommendation with evidence references, and a draft plan with task keys, acceptance criteria, dependencies, ownership, workload estimates, and verification. All three specialists research and recommend in read-only mode. Their execution briefs grant no file ownership, work claims, child launches, or approval authority. The coordinator records their compact outputs in the Shared Board or a checkpoint as permissions allow.
+4. The coordinator checks each consequential decision against source evidence such as a user requirement, `file:line`, command result, or primary source. Record the decision, evidence reference, and resulting task or gate. Resolve conflicting briefs against that evidence. Surface material unknowns and defer dependent work until the evidence or authorization is available. Confirm coverage of the objective, unique task keys, valid acyclic dependencies, testable criteria, appropriate profiles and workload tiers, scoped writes, and applicable human gates.
+5. Use concrete repository-relative `owned_paths` in the plan. Normalize paths and check same-file and directory overlap, including case variants, existing glob scopes, and aliases to the same target. Put overlapping writers in dependency order or combine them under one owner. Treat an empty write scope as read-only. Check for overlap with existing claims, including work in review or awaiting integration, before launch.
+6. For delivery, persist the validated payload and a stable `client_request_id` with the delivery record before calling `swarm_apply_plan`. Derive the ID from the delivery identity and plan revision, for example `reports-csv-export:plan:v1` scoped to the swarm. Use the same ID and payload for a verified replay. Assign a new revision only for a deliberate plan change after reconciling existing tasks. Store the returned `task_ids` mapping and immediately run §12.4.
+
+### 12.3 Native agents and T3 Code delegates
+
+- Check for a compatible idle member first. Reuse it when its profile, permissions, provider/model, workspace, and current context fit the brief and it has no active run or conflicting claim. Each planning role keeps its own member identity. Use the native follow-up API for an existing native agent and `t3_thread_send` for an eligible T3 delegate.
+- For new agents on the same provider and a model the native tool offers, use the host's native agent tool when the requested workspace and settings are supported. Wait through the native interface. Use `delegate_task` for another provider, user-requested delegate settings, a separate worktree, work beyond native slots, explicitly requested background work, or an explicit request for `delegate_task`. Request `isolation: "worktree"` on the delegate call when required.
+- Call `orchestrator_capabilities` once per thread before the first `delegate_task`, and again only after an error or a user-requested provider change. Use `target.options` for requested options, follow a running delegate's `next`, and cancel delegates through `task_cancel`. Respect requested providers and models. Report an unavailable route and wait where a change requires authorization.
+- Register each new member with its `profile_id` before launch. Record the returned native agent reference in swarm state or the actual `t3_thread_id` and `t3_task_id` via `swarm_update_member`, as applicable. Reserve planning slots while their runs are live and return their members to `waiting` when their briefs are recorded.
+
+### 12.4 Claim and dispatch ready work
+
+1. Read current tasks, members, claims, gates, and `swarm_task_ready(swarm_id)`. Candidates must still be `pending`, returned as ready, within the approved scope, and available to claim. Check the acceptance criteria when an upstream task was cancelled. A cancelled prerequisite might leave a required input missing even when the tool reports the task as ready.
+2. Call `swarm_resource_plan` with explicit `tasks` containing only these candidates. Pass the persisted `task_id`, map `metadata.workload_tier` to `tier`, and include `metadata.est_duration_secs` when set. If a tier is missing, classify the task from its actual work and verification commands before requesting a recommendation. Omit dependencies already satisfied outside this set. The planner's auto-loaded `swarm_id` view includes all open tasks, so use it only for inspection. Select from the earliest admissible wave in the returned `waves`, using its task IDs, `recommended_slots`, and exact `recommended_env` values. Supply the environment caps to the worker's commands.
+3. Defer any wave identified by an over-headroom or solo-constrained warning, even if it has one task. Record the relevant warning, task IDs, and next dispatch condition. Replan independent candidates if there is safe work available. Count existing runs and unresolved launch claims against capacity, respect host and swarm caps, preserve exclusive waves, and use separate build output directories for workers that could share a lock. Defer work when remaining capacity or ownership cannot be verified.
+4. The coordinator owns dispatch. For each selected task, reconcile fresh task and member state and check for path overlap with active claims and other selections. Register or reuse the eligible member, record the launch intent and attempt identity, and persist the task claim with `swarm_task_update` (`expected_status: "pending"`, owner, and `status: "in_progress"`) before starting the agent. The tool rejects stale claims and unfinished dependencies inside the write transaction. A conflict means the coordinator rereads current task state before any launch. Confirm that the claim persisted, then launch through §12.3 with task ID, criteria, evidence, paths, environment caps, and verification commands. Record each returned launch reference before proceeding. Keep each writing task under one active owner.
+5. Recheck readiness and resource headroom on worker completion, a gate change, or another relevant wake. Fill newly available capacity from a fresh recommendation while other compatible tasks run. Keep dependent tasks pending until their prerequisites are satisfied. Wakes for existing assignments use their recorded member and run state. New claims always follow this dispatch procedure.
+
+### 12.5 Blockers and recovery
+
+- On restart, read `swarm_get`, the Shared Board and saved checkpoint or launch intent, task and member state, and available host run state before applying a plan or launching an agent. Reuse persisted briefs, task IDs, and active claims. After an ambiguous plan response, reconcile the recorded payload and existing tasks, then replay the identical request with its stable ID only if needed.
+- If a launch or state write times out, check existing claims and host references before retrying. Record a confirmed live reference and continue that run. If the launch is confirmed absent, record the failure and explicitly reconcile the old claim before starting another attempt. When the outcome is unknown, preserve the claim and report it as blocked pending reconciliation.
+- If tools, profiles, permissions, or durable state needed for a step are unavailable, record the exact blocked step and evidence wherever state is writable. Continue independent authorized work where its state is verifiable. If persistence is unavailable, include the last confirmed state and pending action in the user update. Apply and dispatch require confirmed durable state.
+- On quota exhaustion, checkpoint progress, mark the member `paused_quota`, and record the affected task and quota error. Use `swarm_quota_route` for an authorized route or its `schedule_task_payload` for a permitted wake. On wake, recheck claims, quota, readiness, and headroom before dispatch. Preserve human approval gates and surface any approval needed with the evidence required by §6.
+
+### 12.6 Example plan application
+
+```json
+{
+  "swarm_id": "swm_0123456789ab",
+  "client_request_id": "reports-csv-export:plan:v1",
+  "plan": [
+    {
+      "key": "csv-export",
+      "title": "Export filtered reports as CSV",
+      "description": "Reuse the report query and preserve active filters in the exported rows.",
+      "acceptance_criteria": ["CSV rows match the active report filters", "Commas and quotes are escaped"],
+      "owned_paths": ["src/reports/export.ts"],
+      "profile_id": "profile-frontend-ui",
+      "workload_tier": "medium_dev",
+      "est_duration_secs": 900
+    },
+    {
+      "key": "verify-csv",
+      "title": "Verify report export",
+      "description": "Independently check the filter and escaping cases.",
+      "acceptance_criteria": ["Record passing results for filtered rows and CSV escaping"],
+      "depends_on": ["csv-export"],
+      "profile_id": "profile-qa-e2e",
+      "workload_tier": "light_io",
+      "verification_cmd": "npm test -- reports-export"
+    }
+  ]
+}
+```
+
+Use `task_ids["csv-export"]` in the first resource plan if it is pending and ready. Consider `task_ids["verify-csv"]` in a later recommendation after the export prerequisite satisfies its criteria.

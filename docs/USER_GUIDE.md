@@ -265,11 +265,13 @@ Seeded idempotently on daemon startup:
 - **Review, Proof & Efficiency:** `profile-critic`, `profile-judge`, `profile-optimizer`, `profile-prover` (GitHub Next `pdd-kit` Trust Trail: Proven / Tested / Trusted Assumptions)
 - **Non-Coding Domains:** `profile-quant-analyst`, `profile-risk-officer`, `profile-content-strategist`, `profile-fact-checker`, `profile-math-researcher`
 
+The list above covers the original 19 profiles. The other 24 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`.
+
 ### 5.3 Universal Domain Packs (`domain_packs.rs`) & Risk-Tier 0/1/2
 
 In v2.1, `t3-swarm-core` ships a declarative 5-block **`DomainPack`** schema (`artifacts`, `roles`, `stages`, `verifier_tier`, `mcp_bindings`) with zero-dependency JSON and TOML round-tripping:
 
-- **10 Starter Domain Packs:** Software Engineering, Quant/Finance, Growth/SEO/Content, Math/Science, Data/ML, Legal/Compliance, Security/Red-Team, Product/Design, Operations/Business, and Academic Research.
+- **15 Domain Packs:** Economics, Physics, Biology/Biomedicine, Chemistry, Earth/Climate, Software Engineering, Quant/Finance, Growth/SEO/Content, Math/Science, Data/ML, Legal/Compliance, Security/Red-Team, Product/Design, Operations/Business, and Academic Research.
 - **On-the-Fly Domain & Verifier Synthesizer:** When a task brief does not match any existing pack above threshold, the synthesizer deterministically generates a valid `DomainPack` (roles, stages, verification rubric, and verifier command template).
 - **Universal Risk-Tier Classification:**
   - **Tier 0 (Read-Only / Sandbox):** fully autonomous (research, analysis, simulations, drafts).

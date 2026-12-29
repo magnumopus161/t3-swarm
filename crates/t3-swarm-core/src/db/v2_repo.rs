@@ -1600,7 +1600,9 @@ pub fn update_stage_gate(
             ));
         }
 
-        let next_human_approved = existing.approved_by_human || human_approved;
+        // An approval only lasts while the gate stays passed or waived.
+        let next_human_approved = matches!(status, StageGateStatus::Passed | StageGateStatus::Waived)
+            && (existing.approved_by_human || human_approved);
         let mid = resolve_member_opt(tx, swarm_id, member).map(|m| m.member_id);
         tx.execute(
             "UPDATE stage_gates
@@ -2022,6 +2024,13 @@ mod tests {
             true,
         )
         .unwrap();
+        // Leaving passed/waived revokes the approval, so an agent cannot replay it
+        let gate = |status, human| {
+            update_stage_gate(&db, &sw_trade.swarm_id, "human_approval_gate", status, None, None, None, human)
+        };
+        gate(StageGateStatus::Failed, true).unwrap();
+        assert!(gate(StageGateStatus::Passed, false).is_err(), "stale human approval was reused");
+        gate(StageGateStatus::Passed, true).unwrap();
         assert_eq!(approved.status, StageGateStatus::Passed);
         assert!(approved.approved_by_human);
     }

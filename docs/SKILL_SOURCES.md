@@ -12,10 +12,10 @@ Surveyed 2026-12-29. Nothing was imported or executed. This is a shortlist for r
 
 ### Import constraints found in t3-swarm
 
-- `crates/t3-swarm-core/src/skill_harvester.rs` keeps only the first **4000 characters** of a local `SKILL.md`. Most skills below are longer (for example 561 of 562 in bioSkills, 177 of 177 in K-Dense), so harvesting them would cut them off. Import needs a higher limit, a summary step, or on-demand reading of the full file.
+- `crates/t3-swarm-core/src/skill_harvester.rs` keeps the first **64,000 characters** of a local `SKILL.md` and ignores `references/` and `scripts/`, so skills that depend on those files arrive incomplete. Character-count notes below compare against the earlier 4,000 limit.
 - The harvester reads only `<root>/<name>/SKILL.md`. It does not read `references/`, `scripts/` or nested folders, so nested layouts need flattening.
 - Harvested local skills get domain `local` and no recommended role. The role mapping below has to be set at import, for example with `swarm_skill_upsert`.
-- None of the 19 built-in profiles covers data/ML, economics, physics, biology, chemistry, climate or law. "New:" marks a role that would have to be added.
+- Profiles for these fields were added after this survey. "New:" marks roles that did not exist when it was written.
 
 ## Recommended sources
 
@@ -93,7 +93,6 @@ Paths are relative to the repo root at the pinned SHA.
 |---|---|
 | `Timonwa/technical-writing-skills`: `plugins/tw/skills/*` (for example `plugins/tw/skills/developer-docs`, `plugins/tw/skills/readmes`, `plugins/tw/skills/release-notes`, `plugins/tw/skills/docs-review`) | One script. Small project, so judge quality by reading. |
 | `anthropics/knowledge-work-plugins`: `engineering/skills/documentation` | No notable hits. |
-| `anthropics/skills`: `skills/doc-coauthoring` | No notable hits. |
 | `blader/humanizer`: repo's `SKILL.md` files | No scripts. |
 | `hanlulong/econ-writing-skill`: `skills/econ-write` | Economics papers. Its installer uses pipe-to-shell; do not run it. |
 

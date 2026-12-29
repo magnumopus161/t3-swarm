@@ -1402,7 +1402,7 @@ pub fn builtin_domain_packs() -> Vec<DomainPack> {
                 art("signoff_memo", "spec", "Executive legal summary for counsel approval", true),
             ],
             roles: vec![
-                role("reviewer", "profile-legal-analyst", "verifier", "Cross-checks statutory clauses and citations", true),
+                role("reviewer", "profile-compliance-auditor", "verifier", "Cross-checks statutory clauses and citations", true),
                 role("privacy_auditor", "profile-sec-auditor", "verifier", "Audits data handling, DPA, and security schedules", true),
                 role("critic", "profile-critic", "verifier", "Challenges loopholes and liability edge cases", true),
                 role("judge", "profile-judge", "verifier", "Synthesizes fallback positions for sign-off", true),
@@ -2534,7 +2534,7 @@ verifier_cmd_template = "lake build \"Main\""
             ("CRISPR gene expression in biomedicine", "biology-biomedicine", "profile-biologist"),
             ("chemistry reaction synthesis yield", "chemistry", "profile-chemist"),
             ("climate emissions warming projection", "earth-climate", "profile-earth-climate-scientist"),
-            ("GDPR contract", "legal-compliance", "profile-legal-analyst"),
+            ("GDPR contract", "legal-compliance", "profile-compliance-auditor"),
             ("Lean 4 theorem", "math-science", "profile-math-researcher"),
         ] {
             let selection = select_or_synthesize_pack(brief, &[], 0.35).expect("select");

@@ -1149,7 +1149,7 @@ fn binding(id: &str, tool: &str, stage_id: &str, purpose: &str, required: bool) 
 }
 
 pub fn builtin_domain_packs() -> Vec<DomainPack> {
-    vec![
+    let mut packs = vec![
         DomainPack {
             pack_id: "software-engineering".to_string(),
             name: "Software Engineering Pack".to_string(),
@@ -1296,7 +1296,7 @@ pub fn builtin_domain_packs() -> Vec<DomainPack> {
             keywords: svec(&[
                 "math", "mathematics", "theorem", "lemma", "proof", "lean", "lean4",
                 "verus", "sympy", "formal", "axiom", "counterexample", "conjecture",
-                "algebra", "topology", "analysis", "physics", "simulation", "equation", "derivation",
+                "algebra", "topology", "analysis", "simulation", "equation", "derivation",
             ]),
             synthesized: false,
             default_risk_tier: RiskTier::Tier1,
@@ -1402,7 +1402,7 @@ pub fn builtin_domain_packs() -> Vec<DomainPack> {
                 art("signoff_memo", "spec", "Executive legal summary for counsel approval", true),
             ],
             roles: vec![
-                role("reviewer", "profile-fact-checker", "verifier", "Cross-checks statutory clauses and citations", true),
+                role("reviewer", "profile-legal-analyst", "verifier", "Cross-checks statutory clauses and citations", true),
                 role("privacy_auditor", "profile-sec-auditor", "verifier", "Audits data handling, DPA, and security schedules", true),
                 role("critic", "profile-critic", "verifier", "Challenges loopholes and liability edge cases", true),
                 role("judge", "profile-judge", "verifier", "Synthesizes fallback positions for sign-off", true),
@@ -1596,7 +1596,120 @@ pub fn builtin_domain_packs() -> Vec<DomainPack> {
                 binding("ar-latex", "latex_compile", "human_approval_gate", "Compile camera-ready PDF manuscript", false),
             ],
         },
+    ];
+    packs.extend(science_domain_packs());
+    packs
+}
+
+/// Research packs that share one stage shape: scope, analyse, verify, human release gate.
+fn science_domain_packs() -> Vec<DomainPack> {
+    use RiskTier::{Tier1, Tier2};
+    use VerifierTier::{EmpiricalTool, ProbabilisticAdversarial};
+
+    [
+        (
+            "economics",
+            "Economics",
+            "profile-economist",
+            Tier1,
+            EmpiricalTool,
+            "Economic modeling, causal identification, and policy analysis with replicable estimates.",
+            &["economics", "economic", "econometrics", "regression", "elasticity", "inflation", "gdp", "monetary", "fiscal", "macroeconomics", "microeconomics", "labor", "tariff", "causal identification"][..],
+            &[
+                "Identification strategy and its assumptions are stated and stress-tested.",
+                "Estimates report data vintage, standard errors, and robustness specifications.",
+                "Code and data reproduce every table; policy claims do not exceed the evidence.",
+            ][..],
+        ),
+        (
+            "physics",
+            "Physics",
+            "profile-physicist",
+            Tier1,
+            EmpiricalTool,
+            "Physical modeling, numerical simulation, and experiment analysis with uncertainty budgets.",
+            &["physics", "quantum", "particle", "collision", "relativity", "thermodynamics", "mechanics", "electromagnetism", "optics", "astrophysics", "cosmology", "plasma", "condensed matter"][..],
+            &[
+                "Units, dimensional analysis, and conservation laws hold in every derivation.",
+                "Simulations show numerical convergence and recover known limiting cases.",
+                "Measurements carry statistical and systematic uncertainty budgets.",
+            ][..],
+        ),
+        (
+            "biology-biomedicine",
+            "Biology & Biomedicine",
+            "profile-biologist",
+            Tier2,
+            ProbabilisticAdversarial,
+            "Biological and biomedical study design, omics analysis, and clinical evidence review with safety gating.",
+            &["biology", "biomedicine", "biomedical", "gene", "genome", "genomics", "protein", "cell", "crispr", "clinical", "disease", "drug", "immunology", "microbiology", "neuroscience", "epidemiology"][..],
+            &[
+                "Controls, replicates, sample size, and confounders are documented.",
+                "Every mechanistic or clinical claim cites primary evidence with its level of support.",
+                "Human-subject, biosafety, and dual-use constraints are reviewed before any wet-lab or clinical use.",
+            ][..],
+        ),
+        (
+            "chemistry",
+            "Chemistry",
+            "profile-chemist",
+            Tier2,
+            EmpiricalTool,
+            "Reaction design, computational chemistry, and analytical data review with hazard gating.",
+            &["chemistry", "chemical", "reaction", "synthesis", "molecule", "molecular", "catalyst", "catalysis", "solvent", "yield", "spectroscopy", "compound", "polymer", "dft"][..],
+            &[
+                "Mass and charge balance; identity and purity are supported by analytical data.",
+                "Computed results state method, basis set or force field, and validation against experiment.",
+                "Reagent hazards, incompatibilities, and controlled-substance rules are checked before any bench work.",
+            ][..],
+        ),
+        (
+            "earth-climate",
+            "Earth & Climate Science",
+            "profile-earth-climate-scientist",
+            Tier1,
+            EmpiricalTool,
+            "Climate, geoscience, and environmental analysis over observational and model data.",
+            &["earth", "climate", "emissions", "warming", "weather", "geology", "geoscience", "ocean", "atmosphere", "hydrology", "seismic", "carbon", "environmental", "remote sensing"][..],
+            &[
+                "Datasets state provenance, coverage, resolution, and bias corrections.",
+                "Trends and projections report ensemble or statistical uncertainty against a baseline period.",
+                "Attribution claims are checked against natural variability and independent datasets.",
+            ][..],
+        ),
     ]
+    .into_iter()
+    .map(|(id, title, profile, default_risk_tier, verifier_tier, description, keywords, rubric)| DomainPack {
+        pack_id: id.to_string(),
+        name: format!("{title} Pack"),
+        domain: id.replace('-', "_"),
+        version: "1.0.0".to_string(),
+        description: description.to_string(),
+        keywords: svec(keywords),
+        synthesized: false,
+        default_risk_tier,
+        verifier_tier,
+        rubric: svec(rubric),
+        artifacts: vec![
+            art("research_spec", "spec", "Question, hypotheses, data sources, and failure criteria", true),
+            art("analysis_report", "benchmark", "Analysis or simulation results with uncertainty", true),
+            art("verification_report", "test_report", "Independent reproduction and critique resolution", true),
+            art("release_dossier", "spec", "Claims, limitations, and risks for human sign-off", true),
+        ],
+        roles: vec![
+            role("domain_scientist", profile, "worker", "Frames the question and runs the analysis", true),
+            role("fact_checker", "profile-fact-checker", "verifier", "Verifies data sources and primary citations", true),
+            role("critic", "profile-critic", "verifier", "Challenges methods, assumptions, and alternative explanations", true),
+        ],
+        stages: vec![
+            stage("research_design", "Question & Study Design", RiskTier::Tier0, false, false, false, verifier_tier, &["research_spec"], None),
+            stage("analysis", "Analysis & Simulation", Tier1, false, true, false, verifier_tier, &["analysis_report"], None),
+            stage("verification", "Replication & Adversarial Review", Tier1, false, true, false, verifier_tier, &["verification_report"], None),
+            stage("human_approval_gate", "Release & Real-World Use Gate", Tier2, true, true, true, verifier_tier, &["release_dossier"], None),
+        ],
+        mcp_bindings: vec![],
+    })
+    .collect()
 }
 
 const STOPWORDS: &[&str] = &[
@@ -2193,9 +2306,9 @@ mod tests {
     }
 
     #[test]
-    fn all_ten_builtin_packs_validate_and_round_trip() {
+    fn all_builtin_packs_validate_and_round_trip() {
         let packs = builtin_domain_packs();
-        assert_eq!(packs.len(), 10);
+        assert_eq!(packs.len(), 15);
 
         let expected_ids = [
             "software-engineering",
@@ -2208,6 +2321,11 @@ mod tests {
             "product-design",
             "operations-business",
             "academic-research",
+            "economics",
+            "physics",
+            "biology-biomedicine",
+            "chemistry",
+            "earth-climate",
         ];
 
         let mut seen = HashSet::new();
@@ -2405,6 +2523,27 @@ verifier_cmd_template = "lake build \"Main\""
                 best.0, best.1
             );
             assert!(best.1 > 0.5, "expected strong score for '{brief}', got {}", best.1);
+        }
+    }
+
+    #[test]
+    fn science_briefs_select_their_pack_and_matching_profile() {
+        for (brief, pack_id, profile) in [
+            ("estimate price elasticity with an econometrics regression", "economics", "profile-economist"),
+            ("quantum physics particle collision", "physics", "profile-physicist"),
+            ("CRISPR gene expression in biomedicine", "biology-biomedicine", "profile-biologist"),
+            ("chemistry reaction synthesis yield", "chemistry", "profile-chemist"),
+            ("climate emissions warming projection", "earth-climate", "profile-earth-climate-scientist"),
+            ("GDPR contract", "legal-compliance", "profile-legal-analyst"),
+            ("Lean 4 theorem", "math-science", "profile-math-researcher"),
+        ] {
+            let selection = select_or_synthesize_pack(brief, &[], 0.35).expect("select");
+            assert!(selection.matched_builtin, "'{brief}' did not match a builtin");
+            assert_eq!(selection.pack.pack_id, pack_id, "brief '{brief}'");
+            assert!(
+                selection.pack.roles.iter().any(|r| r.profile_id == profile),
+                "pack {pack_id} lacks role with {profile}"
+            );
         }
     }
 

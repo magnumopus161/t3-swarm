@@ -19,7 +19,7 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
 - **UI / MCP App (1):** `swarm_open_ui` (`_meta.ui.resourceUri = "ui://t3-swarm/dashboard"`)
 
 ### 1.2 Factory & Universal Tools (13)
-- **Artifacts (1):** `swarm_artifact_add` - register screenshots, diffs, specs, test reports, `proof_report` Trust Trails, benchmarks, PRs, or logs (`kind` in `ArtifactKind`).
+- **Artifacts (1):** `swarm_artifact_add` - register screenshots, diffs, specs, test reports, `proof_report` Trust Trails, benchmarks, PRs, or logs (`kind` in `ArtifactKind`). Supports optional Evidence Dossier fields persisted into `metadata`: `slot` (`"before"` | `"after"`), `viewport` (`"desktop"` | `"mobile"` | `"tablet"` | `"cli"`), `comparison_group`, `how_to_test`, `scope_summary`, and `implementation_notes`.
 - **Token & Cost Telemetry (2):**
   - `swarm_usage_report` - record per-turn input, cache read, cache write, output, reasoning tokens, and optional cost USD (deduplicated on `turn_ref`).
   - `swarm_telemetry` - return swarm and per-member token totals, cache hit %, cost USD, budget utilization %, and automatic `optimization_hints`.
@@ -101,7 +101,8 @@ All 46 profiles are seeded idempotently into `skills_catalog` on daemon startup.
 | `skill_id` | Domain | Title | Role | Tier | Focus |
 | --- | --- | --- | --- | --- | --- |
 | `profile-architect` | `architecture` | System Architect | `worker` | `strong` | Module boundaries, RFCs, conflict-free DAG decomposition, `decision` memory |
-| `profile-backend-rust` | `backend` | Rust Backend Engineer | `worker` | `balanced` | Thin handlers, core invariants, parameterized SQL, idempotency, bounded `tokio` concurrency |
+| `profile-backend-general` | `backend` | Backend Engineer (General) | `worker` | `balanced` | Services, APIs, contracts, reliability (C#/.NET, Go, Python, Node, Java, polyglot backends) |
+| `profile-backend-rust` | `backend` | Rust Backend Engineer | `worker` | `balanced` | Rust workspaces: thin handlers, core invariants, parameterized SQL, idempotency, bounded `tokio` concurrency |
 | `profile-frontend-ui` | `frontend` | Frontend UI Engineer | `worker` | `balanced` | Preact/React/TS, keyboard a11y, dark/light tokens, bundle budgets, `screenshot` artifacts |
 | `profile-db-perf` | `database` | Database & Performance Engineer | `worker` | `strong` | Additive migrations, FTS5, WAL concurrency, index and query-plan hygiene |
 | `profile-sec-auditor` | `security` | Security Auditor | `verifier` | `strong` | Auth, CSRF, loopback/origin guards, path traversal, injection, secret-leak audits |
@@ -123,7 +124,7 @@ All 46 profiles are seeded idempotently into `skills_catalog` on daemon startup.
 | `profile-skill-evaluator` | Skills | Skill Evaluator | `verifier` | `balanced` | Independent fixture evaluation and publication verdict |
 | `profile-test-architect` | QA | Test Architect | `verifier` | `balanced` | Risk-based coverage and verification briefs |
 
-The table lists 22 commonly used profiles. The other 24 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`; `swarm_domain_pack` picks or synthesizes a domain pack for a task.
+The table lists 23 commonly used profiles. Use `profile-backend-general` for C#/.NET, Go, Python, Node, Java, or polyglot backends; use `profile-backend-rust` specifically for Rust workspaces. The other 23 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`; `swarm_domain_pack` picks or synthesizes a domain pack for a task.
 
 Add project-specific skills via `swarm_skill_upsert` or CLI commands `t3-swarm harvest-skills [path]` and `t3-swarm skill-import <path>`.
 
@@ -203,8 +204,8 @@ Initialize with `swarm_factory_init(swarm_id, template)`. Exact stage sequences:
 
 ### 8.1 `software_factory` (8 stages)
 `intake` -> `spec` -> `design_review` -> `implement` -> `verify` -> `pdd_prove` -> `merge` -> `release`
-- Team: `profile-architect`, `profile-backend-rust` / `profile-frontend-ui` / `profile-db-perf`, `profile-critic`, `profile-sec-auditor`, `profile-qa-e2e`, `profile-prover`, `profile-devops-ci`, `profile-optimizer`.
-- Search repo lessons first (`swarm_memory_search`); register UI captures as `screenshot` artifacts; pass `pdd_prove` with `proof_report` on critical paths.
+- Team: `profile-architect`, `profile-backend-general` (or `profile-backend-rust` for Rust workspaces) / `profile-frontend-ui` / `profile-db-perf`, `profile-critic`, `profile-sec-auditor`, `profile-qa-e2e`, `profile-prover`, `profile-integrator`, `profile-devops-ci`, `profile-optimizer`.
+- Search repo lessons first (`swarm_memory_search`); register UI captures as `screenshot` artifacts tagged with `slot`, `viewport`, `comparison_group`, and `how_to_test`; pass `pdd_prove` with `proof_report` on critical paths; synthesize a final Evidence Dossier (`kind: "pr"`) before `merge`/`release`.
 
 ### 8.2 `trading_quant` (7 stages)
 `market_data` -> `thesis_analysis` -> `risk_audit` -> `backtest_sim` -> `human_approval_gate` **[HUMAN]** -> `execute_order` -> `post_trade_journal`
@@ -254,7 +255,7 @@ Initialize with `swarm_factory_init(swarm_id, template)`. Exact stage sequences:
 - Stay strictly within your assigned `task_id` and `owned_paths`. Do not spawn subagents unless `can_spawn_helpers` was explicitly granted (and stay within `max_spawn_depth`, `max_active_members`, and budget caps).
 - Start by reading `swarm_memory_search` for your domain, setting `swarm_task_update(status: "in_progress")` and `swarm_update_member(state: "active")`.
 - On ambiguity blocking progress, post `kind: "question"` mentioning `@coordinator`, set `state: "waiting"`, and end the turn.
-- On completion: commit cleanly on worktree (or produce `git diff --binary`), run required tests, attach relevant artifacts via `swarm_artifact_add` (e.g., `screenshot`, `test_report`, `diff`), set task `in_review`, post `kind: "review"` mentioning `@verifier` with exact commands and outputs, set `state: "waiting"`, and end the turn with `post_seq` + `wake_targets`.
+- On completion: commit cleanly on worktree (or produce `git diff --binary`), run required tests, attach relevant artifacts via `swarm_artifact_add` (tagging UI screenshots with `slot: "before" | "after"`, `viewport: "desktop" | "mobile"`, `comparison_group`, and `how_to_test`; `profile-integrator` emits a final `kind: "pr"` dossier with `scope_summary`, `implementation_notes`, and `how_to_test`), set task `in_review`, post `kind: "review"` mentioning `@verifier` using the 4-section Evidence Dossier format (`## Scope`, `## Implementation & Tradeoffs` with `With @<worker>` & `file:line` hotspots, `## Evidence` with `Before | After × Desktop | Mobile` matrix or `Red -> Green` logs, and `## How to Test` with exact command/steps & observed output), set `state: "waiting"`, and end the turn with `post_seq` + `wake_targets`.
 - Report token usage via `swarm_usage_report` when available (or let the user run `t3-swarm sync-usage`).
 - On `429` / `quota_exceeded` / `insufficient_quota` / `rate_limit_exceeded`: **stop retrying immediately**, save a `swarm_checkpoint`, call `swarm_quota_route` to report exhaustion, set `state: "paused_quota"`, post `kind: "alert"` mentioning `@coordinator`, and end the turn.
 
@@ -289,7 +290,11 @@ Required verification commands: <commands>
 Protocol:
 1. Use `t3-swarm` MCP tools (v2.0). Do not spawn subagents unless `can_spawn_helpers` is true.
 2. Read relevant context via `swarm_memory_search` and verify the coordinator's `in_progress` claim before editing.
-3. On completion: commit on worktree (or emit `git diff --binary`), register artifacts via `swarm_artifact_add`, set task `in_review`, post `swarm_post(kind: "review")` mentioning `@verifier` with branch/SHA and actual test results.
+3. On completion: commit on worktree (or emit `git diff --binary`), register artifacts via `swarm_artifact_add` (for UI screenshots, set `slot`, `viewport`, `comparison_group`, and `how_to_test`; for final `profile-integrator` `kind: "pr"` dossiers, set `scope_summary`, `implementation_notes`, and `how_to_test`), set task `in_review`, and post `swarm_post(kind: "review")` mentioning `@verifier` with branch/SHA and these 4 sections:
+   - `## Scope`
+   - `## Implementation & Tradeoffs` (note `With @<worker>` and `file:line` hotspots)
+   - `## Evidence` (`Before | After × Desktop | Mobile` matrix or `Red -> Green` logs)
+   - `## How to Test` (exact command/steps & observed output)
 4. On 429/quota error: stop retrying, save `swarm_checkpoint`, report exhaustion via `swarm_quota_route`, set `state: "paused_quota"`, post `kind: "alert"` mentioning `@coordinator`, and end turn.
 5. Before pausing at any human-approval gate or yielding: set `state: "waiting"` and end turn with `post_seq` and `wake_targets`.
 ```

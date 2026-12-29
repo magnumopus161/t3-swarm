@@ -1180,7 +1180,7 @@ pub fn builtin_domain_packs() -> Vec<DomainPack> {
             ],
             roles: vec![
                 role("architect", "profile-architect", "worker", "Designs module boundaries and conflict-free DAG tasks", true),
-                role("implementer", "profile-backend-rust", "worker", "Implements scoped backend or core changes", true),
+                role("implementer", "profile-backend-general", "worker", "Implements scoped backend or core changes", true),
                 role("prover", "profile-prover", "verifier", "Checks formal invariants and adversarial mutants", false),
                 role("qa", "profile-qa-e2e", "verifier", "Runs automated tests and regression checks", true),
                 role("critic", "profile-critic", "verifier", "Audits diffs for logic bugs and edge cases", true),

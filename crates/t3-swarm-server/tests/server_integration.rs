@@ -755,6 +755,26 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
         "profile-quant-analyst"
     );
 
+    let upd_member_res = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        101,
+        "swarm_update_member",
+        json!({
+            "swarm_id": swarm_id,
+            "member": "coordinator",
+            "profile_id": "profile-backend-general"
+        }),
+    )
+    .await;
+    assert_ne!(upd_member_res["result"]["isError"], true);
+    assert_eq!(
+        upd_member_res["result"]["structuredContent"]["member"]["profile_id"],
+        "profile-backend-general"
+    );
+
     let art_res = mcp_call_tool(
         &client,
         &base,
@@ -767,12 +787,46 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
             "member": "coordinator",
             "kind": "proof_report",
             "title": "Backtest Invariant Report",
-            "path_or_url": "reports/backtest.md"
+            "path_or_url": "reports/backtest.md",
+            "slot": "After",
+            "viewport": "Desktop",
+            "comparison_group": "backtest-summary",
+            "how_to_test": "cargo test --workspace",
+            "scope_summary": "Add dossier metadata fields",
+            "implementation_notes": "With @coordinator in v2_repo.rs"
         }),
     )
     .await;
     assert_ne!(art_res["result"]["isError"], true);
-    assert_eq!(art_res["result"]["structuredContent"]["artifact"]["kind"], "proof_report");
+    let art_json = &art_res["result"]["structuredContent"]["artifact"];
+    assert_eq!(art_json["kind"], "proof_report");
+    assert_eq!(art_json["metadata"]["slot"], "after");
+    assert_eq!(art_json["metadata"]["viewport"], "desktop");
+    assert_eq!(art_json["metadata"]["comparison_group"], "backtest-summary");
+    assert_eq!(art_json["metadata"]["how_to_test"], "cargo test --workspace");
+    assert_eq!(art_json["metadata"]["scope_summary"], "Add dossier metadata fields");
+    assert_eq!(
+        art_json["metadata"]["implementation_notes"],
+        "With @coordinator in v2_repo.rs"
+    );
+
+    let bad_art_res = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        110,
+        "swarm_artifact_add",
+        json!({
+            "swarm_id": swarm_id,
+            "kind": "screenshot",
+            "title": "Invalid slot capture",
+            "path_or_url": "reports/bad.png",
+            "slot": "middle"
+        }),
+    )
+    .await;
+    assert_eq!(bad_art_res["result"]["isError"], true);
 
     let usage_res = mcp_call_tool(
         &client,

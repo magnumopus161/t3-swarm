@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OverviewTab } from '../src/components/Overview/OverviewTab';
 import { MembersTab } from '../src/components/Members/MembersTab';
 import { FactoryTab } from '../src/components/Factory/FactoryTab';
+import { DeliveryPipeline } from '../src/components/Factory/DeliveryPipeline';
 import { McpAppTransport } from '../src/transport/mcp-app-transport';
 import { WebTransport } from '../src/transport/web-transport';
 import {
@@ -1036,5 +1037,277 @@ describe('v2.0 Factory UI', () => {
       el.getAttribute('data-critique-depth'),
     );
     expect(depths).toEqual(['0', '1', '2', '3', '3']);
+  });
+
+  it('renders Before / After matrix by desktop/mobile while keeping unslotted screenshots in Visual Timeline, and shows zoom badge + how_to_test', () => {
+    const artifacts: Artifact[] = [
+      {
+        ...SAMPLE_ARTIFACTS[0],
+        artifact_id: 'art_ba_1',
+        task_id: 'tsk_ui',
+        title: 'Header before desktop',
+        metadata: {
+          slot: 'BEFORE',
+          viewport: 'DESKTOP',
+          comparison_group: 'Header Redesign',
+          how_to_test: 'Open /overview at 1280px and check header contrast',
+        },
+      },
+      {
+        ...SAMPLE_ARTIFACTS[0],
+        artifact_id: 'art_ba_2',
+        task_id: 'tsk_ui',
+        title: 'Header after desktop',
+        metadata: {
+          slot: 'after',
+          viewport: 'desktop',
+          comparison_group: 'Header Redesign',
+        },
+      },
+      {
+        ...SAMPLE_ARTIFACTS[0],
+        artifact_id: 'art_ba_3',
+        task_id: 'tsk_ui',
+        title: 'Header after mobile',
+        metadata: {
+          slot: 'after',
+          viewport: 'mobile',
+          comparison_group: 'Header Redesign',
+        },
+      },
+      {
+        ...SAMPLE_ARTIFACTS[0],
+        artifact_id: 'art_timeline_only',
+        task_id: 'tsk_other',
+        title: 'Timeline snapshot',
+        metadata: {},
+      },
+    ];
+
+    render(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId={null}
+        v2Bundle={makeBundle({ artifacts })}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={vi.fn()}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+
+    const matrixSection = screen.getByRole('region', { name: 'Before and after visual comparison' });
+    expect(within(matrixSection).getByText('Header Redesign')).toBeTruthy();
+    expect(within(matrixSection).getByText('Desktop')).toBeTruthy();
+    expect(within(matrixSection).getByText('Mobile')).toBeTruthy();
+    expect(within(matrixSection).getByText('No before image')).toBeTruthy();
+    expect(within(matrixSection).queryByText('Timeline snapshot')).toBeNull();
+
+    const timelineSection = screen.getByRole('region', { name: 'Visual screenshot timeline' });
+    expect(within(timelineSection).getByText('Timeline snapshot')).toBeTruthy();
+    expect(within(timelineSection).queryByText('Header before desktop')).toBeNull();
+
+    fireEvent.click(
+      within(matrixSection).getByRole('button', {
+        name: 'Inspect before Desktop screenshot: Header before desktop',
+      }),
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Header before desktop' });
+    expect(within(dialog).getByText('BEFORE · DESKTOP')).toBeTruthy();
+    expect(within(dialog).getByText('Open /overview at 1280px and check header contrast')).toBeTruthy();
+    expect(within(dialog).getByText('1/4')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }));
+    expect(screen.getByRole('dialog', { name: 'Header after desktop' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    const mobileDialog = screen.getByRole('dialog', { name: 'Header after mobile' });
+    expect(within(mobileDialog).getByText('AFTER · MOBILE')).toBeTruthy();
+  });
+
+  it('displays task Evidence Dossier (Scope, Implementation, How to Test, artifact chips) in Checklist and Kanban', () => {
+    const task = makeTask({
+      task_id: 'tsk_dos',
+      title: 'Evidence matrix task',
+      stage: 'implementation',
+      result_summary: [
+        '## Scope',
+        'Add paired visual evidence view.',
+        '## Implementation & Tradeoffs',
+        'Keep unslotted shots in Visual Timeline for backwards compatibility.',
+        '## How to Test',
+        'pnpm test tests/v2-factory.test.tsx',
+      ].join('\n'),
+    });
+    const artifacts: Artifact[] = [
+      {
+        ...SAMPLE_ARTIFACTS[0],
+        artifact_id: 'art_dos_before',
+        task_id: 'tsk_dos',
+        title: 'Matrix before desktop',
+        metadata: { slot: 'before', viewport: 'desktop' },
+      },
+      {
+        ...SAMPLE_ARTIFACTS[0],
+        artifact_id: 'art_dos_after',
+        task_id: 'tsk_dos',
+        title: 'Matrix after desktop',
+        metadata: { slot: 'after', viewport: 'desktop' },
+      },
+      {
+        ...SAMPLE_ARTIFACTS[1],
+        artifact_id: 'art_dos_report',
+        task_id: 'tsk_dos',
+        kind: 'test_report',
+        title: 'Vitest output',
+        metadata: {},
+      },
+    ];
+
+    const onSelectTask = vi.fn();
+    const { rerender } = render(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[task]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId="tsk_dos"
+        v2Bundle={makeBundle({ artifacts })}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={onSelectTask}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Evidence Dossier')).toBeTruthy();
+    expect(screen.getByText('Add paired visual evidence view.')).toBeTruthy();
+    expect(
+      screen.getByText('Keep unslotted shots in Visual Timeline for backwards compatibility.'),
+    ).toBeTruthy();
+    expect(screen.getByText('pnpm test tests/v2-factory.test.tsx')).toBeTruthy();
+    expect(screen.getByText('Vitest output')).toBeTruthy();
+    expect(screen.getByText('test_report')).toBeTruthy();
+
+    // Clicking a dossier thumbnail opens the zoom dialog without collapsing the task
+    const dossierPanel = screen.getByText('Evidence Dossier').parentElement!;
+    fireEvent.click(
+      within(dossierPanel).getByRole('button', {
+        name: 'Inspect before Desktop screenshot: Matrix before desktop',
+      }),
+    );
+    expect(onSelectTask).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Matrix before desktop' })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    // Switching to Kanban shows task pills on card and Selected task evidence dossier panel below
+    rerender(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[task]}
+        dependencies={[]}
+        members={[]}
+        viewMode="kanban"
+        selectedTaskId="tsk_dos"
+        v2Bundle={makeBundle({ artifacts })}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={onSelectTask}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+    const selectedPanel = screen.getByRole('region', { name: 'Selected task evidence dossier' });
+    expect(within(selectedPanel).getByText('Add paired visual evidence view.')).toBeTruthy();
+    expect(within(selectedPanel).getByText('pnpm test tests/v2-factory.test.tsx')).toBeTruthy();
+    expect(within(selectedPanel).getByText('Vitest output')).toBeTruthy();
+  });
+
+  it('displays linked evidence title/kind, Before/After pill, and How to Test on Stage Gates and DeliveryPipeline', () => {
+    const task = makeTask({
+      task_id: 'tsk_gate',
+      title: 'Gate UI task',
+      stage: 'qa',
+      verification_cmd: 'pnpm run build',
+    });
+    const artifacts: Artifact[] = [
+      {
+        ...SAMPLE_ARTIFACTS[0],
+        artifact_id: 'art_gate_shot',
+        task_id: 'tsk_gate',
+        title: 'QA after desktop',
+        metadata: {
+          slot: 'after',
+          viewport: 'desktop',
+          how_to_test: 'Check QA screenshot at 1280px',
+        },
+      },
+    ];
+    const gates: StageGate[] = [
+      {
+        ...SAMPLE_GATES[0],
+        gate_id: 'gat_qa',
+        stage: 'qa',
+        name: 'QA Review',
+        status: 'pending',
+        requires_human_approval: true,
+        approved_by_human: false,
+        required_cmd: 'pnpm test',
+        evidence_artifact_id: 'art_gate_shot',
+      },
+      {
+        ...SAMPLE_GATES[0],
+        gate_id: 'gat_build',
+        stage: 'build',
+        name: 'Build Verification',
+        status: 'passed',
+        required_cmd: 'cargo check',
+        evidence_artifact_id: null,
+      },
+    ];
+    const bundle = makeBundle({ artifacts, stage_gates: gates });
+
+    const { unmount } = render(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[task]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId={null}
+        v2Bundle={bundle}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={vi.fn()}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+
+    const gatesRegion = screen.getByRole('region', { name: 'Stage gates' });
+    const qaCard = gatesRegion.querySelector('[data-gate-stage="qa"]') as HTMLElement;
+    expect(within(qaCard).getByText('QA after desktop')).toBeTruthy();
+    expect(within(qaCard).getByText('screenshot')).toBeTruthy();
+    expect(within(qaCard).getByText('Before/After')).toBeTruthy();
+    expect(within(qaCard).getByText('How to Test')).toBeTruthy();
+    expect(within(qaCard).getByText('Check QA screenshot at 1280px')).toBeTruthy();
+    fireEvent.click(within(qaCard).getByRole('button', { name: /QA after desktop/ }));
+    expect(screen.getByRole('dialog', { name: 'QA after desktop' })).toBeTruthy();
+    unmount();
+
+    render(<DeliveryPipeline bundle={bundle} loading={false} error={null} tasks={[task]} />);
+    const pipeline = screen.getByRole('region', { name: 'Delivery pipeline' });
+    expect(within(pipeline).getByText(/Evidence · QA after desktop/)).toBeTruthy();
+    expect(within(pipeline).getByText('screenshot')).toBeTruthy();
+    expect(within(pipeline).getByText('Before/After')).toBeTruthy();
+    expect(within(pipeline).getByText('Check QA screenshot at 1280px')).toBeTruthy();
+    // Build gate falls back to required_cmd once (not duplicated)
+    expect(within(pipeline).getAllByText('cargo check')).toHaveLength(1);
   });
 });

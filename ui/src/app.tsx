@@ -120,6 +120,14 @@ export function App() {
   const hasUnlanded = memberList.some((m) => m.has_unlanded_changes && m.state !== 'killed');
   const tab = activeTab.value;
   const isReplay = mode.value === 'replay';
+  const focusStageGates = useRef(false);
+  useEffect(() => {
+    if (tab !== 'overview' || !focusStageGates.current) return;
+    focusStageGates.current = false;
+    const target = document.getElementById('stage-gates');
+    target?.focus();
+    target?.scrollIntoView({ block: 'start' });
+  }, [tab]);
   const sid = activeSwarmId.value;
   const lastRead = sid ? (lastReadPostBySwarm.value[sid] ?? 0) : 0;
   const unread = unreadBoardCount.value;
@@ -384,6 +392,12 @@ export function App() {
           <FactoryTab
             swarm={swarm}
             bundle={bundle}
+            tasks={isReplay ? undefined : taskList}
+            onOpenTask={isReplay ? undefined : jumpToTaskOverview}
+            onOpenStageGates={isReplay ? undefined : () => {
+              focusStageGates.current = true;
+              activeTab.value = 'overview';
+            }}
             loading={v2Loading.value}
             error={v2Error.value}
             onRefresh={() => void refreshV2Bundle(swarm.swarm_id)}

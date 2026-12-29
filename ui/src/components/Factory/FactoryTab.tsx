@@ -22,8 +22,10 @@ import type {
   Swarm,
   SwarmV2Bundle,
   SystemResources,
+  Task,
 } from '../../types/domain';
 import { formatCompactTokens, formatRelativeTime, formatUsd } from '../../utils/format';
+import { DeliveryPipeline } from './DeliveryPipeline';
 import shared from '../../styles/app.module.css';
 import styles from './Factory.module.css';
 
@@ -32,6 +34,9 @@ export interface FactoryTabProps {
   bundle: SwarmV2Bundle | null;
   loading?: boolean;
   error?: string | null;
+  tasks?: Task[];
+  onOpenTask?: (id: string) => void;
+  onOpenStageGates?: () => void;
   onRefresh?: () => void;
   onSearchMemory: (query: string, opts?: MemorySearchOptions) => Promise<MemoryEntry[]>;
   onSearchSkills: (query: string) => Promise<SkillCatalogEntry[]>;
@@ -203,6 +208,9 @@ export function FactoryTab({
   bundle,
   loading = false,
   error = null,
+  tasks,
+  onOpenTask,
+  onOpenStageGates,
   onRefresh,
   onSearchMemory,
   onSearchSkills,
@@ -338,7 +346,7 @@ export function FactoryTab({
     <div class={styles.factory}>
       <div class={styles.topBar}>
         <h2 class={styles.topTitle}>
-          <span>Factory Control</span>
+          <span>Software Factory</span>
           {swarm.pipeline_template && (
             <span class={`${shared.badge} ${shared.monoBadge}`}>{swarm.pipeline_template}</span>
           )}
@@ -377,6 +385,16 @@ export function FactoryTab({
       )}
 
       {/* 1. Telemetry & Budget */}
+      <DeliveryPipeline
+        bundle={bundle}
+        loading={loading}
+        error={error}
+        tasks={tasks}
+        onOpenTask={onOpenTask}
+        onOpenStageGates={onOpenStageGates}
+      />
+
+      <h3 class={styles.operationsTitle}>Operations</h3>
       <section class={styles.section} aria-label="Telemetry and budget">
         <div class={styles.sectionHead}>
           <h3 class={styles.sectionTitle}>

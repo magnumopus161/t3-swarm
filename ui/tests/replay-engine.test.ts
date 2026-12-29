@@ -546,7 +546,7 @@ describe('replay-engine determinism across all 17 EventTypes', () => {
         event_type: 'task.created',
         actor_member_id: null,
         entity_id: 'tsk_01',
-        payload: { task: makeTask('tsk_01', 'Build parser') },
+        payload: { task: { ...makeTask('tsk_01', 'Build parser'), stage: 'implement' } },
         created_at: '2026-12-28T17:00:06Z',
       },
       {
@@ -564,6 +564,7 @@ describe('replay-engine determinism across all 17 EventTypes', () => {
             status: 'done',
             attempt_count: 1,
             result_summary: 'Parser finished',
+            stage: 'verify',
             completed_at: '2026-12-28T17:00:07Z',
           },
         },
@@ -643,6 +644,7 @@ describe('replay-engine determinism across all 17 EventTypes', () => {
     expect(state.tasks.tsk_01.status).toBe('done');
     expect(state.tasks.tsk_01.attempt_count).toBe(1);
     expect(state.tasks.tsk_01.result_summary).toBe('Parser finished');
+    expect(state.tasks.tsk_01.stage).toBe('verify');
     expect(state.unreadCounts['worker-1']).toBe(0);
     expect(state.members['worker-1'].member.state).toBe('paused_quota');
     expect(state.members['worker-1'].member.quota_reason).toBe('HTTP 429');

@@ -320,6 +320,7 @@ function createTaskFromPayload(
     updated_at: asString(src.updated_at) ?? ts,
     started_at: asString(src.started_at) ?? null,
     completed_at: asString(src.completed_at) ?? null,
+    stage: asString(src.stage) ?? null,
   };
 }
 
@@ -479,6 +480,7 @@ const TASK_PATCH_KEYS = [
   'metadata',
   'started_at',
   'completed_at',
+  'stage',
 ] as const;
 
 export function applyEvent(state: ReplayState, event: EventEnvelope): void {

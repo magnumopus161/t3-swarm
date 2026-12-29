@@ -560,6 +560,7 @@ mod tests {
                 quota_reason: None,
                 brief: None,
                 metadata: None,
+                profile_id: None,
                 client_request_id: None,
             },
         )
@@ -864,6 +865,7 @@ mod tests {
                 quota_reason: None,
                 brief: None,
                 metadata: None,
+                profile_id: None,
                 client_request_id: None,
             },
         )
@@ -888,6 +890,7 @@ mod tests {
                 quota_reason: Some("429".into()),
                 brief: None,
                 metadata: None,
+                profile_id: None,
                 client_request_id: None,
             },
         )
@@ -997,6 +1000,7 @@ mod tests {
                 quota_reason: None,
                 brief: None,
                 metadata: None,
+                profile_id: None,
                 client_request_id: None,
             },
         )

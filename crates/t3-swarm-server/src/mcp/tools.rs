@@ -196,6 +196,7 @@ pub struct SwarmUpdateMemberParams {
     pub quota_reason: Option<String>,
     pub brief: Option<String>,
     pub metadata: Option<Value>,
+    pub profile_id: Option<String>,
     pub client_request_id: Option<String>,
 }
 
@@ -342,6 +343,18 @@ pub struct SwarmArtifactAddParams {
     pub caption: Option<String>,
     pub metadata: Option<Value>,
     pub event_seq: Option<i64>,
+    /// Evidence Dossier capture slot: "before" or "after".
+    pub slot: Option<String>,
+    /// Evidence Dossier viewport: "desktop", "mobile", "tablet", or "cli".
+    pub viewport: Option<String>,
+    /// Shared identifier grouping paired before/after artifacts.
+    pub comparison_group: Option<String>,
+    /// Concrete verification steps or command with expected output.
+    pub how_to_test: Option<String>,
+    /// Concise summary of the change scope.
+    pub scope_summary: Option<String>,
+    /// Key implementation notes, contributors, and tradeoffs.
+    pub implementation_notes: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -703,7 +716,7 @@ impl SwarmMcpServer {
         }
     }
 
-    #[tool(name = "swarm_update_member", description = "Update member state (active/waiting/paused_quota), provider/model, T3 thread/task binding, or worktree info.")]
+    #[tool(name = "swarm_update_member", description = "Update member state (active/waiting/paused_quota), provider/model, profile_id, T3 thread/task binding, or worktree info.")]
     async fn swarm_update_member(&self, Parameters(p): Parameters<SwarmUpdateMemberParams>) -> Result<CallToolResult, McpError> {
         let req = UpdateMemberRequest {
             swarm_id: p.swarm_id,
@@ -723,6 +736,7 @@ impl SwarmMcpServer {
             quota_reason: p.quota_reason,
             brief: p.brief,
             metadata: p.metadata,
+            profile_id: p.profile_id,
             client_request_id: p.client_request_id,
         };
         match repo::update_member(&self.state.db, &req) {
@@ -1085,7 +1099,7 @@ impl SwarmMcpServer {
 
     // --- v2 Factory, Telemetry, Memory, Skills, Quotas & Stage Gates (12) ---
 
-    #[tool(name = "swarm_artifact_add", description = "Register a swarm artifact (screenshot, diff, spec, test_report, proof_report, benchmark, pr, log, or other).")]
+    #[tool(name = "swarm_artifact_add", description = "Register a swarm artifact (screenshot, diff, spec, test_report, proof_report, benchmark, pr, log, or other) with optional Evidence Dossier fields (slot, viewport, comparison_group, how_to_test, scope_summary, implementation_notes).")]
     async fn swarm_artifact_add(&self, Parameters(p): Parameters<SwarmArtifactAddParams>) -> Result<CallToolResult, McpError> {
         let req = AddArtifactRequest {
             swarm_id: p.swarm_id,
@@ -1098,6 +1112,12 @@ impl SwarmMcpServer {
             caption: p.caption,
             metadata: p.metadata,
             event_seq: p.event_seq,
+            slot: p.slot,
+            viewport: p.viewport,
+            comparison_group: p.comparison_group,
+            how_to_test: p.how_to_test,
+            scope_summary: p.scope_summary,
+            implementation_notes: p.implementation_notes,
         };
         match v2_repo::add_artifact(&self.state.db, &req) {
             Ok(art) => ok_result(

@@ -44,6 +44,14 @@ Step back from Live to inspect historical member and message topology. Overview 
 
 ![Factory in replay labeling telemetry and gate data as current](./images/25-factory-replay.png)
 
+## Software Factory
+
+The delivery pipeline shows stage order, gate status, evidence and the tasks assigned to each stage. **Open Stage Gates** moves focus to the gate list in Overview. Select a task to open it in the checklist. Operations metrics follow the pipeline.
+
+![Software Factory on the live daemon showing eight gates and six staged tasks](./images/26-factory-delivery-pipeline.png)
+
+![Factory pipeline at a narrow 390 CSS pixel viewport showing pending human approval](./images/27-factory-narrow.png)
+
 ## Host resource planning
 
 Read measured RAM pressure, recommended slots and environment caps. Resource recommendations guide Coordinator dispatch; they do not launch agents.

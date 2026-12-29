@@ -100,7 +100,7 @@ pub const BUILTIN_PROFILES: &[BuiltinProfile] = &[
         recommended_role: "worker",
         recommended_model_tier: "balanced",
         tags: &["ui", "preact", "react", "typescript", "css", "a11y"],
-        content_md: "# Frontend UI Engineer\n- Maintain keyboard accessibility, ARIA labels, dark/light theme tokens, and narrow-panel responsiveness.\n- Keep bundles slim and verify `typecheck`, `test`, `build`, and size budgets.\n- Capture UI screenshots and register them via `swarm_artifact_add(kind: \"screenshot\")`.",
+        content_md: "# Frontend UI Engineer\n- Maintain keyboard accessibility, ARIA labels, dark/light theme tokens, and narrow-panel responsiveness.\n- Keep bundles slim and verify `typecheck`, `test`, `build`, and size budgets.\n- Capture UI screenshots and register them via `swarm_artifact_add(kind: \"screenshot\")` tagged with `slot: \"before\" | \"after\"`, `viewport: \"desktop\" | \"mobile\"`, `comparison_group`, and `how_to_test`.",
     },
     BuiltinProfile {
         skill_id: "profile-db-perf",
@@ -127,7 +127,7 @@ pub const BUILTIN_PROFILES: &[BuiltinProfile] = &[
         recommended_role: "verifier",
         recommended_model_tier: "fast",
         tags: &["testing", "e2e", "regression", "verification"],
-        content_md: "# QA & E2E Verification Engineer\n- Reproduce user-facing flows from scratch against the real running binary/server.\n- Assert edge cases (empty state, replay mode, error recovery, restart durability).\n- Attach test reports and screenshots via `swarm_artifact_add`.",
+        content_md: "# QA & E2E Verification Engineer\n- Reproduce user-facing flows from scratch against the real running binary/server.\n- Assert edge cases (empty state, replay mode, error recovery, restart durability).\n- Attach test reports and screenshots via `swarm_artifact_add`, tagging UI screenshots with `slot: \"before\" | \"after\"`, `viewport: \"desktop\" | \"mobile\"`, `comparison_group`, and `how_to_test`.",
     },
     BuiltinProfile {
         skill_id: "profile-devops-ci",
@@ -308,6 +308,7 @@ pub const BUILTIN_PROFILES: &[BuiltinProfile] = &[
 - Collect branch names, commit SHAs, and reported test output from each worker before merging.\n\
 - Resolve conflicts by the agreed contracts, and report mismatches between producers and consumers instead of hiding them.\n\
 - Verify the combined result with the full reproducible build and test commands, not the per-branch results.\n\
+- Before `merge`/`release` or human gate sign-off, synthesize a structured Evidence Dossier (`kind: \"pr\"`) via `swarm_artifact_add` (populating `scope_summary`, `implementation_notes`, and `how_to_test`) and post a 4-section summary (`## Scope`, `## Implementation & Tradeoffs`, `## Evidence`, `## How to Test`).\n\
 - Do not push, release, or deploy without explicit human approval.",
     },
     BuiltinProfile {

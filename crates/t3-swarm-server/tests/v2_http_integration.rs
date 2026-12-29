@@ -122,6 +122,12 @@ async fn v2_http_endpoints_end_to_end() {
             caption: Some("Initial view".into()),
             metadata: None,
             event_seq: None,
+            slot: None,
+            viewport: None,
+            comparison_group: None,
+            how_to_test: None,
+            scope_summary: None,
+            implementation_notes: None,
         },
     )
     .unwrap();
@@ -138,6 +144,12 @@ async fn v2_http_endpoints_end_to_end() {
             caption: None,
             metadata: None,
             event_seq: None,
+            slot: None,
+            viewport: None,
+            comparison_group: None,
+            how_to_test: None,
+            scope_summary: None,
+            implementation_notes: None,
         },
     )
     .unwrap();
@@ -154,6 +166,12 @@ async fn v2_http_endpoints_end_to_end() {
             caption: None,
             metadata: None,
             event_seq: None,
+            slot: None,
+            viewport: None,
+            comparison_group: None,
+            how_to_test: None,
+            scope_summary: None,
+            implementation_notes: None,
         },
     )
     .unwrap();
@@ -170,6 +188,12 @@ async fn v2_http_endpoints_end_to_end() {
             caption: None,
             metadata: None,
             event_seq: None,
+            slot: None,
+            viewport: None,
+            comparison_group: None,
+            how_to_test: None,
+            scope_summary: None,
+            implementation_notes: None,
         },
     )
     .unwrap();
@@ -186,6 +210,12 @@ async fn v2_http_endpoints_end_to_end() {
             caption: None,
             metadata: None,
             event_seq: None,
+            slot: None,
+            viewport: None,
+            comparison_group: None,
+            how_to_test: None,
+            scope_summary: None,
+            implementation_notes: None,
         },
     )
     .unwrap();
@@ -202,6 +232,12 @@ async fn v2_http_endpoints_end_to_end() {
             caption: None,
             metadata: None,
             event_seq: None,
+            slot: None,
+            viewport: None,
+            comparison_group: None,
+            how_to_test: None,
+            scope_summary: None,
+            implementation_notes: None,
         },
     )
     .unwrap();
@@ -218,6 +254,12 @@ async fn v2_http_endpoints_end_to_end() {
             caption: None,
             metadata: None,
             event_seq: None,
+            slot: None,
+            viewport: None,
+            comparison_group: None,
+            how_to_test: None,
+            scope_summary: None,
+            implementation_notes: None,
         },
     )
     .unwrap();
@@ -234,6 +276,12 @@ async fn v2_http_endpoints_end_to_end() {
             caption: None,
             metadata: None,
             event_seq: None,
+            slot: None,
+            viewport: None,
+            comparison_group: None,
+            how_to_test: None,
+            scope_summary: None,
+            implementation_notes: None,
         },
     )
     .unwrap();

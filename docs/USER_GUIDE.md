@@ -162,6 +162,14 @@ Start with a bounded objective, the files or features in scope, and how you want
 
 The daemon owns validation and durable state. The T3 Code agent owns execution, including decisions about when to call native or T3 delegations. The resource planner suggests concurrency and build settings. The Coordinator applies them when launching work, and machine-wide limits remain outside the planner's scope. External actions such as publishing, deploying, or placing orders require separate user authorization.
 
+### Build a local application from one prompt
+
+Ask the Coordinator to plan and execute delivery in the same request. Give it the users, main workflows, constraints and the checks that define a finished application. Include the scope of any deployment or publishing authorization. The Coordinator drives the work in T3 Code and records its progress and evidence in the daemon. Human approval gates still require a person to approve them.
+
+The daemon defaults to eight active members per swarm and accepts a configurable limit from one to 64. The Coordinator schedules ready tasks in waves according to available resources and provider limits. A project can accumulate more tasks over time than it can run concurrently.
+
+> Use `$t3-swarm` in Full Factory mode to build a local inventory app in this repo. A shop owner can add products, record stock movements, view low stock, and export inventory to CSV. Use SQLite and include sample data. Have the Coordinator save the DAG and then execute it, verify the core workflows with an independent QA agent, fix defects, and deliver a runnable build plus a README with setup instructions. Finish when a clean checkout can start the app and the end-to-end checks pass. Make reversible local decisions and record them. Stop for required human approval or missing access.
+
 ### Scale-adaptive delivery and skill evaluation
 
 Call `swarm_delivery_route` after checking the change scope and verification plan. Quick Flow handles a bounded, single-component change in two steps: write and check a short spec, then implement and verify. Full Factory runs the planning roles for complex work, unclear requirements or approvals. Initialize an `implementation_readiness` stage before implementation, preserving any existing approval requirements. Tasks cannot start while this stage is present and has not passed. Record reviewer notes against the current spec.
@@ -239,11 +247,15 @@ The **Members** tab groups agents by state (`Coordinator`, `Active`, `Waiting`, 
 
 ![Members tab showing specialist profile badges, recorded waiting states, and telemetry pills](./images/04-members-profiles-telemetry.png)
 
-### 4.5 Factory Control: Telemetry, Budgets & Prompt Cache
+### 4.5 Software Factory and Delivery Pipeline
 
-The **Factory** tab centralizes operational telemetry: total USD cost, prompt cache hit rate, input/output/cache-read token totals, cost and token budget progress bars (watchdog alerts fire at `>=90%` and `>=100%`), a per-member breakdown table, and automatic optimization hints. The tab badge only lights up for genuinely open root critiques or pending human-approval gates.
+The **Factory** tab opens with the delivery pipeline. Each stage shows its gate status, approval needs, evidence and assigned tasks when present. Use **Open Stage Gates** to review or approve gates in Overview. Expand **Tasks outside pipeline stages** to find tasks that have no matching stage.
 
-![Factory tab showing telemetry KPIs, cost and token budget bars, and per-member breakdown table](./images/05-factory-telemetry-budget.png)
+Below the pipeline, **Operations** shows token and cost budgets, prompt cache usage, per-member telemetry and resource recommendations. The Factory tab badge highlights open critiques and pending human approvals.
+
+![Software Factory showing the delivery pipeline, gate results and tasks assigned to stages](./images/26-factory-delivery-pipeline.png)
+
+![Operations beneath the pipeline showing telemetry and budgets](./images/05-factory-telemetry-budget.png)
 
 ### Host Resources & Concurrency
 
@@ -281,11 +293,11 @@ Scrolling down the **Factory** tab reveals:
 Seeded idempotently on daemon startup:
 
 - **Planning** includes `profile-product-owner`, `profile-business-analyst`, and `profile-brainstormer`.
-- **Engineering & Delivery:** `profile-architect`, `profile-backend-rust`, `profile-frontend-ui`, `profile-db-perf`, `profile-sec-auditor`, `profile-qa-e2e`, `profile-devops-ci`
+- **Engineering & Delivery:** `profile-architect`, `profile-backend-general`, `profile-backend-rust`, `profile-frontend-ui`, `profile-db-perf`, `profile-sec-auditor`, `profile-qa-e2e`, `profile-devops-ci`
 - **Review, Proof & Efficiency:** `profile-critic`, `profile-judge`, `profile-optimizer`, `profile-prover` (GitHub Next `pdd-kit` Trust Trail: Proven / Tested / Trusted Assumptions)
 - **Non-Coding Domains:** `profile-quant-analyst`, `profile-risk-officer`, `profile-content-strategist`, `profile-fact-checker`, `profile-math-researcher`
 
-The list above covers the original 19 profiles. The new delivery profiles are Skill Architect (`profile-skill-architect`), Skill Evaluator (`profile-skill-evaluator`), and Test Architect (`profile-test-architect`). The other 24 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`.
+The list above covers 20 profiles (use `profile-backend-general` for C#/.NET, Go, Python, Node, Java, or polyglot backends, and `profile-backend-rust` specifically for Rust workspaces). Three more delivery profiles are Skill Architect (`profile-skill-architect`), Skill Evaluator (`profile-skill-evaluator`), and Test Architect (`profile-test-architect`). The other 23 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`.
 
 ### 5.3 Universal Domain Packs (`domain_packs.rs`) & Risk-Tier 0/1/2
 
@@ -341,6 +353,8 @@ All statistical and optimization engines live in pure Rust inside `crates/t3-swa
 | **Skills & Specialist Profiles (2)** | `swarm_skill_search`, `swarm_skill_upsert` |
 | **Quota Failover (1)** | `swarm_quota_route` |
 | **Factory Stage Gates (2)** | `swarm_factory_init`, `swarm_factory_gate` *(always passes `human_approved: false`)* |
+
+Use `swarm_artifact_add` with optional Evidence Dossier fields (`slot`: `"before"` | `"after"`, `viewport`: `"desktop"` | `"mobile"` | `"tablet"` | `"cli"`, `comparison_group`, `how_to_test`, `scope_summary`, `implementation_notes`) to attach structured review evidence alongside `kind: "screenshot"` captures and final `kind: "pr"` dossiers. Review posts (`swarm_post(kind: "review")`) and final `profile-integrator` dossiers follow the 4-section template: `## Scope`, `## Implementation & Tradeoffs`, `## Evidence`, and `## How to Test`.
 
 Use `swarm_apply_plan` with a `swarm_id` and a `plan` of tasks. Each task supplies a `key`, `title`, `description`, and `acceptance_criteria`. Optional `depends_on` entries reference keys in the same plan. The response includes the saved `tasks` and a `task_ids` map from plan keys to stored IDs. Reuse the same `client_request_id` when retrying the same submission to avoid duplicates. The daemon saves the plan in either mode, and execution begins when the Coordinator delegates work under the user's delivery request.
 

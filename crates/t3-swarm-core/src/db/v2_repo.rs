@@ -173,6 +173,106 @@ pub struct AddArtifactRequest {
     pub caption: Option<String>,
     pub metadata: Option<Value>,
     pub event_seq: Option<i64>,
+    #[serde(default)]
+    pub slot: Option<String>,
+    #[serde(default)]
+    pub viewport: Option<String>,
+    #[serde(default)]
+    pub comparison_group: Option<String>,
+    #[serde(default)]
+    pub how_to_test: Option<String>,
+    #[serde(default)]
+    pub scope_summary: Option<String>,
+    #[serde(default)]
+    pub implementation_notes: Option<String>,
+}
+
+fn normalize_artifact_slot(raw: &str) -> Result<String, CoreError> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "before" | "after" => Ok(normalized),
+        _ => Err(CoreError::InvalidArgument(
+            "artifact slot must be 'before' or 'after'".into(),
+        )),
+    }
+}
+
+fn normalize_artifact_viewport(raw: &str) -> Result<String, CoreError> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "desktop" | "mobile" | "tablet" | "cli" => Ok(normalized),
+        _ => Err(CoreError::InvalidArgument(
+            "artifact viewport must be 'desktop', 'mobile', 'tablet', or 'cli'".into(),
+        )),
+    }
+}
+
+fn normalize_dossier_metadata(req: &AddArtifactRequest) -> Result<Value, CoreError> {
+    let has_dossier_fields = req.slot.is_some()
+        || req.viewport.is_some()
+        || req.comparison_group.is_some()
+        || req.how_to_test.is_some()
+        || req.scope_summary.is_some()
+        || req.implementation_notes.is_some();
+
+    let mut meta = match &req.metadata {
+        None | Some(Value::Null) => json!({}),
+        Some(v) => v.clone(),
+    };
+
+    if has_dossier_fields && !meta.is_object() {
+        return Err(CoreError::InvalidArgument(
+            "artifact metadata must be a JSON object when dossier fields are provided".into(),
+        ));
+    }
+
+    if let Some(map) = meta.as_object_mut() {
+        if let Some(ref raw) = req.slot {
+            map.insert("slot".into(), Value::String(normalize_artifact_slot(raw)?));
+        } else if let Some(existing) = map.get("slot")
+            && !existing.is_null()
+        {
+            let raw = existing.as_str().ok_or_else(|| {
+                CoreError::InvalidArgument("artifact slot must be 'before' or 'after'".into())
+            })?;
+            map.insert("slot".into(), Value::String(normalize_artifact_slot(raw)?));
+        }
+
+        if let Some(ref raw) = req.viewport {
+            map.insert(
+                "viewport".into(),
+                Value::String(normalize_artifact_viewport(raw)?),
+            );
+        } else if let Some(existing) = map.get("viewport")
+            && !existing.is_null()
+        {
+            let raw = existing.as_str().ok_or_else(|| {
+                CoreError::InvalidArgument(
+                    "artifact viewport must be 'desktop', 'mobile', 'tablet', or 'cli'".into(),
+                )
+            })?;
+            map.insert(
+                "viewport".into(),
+                Value::String(normalize_artifact_viewport(raw)?),
+            );
+        }
+
+        for (key, value) in [
+            ("comparison_group", &req.comparison_group),
+            ("how_to_test", &req.how_to_test),
+            ("scope_summary", &req.scope_summary),
+            ("implementation_notes", &req.implementation_notes),
+        ] {
+            if let Some(raw) = value {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    map.insert(key.into(), Value::String(trimmed.to_string()));
+                }
+            }
+        }
+    }
+
+    Ok(meta)
 }
 
 pub fn add_artifact(db: &SwarmDb, req: &AddArtifactRequest) -> Result<Artifact, CoreError> {
@@ -183,7 +283,7 @@ pub fn add_artifact(db: &SwarmDb, req: &AddArtifactRequest) -> Result<Artifact, 
     }
     let artifact_id = generate_prefixed_id("art");
     let now = now_rfc3339();
-    let meta = req.metadata.clone().unwrap_or_else(|| json!({}));
+    let meta = normalize_dossier_metadata(req)?;
     db.write(|tx| {
         let member_id = resolve_member_opt(tx, &req.swarm_id, req.member.as_deref()).map(|m| m.member_id);
         let event_seq = req.event_seq.or_else(|| {
@@ -1828,6 +1928,12 @@ mod tests {
                 caption: Some("Initial layout".into()),
                 metadata: None,
                 event_seq: None,
+                slot: None,
+                viewport: None,
+                comparison_group: None,
+                how_to_test: None,
+                scope_summary: None,
+                implementation_notes: None,
             },
         )
         .unwrap();
@@ -2270,5 +2376,203 @@ mod tests {
         assert_eq!(sw1_list[0].status, CritiqueStatus::Open);
         let (sw2_posts, _) = repo::read_board(&db, &sw2.swarm_id, Some(0), None, None, None, None, false).unwrap();
         assert!(sw2_posts.is_empty());
+    }
+
+    #[test]
+    fn add_artifact_validates_and_normalizes_dossier_fields() {
+        let db = SwarmDb::open_in_memory().unwrap();
+        let sw = repo::init_swarm(
+            &db,
+            &repo::InitSwarmRequest {
+                title: "Dossier Metadata Test".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data;
+        let sid = sw.swarm_id;
+
+        let art = add_artifact(
+            &db,
+            &AddArtifactRequest {
+                swarm_id: sid.clone(),
+                task_id: None,
+                member: None,
+                kind: ArtifactKind::Screenshot,
+                title: "Mobile after".into(),
+                path_or_url: "docs/images/after-mobile.png".into(),
+                mime_type: Some("image/png".into()),
+                caption: None,
+                metadata: Some(json!({ "existing": true })),
+                event_seq: None,
+                slot: Some("  After ".into()),
+                viewport: Some("MOBILE".into()),
+                comparison_group: Some("  settings-panel  ".into()),
+                how_to_test: Some("  Open Settings at 390px  ".into()),
+                scope_summary: Some("  Tighten card spacing  ".into()),
+                implementation_notes: Some("  With @ui-dev in ui/src/App.tsx:42  ".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(art.metadata["existing"], true);
+        assert_eq!(art.metadata["slot"], "after");
+        assert_eq!(art.metadata["viewport"], "mobile");
+        assert_eq!(art.metadata["comparison_group"], "settings-panel");
+        assert_eq!(art.metadata["how_to_test"], "Open Settings at 390px");
+        assert_eq!(art.metadata["scope_summary"], "Tighten card spacing");
+        assert_eq!(
+            art.metadata["implementation_notes"],
+            "With @ui-dev in ui/src/App.tsx:42"
+        );
+        let reloaded = get_artifact(&db, &art.artifact_id).unwrap().unwrap();
+        assert_eq!(reloaded.metadata, art.metadata);
+
+        // Normalizes metadata["slot"] / metadata["viewport"] and skips blank optional text fields
+        let from_meta = add_artifact(
+            &db,
+            &AddArtifactRequest {
+                swarm_id: sid.clone(),
+                task_id: None,
+                member: None,
+                kind: ArtifactKind::Screenshot,
+                title: "Desktop before".into(),
+                path_or_url: "docs/images/before-desktop.png".into(),
+                mime_type: Some("image/png".into()),
+                caption: None,
+                metadata: Some(json!({ "slot": "BEFORE", "viewport": "Desktop" })),
+                event_seq: None,
+                slot: None,
+                viewport: None,
+                comparison_group: Some("   ".into()),
+                how_to_test: Some("".into()),
+                scope_summary: Some(" ".into()),
+                implementation_notes: Some("\t".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(from_meta.metadata["slot"], "before");
+        assert_eq!(from_meta.metadata["viewport"], "desktop");
+        assert!(from_meta.metadata.get("comparison_group").is_none());
+        assert!(from_meta.metadata.get("how_to_test").is_none());
+        assert!(from_meta.metadata.get("scope_summary").is_none());
+        assert!(from_meta.metadata.get("implementation_notes").is_none());
+
+        // Reject invalid slot, blank slot, invalid viewport, invalid metadata slot/viewport, and non-object metadata
+        for bad in [
+            AddArtifactRequest {
+                swarm_id: sid.clone(),
+                task_id: None,
+                member: None,
+                kind: ArtifactKind::Screenshot,
+                title: "Bad slot".into(),
+                path_or_url: "a.png".into(),
+                mime_type: None,
+                caption: None,
+                metadata: None,
+                event_seq: None,
+                slot: Some("mid".into()),
+                viewport: None,
+                comparison_group: None,
+                how_to_test: None,
+                scope_summary: None,
+                implementation_notes: None,
+            },
+            AddArtifactRequest {
+                swarm_id: sid.clone(),
+                task_id: None,
+                member: None,
+                kind: ArtifactKind::Screenshot,
+                title: "Blank slot".into(),
+                path_or_url: "a.png".into(),
+                mime_type: None,
+                caption: None,
+                metadata: None,
+                event_seq: None,
+                slot: Some("   ".into()),
+                viewport: None,
+                comparison_group: None,
+                how_to_test: None,
+                scope_summary: None,
+                implementation_notes: None,
+            },
+            AddArtifactRequest {
+                swarm_id: sid.clone(),
+                task_id: None,
+                member: None,
+                kind: ArtifactKind::Screenshot,
+                title: "Bad viewport".into(),
+                path_or_url: "a.png".into(),
+                mime_type: None,
+                caption: None,
+                metadata: None,
+                event_seq: None,
+                slot: None,
+                viewport: Some("watch".into()),
+                comparison_group: None,
+                how_to_test: None,
+                scope_summary: None,
+                implementation_notes: None,
+            },
+            AddArtifactRequest {
+                swarm_id: sid.clone(),
+                task_id: None,
+                member: None,
+                kind: ArtifactKind::Screenshot,
+                title: "Bad metadata slot".into(),
+                path_or_url: "a.png".into(),
+                mime_type: None,
+                caption: None,
+                metadata: Some(json!({ "slot": "during" })),
+                event_seq: None,
+                slot: None,
+                viewport: None,
+                comparison_group: None,
+                how_to_test: None,
+                scope_summary: None,
+                implementation_notes: None,
+            },
+            AddArtifactRequest {
+                swarm_id: sid.clone(),
+                task_id: None,
+                member: None,
+                kind: ArtifactKind::Screenshot,
+                title: "Non-string metadata viewport".into(),
+                path_or_url: "a.png".into(),
+                mime_type: None,
+                caption: None,
+                metadata: Some(json!({ "viewport": 42 })),
+                event_seq: None,
+                slot: None,
+                viewport: None,
+                comparison_group: None,
+                how_to_test: None,
+                scope_summary: None,
+                implementation_notes: None,
+            },
+            AddArtifactRequest {
+                swarm_id: sid,
+                task_id: None,
+                member: None,
+                kind: ArtifactKind::Screenshot,
+                title: "Non-object metadata".into(),
+                path_or_url: "a.png".into(),
+                mime_type: None,
+                caption: None,
+                metadata: Some(json!(["not-an-object"])),
+                event_seq: None,
+                slot: Some("before".into()),
+                viewport: None,
+                comparison_group: None,
+                how_to_test: None,
+                scope_summary: None,
+                implementation_notes: None,
+            },
+        ] {
+            assert!(
+                matches!(add_artifact(&db, &bad), Err(CoreError::InvalidArgument(_))),
+                "expected InvalidArgument for {}",
+                bad.title
+            );
+        }
     }
 }

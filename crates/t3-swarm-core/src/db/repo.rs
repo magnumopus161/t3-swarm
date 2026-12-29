@@ -758,6 +758,8 @@ pub struct UpdateMemberRequest {
     pub quota_reason: Option<String>,
     pub brief: Option<String>,
     pub metadata: Option<Value>,
+    #[serde(default)]
+    pub profile_id: Option<String>,
     pub client_request_id: Option<String>,
 }
 
@@ -1569,6 +1571,15 @@ pub fn update_member(
             member.metadata = meta.clone();
             updated_fields = true;
         }
+        if let Some(ref pid) = req.profile_id {
+            let trimmed = pid.trim();
+            member.profile_id = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+            updated_fields = true;
+        }
 
         if member.state == MemberState::Active {
             member.last_active_at = now.clone();
@@ -1581,7 +1592,7 @@ pub fn update_member(
                 worktree_branch = ?7, has_unlanded_changes = ?8, provider = ?9, model = ?10,
                 model_options_json = ?11, t3_thread_id = ?12, t3_task_id = ?13,
                 pending_approval_count = ?14, quota_reason = ?15, brief = ?16,
-                metadata_json = ?17, last_active_at = ?18, updated_at = ?19
+                metadata_json = ?17, last_active_at = ?18, updated_at = ?19, profile_id = ?20
              WHERE swarm_id = ?1 AND member_id = ?2",
             params![
                 member.swarm_id,
@@ -1603,6 +1614,7 @@ pub fn update_member(
                 serde_json::to_string(&member.metadata)?,
                 member.last_active_at,
                 member.updated_at,
+                member.profile_id,
             ],
         )?;
 
@@ -2798,6 +2810,7 @@ pub fn apply_control(
                     quota_reason: None,
                     brief: None,
                     metadata: None,
+                    profile_id: None,
                     client_request_id: req.client_request_id.clone(),
                 },
             )?;
@@ -3309,6 +3322,7 @@ mod tests {
                 quota_reason: Some("HTTP 429".into()),
                 brief: None,
                 metadata: None,
+                profile_id: None,
                 client_request_id: None,
             },
         )
@@ -3442,5 +3456,115 @@ mod tests {
             add_members(&db, &mk("after-budget", MemberRole::Worker, Some("coordinator"), false)),
             Err(CoreError::Conflict(_))
         ));
+    }
+
+    #[test]
+    fn update_member_sets_and_clears_profile_id() {
+        let db = SwarmDb::open_in_memory().unwrap();
+        let sw = init_swarm(
+            &db,
+            &InitSwarmRequest {
+                title: "Profile Update Test".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data;
+        let sid = sw.swarm_id;
+
+        add_members(
+            &db,
+            &AddMemberRequest {
+                swarm_id: sid.clone(),
+                name: "backend".into(),
+                role: MemberRole::Worker,
+                group_name: None,
+                count: None,
+                tasks: None,
+                workspace_mode: Some(WorkspaceMode::Shared),
+                worktree_path: None,
+                worktree_branch: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: None,
+                t3_task_id: None,
+                brief: String::new(),
+                post_brief: Some(false),
+                metadata: None,
+                client_request_id: None,
+                parent_member: None,
+                can_spawn_helpers: Some(false),
+                profile_id: Some("profile-backend-rust".into()),
+                forked_from_member: None,
+            },
+        )
+        .unwrap();
+
+        let updated = update_member(
+            &db,
+            &UpdateMemberRequest {
+                swarm_id: sid.clone(),
+                member: "backend".into(),
+                state: None,
+                group_name: None,
+                workspace_mode: None,
+                worktree_path: None,
+                worktree_branch: None,
+                has_unlanded_changes: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: None,
+                t3_task_id: None,
+                pending_approval_count: None,
+                quota_reason: None,
+                brief: None,
+                metadata: None,
+                profile_id: Some("  profile-backend-general  ".into()),
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            updated.data.profile_id.as_deref(),
+            Some("profile-backend-general")
+        );
+        let snap = get_snapshot(&db, &sid).unwrap();
+        let persisted = snap.members.iter().find(|m| m.name == "backend").unwrap();
+        assert_eq!(
+            persisted.profile_id.as_deref(),
+            Some("profile-backend-general")
+        );
+
+        let cleared = update_member(
+            &db,
+            &UpdateMemberRequest {
+                swarm_id: sid.clone(),
+                member: "backend".into(),
+                state: None,
+                group_name: None,
+                workspace_mode: None,
+                worktree_path: None,
+                worktree_branch: None,
+                has_unlanded_changes: None,
+                provider: None,
+                model: None,
+                model_options: None,
+                t3_thread_id: None,
+                t3_task_id: None,
+                pending_approval_count: None,
+                quota_reason: None,
+                brief: None,
+                metadata: None,
+                profile_id: Some("   ".into()),
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared.data.profile_id, None);
+        let snap2 = get_snapshot(&db, &sid).unwrap();
+        let persisted2 = snap2.members.iter().find(|m| m.name == "backend").unwrap();
+        assert_eq!(persisted2.profile_id, None);
     }
 }

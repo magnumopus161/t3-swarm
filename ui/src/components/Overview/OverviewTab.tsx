@@ -18,6 +18,15 @@ import {
 import type { TaskViewMode } from '../../state/store';
 import { computeDagLayout, DAG_NODE_HEIGHT, DAG_NODE_WIDTH } from '../../state/dag-layout';
 import {
+  buildGateDossier,
+  buildTaskDossier,
+  formatEvidenceBadge,
+  parseArtifactMeta,
+  partitionScreenshots,
+  type BeforeAfterGroup,
+  type TaskDossier,
+} from '../../utils/evidence';
+import {
   formatRelativeTime,
   stageGateStatusColorVar,
   taskStatusColorVar,
@@ -189,6 +198,32 @@ export function OverviewTab({
     () => artifacts.filter((a) => a.kind === 'screenshot'),
     [artifacts],
   );
+  const { groups: beforeAfterGroups, timelineScreenshots } = useMemo(
+    () => partitionScreenshots(screenshots),
+    [screenshots],
+  );
+  const tasksByStage = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const t of tasks) {
+      if (!t.stage) continue;
+      const list = map.get(t.stage) ?? [];
+      list.push(t);
+      map.set(t.stage, list);
+    }
+    return map;
+  }, [tasks]);
+  const taskDossiers = useMemo(() => {
+    const map = new Map<TaskId, TaskDossier>();
+    for (const t of tasks) map.set(t.task_id, buildTaskDossier(t, artifacts));
+    return map;
+  }, [tasks, artifacts]);
+  const selectedTask = useMemo(
+    () => (selectedTaskId ? (tasks.find((t) => t.task_id === selectedTaskId) ?? null) : null),
+    [selectedTaskId, tasks],
+  );
+  const selectedDossier = selectedTaskId ? (taskDossiers.get(selectedTaskId) ?? null) : null;
+  const zoomedBadge = zoomedArtifact ? formatEvidenceBadge(zoomedArtifact) : null;
+  const zoomedMeta = zoomedArtifact ? parseArtifactMeta(zoomedArtifact) : null;
   const proofReports = useMemo(
     () => artifacts.filter((a) => a.kind === 'proof_report'),
     [artifacts],
@@ -299,6 +334,135 @@ export function OverviewTab({
     }
     return set;
   }, [selectedTaskId, dependencies]);
+
+  const renderBeforeAfterGroups = (groups: readonly BeforeAfterGroup[]) =>
+    groups.map((group) => (
+      <div key={group.key} class={styles.baGroup}>
+        <div class={styles.baGroupHead}>
+          <span class={styles.baGroupLabel}>{group.label}</span>
+          {group.taskId && <span class={styles.pathTag}>{group.taskId}</span>}
+        </div>
+        <div class={styles.baMatrix}>
+          <div class={styles.baHead} aria-hidden="true">
+            <span>Viewport</span>
+            <span>Before</span>
+            <span>After</span>
+          </div>
+          {group.rows.map((row) => (
+            <div key={row.viewportKey} class={styles.baRow}>
+              <div class={styles.baViewport}>{row.viewportLabel}</div>
+              {(['before', 'after'] as const).map((slot) => {
+                const art = row[slot];
+                const label = slot === 'before' ? 'Before' : 'After';
+                return art ? (
+                  <button
+                    key={slot}
+                    type="button"
+                    class={styles.baThumbBtn}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setZoomedArtifact(art);
+                    }}
+                    aria-label={`Inspect ${slot} ${row.viewportLabel} screenshot: ${art.title}`}
+                  >
+                    <span class={styles.baSlotLabel}>{label}</span>
+                    <span class={styles.baThumbFrame}>
+                      <img
+                        src={artifactUrlBuilder(art.artifact_id)}
+                        alt={art.title}
+                        class={styles.thumbImg}
+                        loading="lazy"
+                      />
+                      <span class={styles.thumbZoomHint} aria-hidden="true">
+                        <ZoomIn size={13} />
+                      </span>
+                    </span>
+                    <span class={styles.baThumbTitle}>{art.title}</span>
+                  </button>
+                ) : (
+                  <div key={slot} class={styles.baEmpty}>
+                    <span class={styles.baSlotLabel}>{label}</span>
+                    <span>No {slot} image</span>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    ));
+
+  const renderTaskPills = (dossier: TaskDossier | undefined) => {
+    if (!dossier || (!dossier.hasBeforeAfter && dossier.evidenceCount === 0 && !dossier.howToTest)) {
+      return null;
+    }
+    return (
+      <>
+        {dossier.hasBeforeAfter ? (
+          <span class={styles.evidencePill}>Before/After</span>
+        ) : dossier.evidenceCount > 0 ? (
+          <span class={styles.evidencePill}>{dossier.evidenceCount} evidence</span>
+        ) : null}
+        {dossier.howToTest && <span class={styles.evidencePill}>How to Test</span>}
+      </>
+    );
+  };
+
+  const renderTaskDossier = (dossier: TaskDossier) => {
+    const hasContent =
+      dossier.scope ||
+      dossier.implementation ||
+      dossier.howToTest ||
+      dossier.hasBeforeAfter ||
+      dossier.otherArtifacts.length > 0 ||
+      dossier.unslottedScreenshots.length > 0;
+    if (!hasContent) return null;
+    return (
+      <div class={styles.dossierPanel} onClick={(e) => e.stopPropagation()}>
+        <div class={styles.dossierHead}>Evidence Dossier</div>
+        {dossier.scope && (
+          <div class={styles.dossierBlock}>
+            <span class={styles.dossierLabel}>Scope</span>
+            <p class={styles.dossierText}>{dossier.scope}</p>
+          </div>
+        )}
+        {dossier.implementation && (
+          <div class={styles.dossierBlock}>
+            <span class={styles.dossierLabel}>Implementation &amp; Tradeoffs</span>
+            <p class={styles.dossierText}>{dossier.implementation}</p>
+          </div>
+        )}
+        {dossier.hasBeforeAfter && renderBeforeAfterGroups(dossier.beforeAfterGroups)}
+        {(dossier.otherArtifacts.length > 0 || dossier.unslottedScreenshots.length > 0) && (
+          <div class={styles.dossierArtifacts}>
+            {dossier.unslottedScreenshots.map((art) => (
+              <button
+                key={art.artifact_id}
+                type="button"
+                class={styles.dossierArtifactChip}
+                onClick={() => setZoomedArtifact(art)}
+              >
+                <span>{art.title}</span>
+                <span class={styles.pathTag}>{art.kind}</span>
+              </button>
+            ))}
+            {dossier.otherArtifacts.map((art) => (
+              <span key={art.artifact_id} class={styles.dossierArtifactChip} title={art.path_or_url}>
+                <span>{art.title}</span>
+                <span class={styles.pathTag}>{art.kind}</span>
+              </span>
+            ))}
+          </div>
+        )}
+        {dossier.howToTest && (
+          <div class={styles.howToTestBox}>
+            <strong>How to Test</strong>
+            <code>{dossier.howToTest}</code>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div class={styles.overview}>
@@ -472,7 +636,7 @@ export function OverviewTab({
       </section>
 
       {!v2Loading && !v2Error && stageGates.length > 0 && (
-        <section id="stage-gates" class={styles.v2Section} aria-label="Stage gates">
+        <section id="stage-gates" tabIndex={-1} class={styles.v2Section} aria-label="Stage gates">
           <div class={styles.v2SectionHead}>
             <div class={styles.v2SectionTitle}>
               <span>Stage Gates</span>
@@ -489,6 +653,8 @@ export function OverviewTab({
           <div class={styles.gateStrip}>
             {stageGates.map((gate, idx) => {
               const statusColor = stageGateStatusColorVar(gate.status);
+              const gateDossier = buildGateDossier(gate, artifacts, tasksByStage.get(gate.stage) ?? []);
+              const linkedArtifact = gateDossier.linkedArtifact;
               const needsHuman =
                 gate.requires_human_approval &&
                 !gate.approved_by_human &&
@@ -519,6 +685,33 @@ export function OverviewTab({
                   </div>
                   <div class={styles.gateName}>{gate.name}</div>
                   <div class={styles.gateStage}>{gate.stage}</div>
+                  {(linkedArtifact || gateDossier.hasBeforeAfter) && (
+                    <div class={styles.gateEvidenceRow}>
+                      {linkedArtifact &&
+                        (linkedArtifact.kind === 'screenshot' ? (
+                          <button
+                            type="button"
+                            class={styles.dossierArtifactChip}
+                            onClick={() => setZoomedArtifact(linkedArtifact)}
+                          >
+                            <span>{linkedArtifact.title}</span>
+                            <span class={styles.pathTag}>{linkedArtifact.kind}</span>
+                          </button>
+                        ) : (
+                          <span class={styles.dossierArtifactChip} title={linkedArtifact.path_or_url}>
+                            <span>{linkedArtifact.title}</span>
+                            <span class={styles.pathTag}>{linkedArtifact.kind}</span>
+                          </span>
+                        ))}
+                      {gateDossier.hasBeforeAfter && <span class={styles.evidencePill}>Before/After</span>}
+                    </div>
+                  )}
+                  {gateDossier.howToTest && (
+                    <div class={styles.howToTestBox}>
+                      <strong>How to Test</strong>
+                      <code>{gateDossier.howToTest}</code>
+                    </div>
+                  )}
                   {gate.requires_human_approval && gate.approved_by_human && (
                     <span class={styles.gateHumanApproved}>
                       <ShieldCheck size={12} aria-hidden="true" />
@@ -555,18 +748,32 @@ export function OverviewTab({
         </section>
       )}
 
+      {/* Before / After Visual Comparison Matrix */}
+      {beforeAfterGroups.length > 0 && (
+        <section class={styles.v2Section} aria-label="Before and after visual comparison">
+          <div class={styles.v2SectionHead}>
+            <div class={styles.v2SectionTitle}>
+              <span>Before / After Evidence</span>
+              <span class={styles.tabCount}>{beforeAfterGroups.length}</span>
+            </div>
+            <span class={styles.taskId}>Click a thumbnail to zoom</span>
+          </div>
+          <div class={styles.baGroups}>{renderBeforeAfterGroups(beforeAfterGroups)}</div>
+        </section>
+      )}
+
       {/* Visual Screenshot / Chart Timeline Strip */}
-      {screenshots.length > 0 && (
+      {timelineScreenshots.length > 0 && (
         <section class={styles.v2Section} aria-label="Visual screenshot timeline">
           <div class={styles.v2SectionHead}>
             <div class={styles.v2SectionTitle}>
               <span>Visual Timeline</span>
-              <span class={styles.tabCount}>{screenshots.length}</span>
+              <span class={styles.tabCount}>{timelineScreenshots.length}</span>
             </div>
             <span class={styles.taskId}>Click a thumbnail to zoom</span>
           </div>
           <div class={styles.timelineStrip}>
-            {screenshots.map((art) => (
+            {timelineScreenshots.map((art) => (
               <button
                 key={art.artifact_id}
                 type="button"
@@ -660,6 +867,7 @@ export function OverviewTab({
               : undefined;
             const taskOverlaps = overlaps.get(task.task_id);
             const selected = task.task_id === selectedTaskId;
+            const dossier = taskDossiers.get(task.task_id);
             const attemptWarn = task.attempt_count >= task.max_attempts && task.status !== 'done';
             return (
               <div
@@ -681,6 +889,7 @@ export function OverviewTab({
                     <span class={styles.taskId}>{task.task_id}</span>
                     <TaskStatusBadge status={task.status} />
                     <button type="button" class={styles.taskTitle} aria-pressed={selected}>{task.title}</button>
+                    {renderTaskPills(dossier)}
                   </div>
 
                   {task.blocked_reason && (
@@ -695,7 +904,7 @@ export function OverviewTab({
                     </div>
                   )}
 
-                  {selected && (task.description || task.verification_cmd || onControlAction) && (
+                  {selected && (task.description || (task.verification_cmd && !dossier?.howToTest) || onControlAction) && (
                     <div
                       style={{
                         display: 'flex',
@@ -709,7 +918,7 @@ export function OverviewTab({
                       onClick={(e) => e.stopPropagation()}
                     >
                       {task.description && <span>{task.description}</span>}
-                      {task.verification_cmd && (
+                      {task.verification_cmd && !dossier?.howToTest && (
                         <code class={styles.pathTag}>{task.verification_cmd}</code>
                       )}
                       {onControlAction && (
@@ -738,6 +947,8 @@ export function OverviewTab({
                       )}
                     </div>
                   )}
+
+                  {selected && dossier && renderTaskDossier(dossier)}
 
                   {task.owned_paths.length > 0 && (
                     <div class={styles.taskPathList}>
@@ -840,6 +1051,7 @@ export function OverviewTab({
                   const reviewer = task.reviewer_member_id
                     ? memberById.get(task.reviewer_member_id)
                     : undefined;
+                  const dossier = taskDossiers.get(task.task_id);
                   return (
                     <div
                       key={task.task_id}
@@ -858,6 +1070,9 @@ export function OverviewTab({
                         </span>
                       </div>
                       <button type="button" class={styles.taskTitle} aria-pressed={task.task_id === selectedTaskId}>{task.title}</button>
+                      {(dossier?.hasBeforeAfter || (dossier?.evidenceCount ?? 0) > 0 || dossier?.howToTest) && (
+                        <div class={styles.pillRow}>{renderTaskPills(dossier)}</div>
+                      )}
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
                         {owner && (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
@@ -1042,6 +1257,31 @@ export function OverviewTab({
         )
       )}
 
+      {/* Selected Task Evidence Dossier panel for Kanban & DAG */}
+      {viewMode !== 'checklist' && selectedTask && selectedDossier && (
+        <section class={styles.v2Section} aria-label="Selected task evidence dossier">
+          <div class={styles.v2SectionHead}>
+            <div class={styles.v2SectionTitle}>
+              <span class={styles.taskId}>{selectedTask.task_id}</span>
+              <span>{selectedTask.title}</span>
+              <TaskStatusBadge status={selectedTask.status} />
+            </div>
+            <button
+              type="button"
+              class={shared.iconBtn}
+              aria-label="Close dossier"
+              onClick={() => onSelectTask(null)}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          </div>
+          <div class={styles.selectedDossierBody}>
+            {selectedTask.description && <p class={styles.dossierText}>{selectedTask.description}</p>}
+            {renderTaskDossier(selectedDossier)}
+          </div>
+        </section>
+      )}
+
       {/* Screenshot Zoom Modal */}
       {zoomedArtifact && (
         <div
@@ -1058,7 +1298,10 @@ export function OverviewTab({
           <div class={styles.zoomDialog}>
             <div class={styles.zoomHeader}>
               <div style={{ minWidth: 0 }}>
-                <h3 class={shared.modalTitle}>{zoomedArtifact.title}</h3>
+                <div class={styles.zoomTitleRow}>
+                  <h3 class={shared.modalTitle}>{zoomedArtifact.title}</h3>
+                  {zoomedBadge && <span class={styles.evidencePill}>{zoomedBadge}</span>}
+                </div>
                 <div class={styles.taskId}>
                   {zoomedArtifact.task_id ? `${zoomedArtifact.task_id} · ` : ''}
                   {zoomedArtifact.event_seq !== null ? `event #${zoomedArtifact.event_seq} · ` : ''}
@@ -1083,6 +1326,12 @@ export function OverviewTab({
             </div>
             {zoomedArtifact.caption && (
               <p class={styles.zoomCaption}>{zoomedArtifact.caption}</p>
+            )}
+            {zoomedMeta?.howToTest && (
+              <div class={styles.howToTestBox}>
+                <strong>How to Test</strong>
+                <code>{zoomedMeta.howToTest}</code>
+              </div>
             )}
             <div class={styles.zoomFooter}>
               {screenshots.length > 1 && zoomedIndex >= 0 && (

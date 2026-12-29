@@ -36,9 +36,6 @@ import type { SwarmTransport, TransportHandlers, Unsubscribe } from './interface
 
 const PROTOCOL_VERSION = '2025-11-01';
 const REQUEST_TIMEOUT_MS = 8_000;
-const ACTIVE_POLL_MS = 2_000;
-const IDLE_POLL_MS = 10_000;
-const MAX_CONSECUTIVE_FAILURES = 3;
 
 interface PendingRequest {
   resolve(value: unknown): void;
@@ -291,32 +288,11 @@ export class McpAppTransport implements SwarmTransport {
   }
 
   async getSnapshot(swarmId: SwarmId): Promise<SwarmSnapshotResponse> {
-    const [getRes, boardRes, taskRes] = await Promise.all([
-      this.callTool('swarm_get', { swarm_id: swarmId }),
-      this.callTool('swarm_board_read', { swarm_id: swarmId, since_seq: 0, limit: 200 }).catch(
-        () => null,
-      ),
-      this.callTool('swarm_task_list', { swarm_id: swarmId }).catch(() => null),
-    ]);
-
-    const raw = (getRes && typeof getRes === 'object' ? getRes : {}) as Record<string, unknown>;
+    const result = await this.callTool('swarm_get', { swarm_id: swarmId });
+    const raw = result && typeof result === 'object' ? result as Record<string, unknown> : {};
     const snap = this.normalizeSnapshot(raw);
     if (!snap) {
       throw new Error(`Invalid swarm_get response for ${swarmId}`);
-    }
-
-    if (boardRes && typeof boardRes === 'object') {
-      const b = boardRes as Record<string, unknown>;
-      if (Array.isArray(b.posts)) snap.posts = b.posts as BoardPost[];
-    }
-    if (taskRes && typeof taskRes === 'object') {
-      const t = taskRes as Record<string, unknown>;
-      if (Array.isArray(t.tasks)) snap.tasks = t.tasks as Task[];
-      if (Array.isArray(t.task_dependencies)) {
-        snap.task_dependencies = t.task_dependencies as TaskDependency[];
-      } else if (Array.isArray(t.dependencies)) {
-        snap.task_dependencies = t.dependencies as TaskDependency[];
-      }
     }
     return snap;
   }
@@ -450,81 +426,14 @@ export class McpAppTransport implements SwarmTransport {
     return null;
   }
 
-  subscribe(swarmId: SwarmId, _sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe {
-    if (this.activeCleanup) {
-      this.activeCleanup();
-      this.activeCleanup = null;
-    }
-
+  subscribe(_swarmId: SwarmId, _sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe {
+    this.activeCleanup?.();
     this.activeHandlers = handlers;
-    let closed = false;
-    let inFlight = false;
-    let failures = 0;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let currentStatus: Swarm['status'] = 'active';
-
-    const scheduleNext = () => {
-      if (closed || this.disposed) return;
-      if (currentStatus === 'completed' || currentStatus === 'closed') return;
-      if (failures >= MAX_CONSECUTIVE_FAILURES) {
-        handlers.onStateChange('disconnected', 'Polling stopped after repeated errors');
-        return;
-      }
-      const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-      const delay = hidden || currentStatus === 'paused' ? IDLE_POLL_MS : ACTIVE_POLL_MS;
-      timer = setTimeout(() => {
-        void pollOnce();
-      }, delay);
-    };
-
-    const pollOnce = async () => {
-      if (closed || this.disposed || inFlight) return;
-      inFlight = true;
-      try {
-        const snap = await this.getSnapshot(swarmId);
-        if (closed) return;
-        failures = 0;
-        currentStatus = snap.swarm.status;
-        handlers.onStateChange('connected');
-        handlers.onSnapshot?.(snap);
-        if (snap.events.length > 0) {
-          handlers.onEvents(snap.events);
-        }
-      } catch (err) {
-        failures += 1;
-        if (!closed) {
-          handlers.onError(err instanceof Error ? err : new Error(String(err)));
-        }
-      } finally {
-        inFlight = false;
-        scheduleNext();
-      }
-    };
-
-    handlers.onStateChange('connecting');
-    void this.ensureInitialized()
-      .then(() => {
-        if (!closed) {
-          handlers.onStateChange('connected');
-          scheduleNext();
-        }
-      })
-      .catch((err) => {
-        if (!closed) {
-          handlers.onStateChange('disconnected');
-          handlers.onError(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
-
+    // An MCP host may require consent for each tool call. Refresh is user initiated.
+    handlers.onStateChange('snapshot');
     const cleanup = () => {
-      closed = true;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (this.activeHandlers === handlers) {
-        this.activeHandlers = null;
-      }
+      if (this.activeHandlers === handlers) this.activeHandlers = null;
+      if (this.activeCleanup === cleanup) this.activeCleanup = null;
     };
     this.activeCleanup = cleanup;
     return cleanup;

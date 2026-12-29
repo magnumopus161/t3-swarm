@@ -76,6 +76,8 @@ export function GlobalHeader({
 
   const pillLabel = isReplay
     ? `Replay (#${replaySeq})`
+    : connectionState === 'snapshot'
+      ? 'Snapshot'
     : connectionState === 'reconnecting'
       ? 'Reconnecting'
       : connectionState === 'catching_up'

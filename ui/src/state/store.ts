@@ -266,7 +266,7 @@ export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<v
     }
 
     loading.value = false;
-    void refreshV2Bundle(swarmId);
+    if (currentTransport.surface === 'web') void refreshV2Bundle(swarmId);
 
     // Fetch full historical events in background if snapshot only included a slice
     if (currentTransport.surface === 'web' && (normalized.length === 0 || normalized[0].event_seq > 1)) {
@@ -342,6 +342,28 @@ export async function bootstrapTransport(transport: SwarmTransport): Promise<voi
     loading.value = false;
     connectionState.value = 'disconnected';
     errorMessage.value = err instanceof Error ? err.message : String(err);
+  }
+}
+
+export async function refreshSwarmSnapshot(): Promise<void> {
+  const sid = activeSwarmId.value;
+  const transport = currentTransport;
+  if (!sid || !transport || loading.value) return;
+
+  loading.value = true;
+  errorMessage.value = null;
+  try {
+    const snap = await transport.getSnapshot(sid);
+    if (activeSwarmId.value === sid && currentTransport === transport) {
+      latestSnapshot.value = snap;
+      mergeIncomingEvents(snap.events);
+    }
+  } catch (err) {
+    if (activeSwarmId.value === sid) {
+      errorMessage.value = err instanceof Error ? err.message : String(err);
+    }
+  } finally {
+    if (activeSwarmId.value === sid) loading.value = false;
   }
 }
 

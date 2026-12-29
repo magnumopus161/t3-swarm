@@ -24,6 +24,7 @@ export type TransportSurface = 'web' | 'mcp-app';
 export type ConnectionState =
   | 'connecting'
   | 'connected'
+  | 'snapshot'
   | 'catching_up'
   | 'reconnecting'
   | 'degraded_polling'

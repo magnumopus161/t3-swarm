@@ -168,6 +168,8 @@ Example healthy `t3-swarm doctor` output:
 
 ## 4. Visual Tour of the T3 Code Dashboard
 
+Use the web dashboard in T3 Code's Preview panel for live updates. The inline MCP App shows a snapshot and supports manual updates via **Refresh swarm snapshot**. Hosts that ask for approval on each MCP tool call will only see prompts when opening a swarm or requesting an update or action.
+
 All screenshots below were captured live inside **T3 Code's Preview panel** (`1280x800`) against the self-hosted `t3-swarm` v2.1 dogfooding swarm (`swm_0sun61mttwn7`).
 
 ### 4.1 Overview, PDD Proof Report & Stage Gates

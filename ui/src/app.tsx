@@ -1,6 +1,6 @@
 import { Button } from './components/controls/Button';
 import { Badge } from './components/controls/Badge';
-import { Factory, LayoutDashboard, MessagesSquare, Users, Network, SunMoon } from 'lucide-preact';
+import { Factory, LayoutDashboard, MessagesSquare, Users, Network, RefreshCw, SunMoon } from 'lucide-preact';
 import { useEffect, useRef } from 'preact/hooks';
 import {
   activeStats,
@@ -34,6 +34,7 @@ import {
   notifyHostSize,
   openExternalLink,
   playbackSpeed,
+  refreshSwarmSnapshot,
   refreshV2Bundle,
   replayController,
   replaySeq,
@@ -188,6 +189,20 @@ export function App() {
         ))}
 
         <div class={styles.tabSpacer} />
+
+        {connectionState.value === 'snapshot' && (
+          <Button
+            variant="ghost"
+            size="icon"
+            disabled={loading.value}
+            onClick={() => void refreshSwarmSnapshot()}
+            title="Refresh swarm snapshot"
+            aria-label="Refresh swarm snapshot"
+          >
+            <RefreshCw aria-hidden="true" size={15} />
+          </Button>
+        )}
+
 
         <Button
           variant="ghost"

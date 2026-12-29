@@ -35,6 +35,13 @@ class MockMcpHost {
       let omitStructured = false;
       if (params.name === 'swarm_list') {
         payload = { swarms: [] };
+      } else if (params.name === 'swarm_get') {
+        payload = {
+          swarm: { swarm_id: params.arguments.swarm_id, status: 'active' },
+          tasks: [{ task_id: 'tsk_1' }],
+          task_dependencies: [{ task_id: 'tsk_1', depends_on_task_id: 'tsk_0' }],
+          posts: [{ post_seq: 1 }],
+        };
       } else if (params.name === 'swarm_control') {
         payload = { ok: true, latest_event_seq: 12 };
       } else if (params.name === 'swarm_telemetry') {
@@ -105,6 +112,7 @@ class MockMcpHost {
 
 describe('McpAppTransport SEP-1865 sandbox isolation', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     delete document.documentElement.dataset.theme;
     document.documentElement.style.removeProperty('--primary');
@@ -142,6 +150,37 @@ describe('McpAppTransport SEP-1865 sandbox isolation', () => {
 
     transport.dispose();
     host.detach();
+  });
+
+  it('reads a complete snapshot once and sends no scheduled approval requests', async () => {
+    const host = new MockMcpHost();
+    host.attach();
+    const transport = new McpAppTransport();
+    const swarmId = 'swm_0123456789ab';
+    try {
+      const snapshot = await transport.getSnapshot(swarmId);
+      expect(snapshot.tasks).toHaveLength(1);
+      expect(snapshot.task_dependencies).toHaveLength(1);
+      expect(snapshot.posts).toHaveLength(1);
+
+      vi.useFakeTimers();
+      const onStateChange = vi.fn();
+      transport.subscribe(swarmId, 0, {
+        onStateChange,
+        onEvents: vi.fn(),
+        onSnapshotRefreshRequired: vi.fn(),
+        onError: vi.fn(),
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(onStateChange).toHaveBeenCalledWith('snapshot');
+      const calledTools = host.received
+        .filter((message) => message.method === 'tools/call')
+        .map((message) => (message.params as { name: string }).name);
+      expect(calledTools).toEqual(['swarm_get']);
+    } finally {
+      transport.dispose();
+      host.detach();
+    }
   });
 
   it('applies live theme changes from ui/notifications/host-context-changed', async () => {

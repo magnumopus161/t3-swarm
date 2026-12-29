@@ -348,7 +348,7 @@ export function BoardTab({
 
           <button
             type="button"
-            class={`${styles.btn} ${styles.btnSm} ${follow ? styles.btnPrimary : styles.btnGhost}`}
+            class={`${styles.btn} ${styles.btnSm} ${follow ? styles.btnFollowActive : styles.btnGhost}`}
             onClick={() => (follow ? onFollowChange(false) : scrollToLatest())}
           >
             Follow: {follow ? 'On' : 'Off'}
@@ -498,7 +498,11 @@ export function BoardTab({
                       <KindPill kind={post.kind} />
                       {authorMember && <RoleBadge role={authorMember.role} />}
                       {authorMember && (
-                        <ProviderChip provider={authorMember.provider} model={authorMember.model} />
+                        <ProviderChip
+                          provider={authorMember.provider}
+                          model={authorMember.model}
+                          className={styles.postProviderQuiet}
+                        />
                       )}
                       {post.task_id && (
                         <button

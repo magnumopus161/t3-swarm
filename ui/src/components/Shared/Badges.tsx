@@ -73,14 +73,19 @@ export function TaskStatusBadge({ status }: { status: TaskStatus }) {
 export function ProviderChip({
   provider,
   model,
+  className,
 }: {
   provider: string | null | undefined;
   model: string | null | undefined;
+  className?: string;
 }) {
   if (!provider && !model) return null;
   const label = provider && model ? `${provider}/${model}` : (model ?? provider ?? '');
   return (
-    <span class={`${styles.badge} ${styles.monoBadge}`} title={label}>
+    <span
+      class={`${styles.badge} ${styles.monoBadge}${className ? ` ${className}` : ''}`}
+      title={label}
+    >
       {label}
     </span>
   );

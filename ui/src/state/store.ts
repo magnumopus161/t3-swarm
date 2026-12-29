@@ -17,6 +17,7 @@ import type {
   SwarmId,
   SwarmStats,
   SwarmV2Bundle,
+  SystemResources,
   TaskId,
 } from '../types/domain';
 import { parseSwarmIdFromPathname } from '../transport/detect';
@@ -422,6 +423,11 @@ export async function searchSkills(query: string): Promise<SkillCatalogEntry[]> 
 export async function listQuotas(): Promise<ProviderQuota[]> {
   if (!currentTransport) return [];
   return currentTransport.listQuotas();
+}
+
+export async function getSystemResources(): Promise<SystemResources | null> {
+  if (!currentTransport) return null;
+  return currentTransport.getSystemResources();
 }
 
 export function getArtifactFileUrl(artifactId: string): string {

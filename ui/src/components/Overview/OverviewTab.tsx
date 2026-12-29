@@ -261,11 +261,11 @@ export function OverviewTab({
             <svg viewBox="0 0 300 110" fill="none" width="100%" height="100%">
               <defs>
                 <pattern id="comb" width="54" height="31.18" patternUnits="userSpaceOnUse">
-                  <path d="M9 0h18l9 15.59-9 15.59H9L0 15.59ZM36 15.59h18" stroke="#ffce69" opacity=".25"/>
+                  <path d="M9 0h18l9 15.59-9 15.59H9L0 15.59ZM36 15.59h18" stroke="var(--primary)" opacity=".22"/>
                 </pattern>
               </defs>
               <rect width="300" height="110" fill="url(#comb)"/>
-              <path d="M2 79Q50 120 117 56T189 31C216 75 156 84 162 52S243 27 286 80" stroke="#ffd477" strokeWidth="1.6" strokeDasharray="4 5"/>
+              <path d="M2 79Q50 120 117 56T189 31C216 75 156 84 162 52S243 27 286 80" stroke="var(--primary)" opacity=".65" strokeWidth="1.6" strokeDasharray="4 5"/>
             </svg>
             <span><BeeAvatar name="worker" role="worker" size={35} showTile={false}/></span>
             <span><BeeAvatar name="coordinator" role="coordinator" size={58} showTile={false}/></span>
@@ -377,7 +377,7 @@ export function OverviewTab({
             </span>
           </div>
           {v2Error && (
-            <div class={`${shared.banner} ${shared.bannerError}`} role="alert" style={{ margin: '0 12px 10px' }}>
+            <div class={`${shared.banner} ${shared.bannerError} ${styles.gateErrorBanner}`} role="alert">
               <span>{v2Error}</span>
             </div>
           )}
@@ -395,9 +395,12 @@ export function OverviewTab({
                   key={gate.gate_id}
                   class={`${styles.gateCard} ${needsHuman ? styles.gateCardHuman : ''}`}
                   data-gate-stage={gate.stage}
+                  data-gate-status={gate.status}
                 >
                   <div class={styles.gateTop}>
-                    <span class={styles.gateOrder}>{idx + 1}</span>
+                    <span class={`${styles.gateOrder} ${gate.status === 'passed' ? styles.gateOrderPassed : ''}`}>
+                      {gate.status === 'passed' ? <CheckIcon size={11} /> : idx + 1}
+                    </span>
                     <span
                       class={shared.badge}
                       style={{
@@ -571,8 +574,8 @@ export function OverviewTab({
                       {task.status === 'done' ? <CheckIcon size={14} /> : <span style={{ fontFamily: 'var(--font-mono)' }}>●</span>}
                     </span>
                     <span class={styles.taskId}>{task.task_id}</span>
-                    <button type="button" class={styles.taskTitle} aria-pressed={selected}>{task.title}</button>
                     <TaskStatusBadge status={task.status} />
+                    <button type="button" class={styles.taskTitle} aria-pressed={selected}>{task.title}</button>
                   </div>
 
                   {task.blocked_reason && (

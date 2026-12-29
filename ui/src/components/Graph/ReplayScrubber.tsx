@@ -113,12 +113,7 @@ export function ReplayScrubber({
 
         <button
           type="button"
-          class={`${styles.iconBtn}`}
-          style={
-            isPlaying
-              ? { color: 'var(--primary)', background: 'var(--accent)' }
-              : { color: 'var(--foreground)' }
-          }
+          class={`${styles.iconBtn} ${styles.scrubberPlayBtn} ${isPlaying ? styles.scrubberPlayBtnActive : ''}`}
           disabled={maxSeq === 0}
           onClick={onTogglePlay}
           aria-label={isPlaying ? 'Pause' : 'Play'}
@@ -141,7 +136,7 @@ export function ReplayScrubber({
         <div class={styles.scrubberTrackWrap}>
           <input
             type="range"
-            class={styles.scrubberRange}
+            class={`${styles.scrubberRange} ${mode === 'replay' ? styles.scrubberRangeReplay : ''}`}
             aria-label="Replay event sequence"
             min={maxSeq > 0 ? 1 : 0}
             max={Math.max(1, maxSeq)}
@@ -184,7 +179,7 @@ export function ReplayScrubber({
           {activeEvent && (
             <>
               <span>·</span>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10.5px' }}>
+              <span class={styles.scrubberSeqText}>
                 #{activeEvent.event_seq} {activeEvent.event_type}
               </span>
             </>
@@ -192,7 +187,7 @@ export function ReplayScrubber({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10.5px' }}>
+          <span class={styles.scrubberSeqText}>
             #{currentSeq} / #{maxSeq}
           </span>
           <select

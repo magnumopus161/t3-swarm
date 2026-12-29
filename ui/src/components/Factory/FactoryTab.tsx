@@ -1,14 +1,27 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { BookOpen, Database, Gauge, RefreshCw, Scale, Search, Sparkles } from 'lucide-preact';
+import {
+  BookOpen,
+  Check,
+  Copy,
+  Cpu,
+  Database,
+  Gauge,
+  RefreshCw,
+  Scale,
+  Search,
+  Sparkles,
+} from 'lucide-preact';
 import type { MemorySearchOptions } from '../../types/api';
 import type {
   Critique,
   MemoryEntry,
   MemoryTier,
   ProviderQuota,
+  ResourcePressure,
   SkillCatalogEntry,
   Swarm,
   SwarmV2Bundle,
+  SystemResources,
 } from '../../types/domain';
 import { formatCompactTokens, formatRelativeTime, formatUsd } from '../../utils/format';
 import shared from '../../styles/app.module.css';
@@ -23,6 +36,7 @@ export interface FactoryTabProps {
   onSearchMemory: (query: string, opts?: MemorySearchOptions) => Promise<MemoryEntry[]>;
   onSearchSkills: (query: string) => Promise<SkillCatalogEntry[]>;
   onListQuotas: () => Promise<ProviderQuota[]>;
+  onGetSystemResources?: () => Promise<SystemResources | null>;
 }
 
 const MEMORY_TIERS: readonly MemoryTier[] = ['semantic', 'episodic', 'lesson', 'decision'];
@@ -46,6 +60,70 @@ function severityColor(severity: string): string {
     default:
       return 'var(--muted-foreground)';
   }
+}
+
+function stanceColor(stance: Critique['stance']): string {
+  switch (stance) {
+    case 'critique':
+      return 'var(--warning)';
+    case 'rebuttal':
+      return 'var(--info)';
+    case 'ruling':
+      return 'var(--success)';
+  }
+}
+
+function critiqueStatusColor(status: Critique['status']): string {
+  switch (status) {
+    case 'open':
+      return 'var(--warning)';
+    case 'resolved':
+    case 'accepted':
+      return 'var(--success)';
+    case 'rebutted':
+      return 'var(--info)';
+    case 'overruled':
+      return 'var(--muted-foreground)';
+  }
+}
+
+function pressureColor(pressure: ResourcePressure): string {
+  switch (pressure) {
+    case 'low':
+      return 'var(--success)';
+    case 'normal':
+      return 'var(--info)';
+    case 'high':
+      return 'var(--warning)';
+    case 'critical':
+      return 'var(--destructive)';
+  }
+}
+
+function pressureGuidance(pressure: ResourcePressure): string {
+  switch (pressure) {
+    case 'low':
+      return 'Headroom healthy';
+    case 'normal':
+      return 'Balanced load';
+    case 'high':
+      return 'Throttle heavy builds';
+    case 'critical':
+      return 'Critical reserve';
+  }
+}
+
+function ramBarColor(usedPct: number): string {
+  if (usedPct >= 90) return 'var(--destructive)';
+  if (usedPct >= 80) return 'var(--warning)';
+  if (usedPct >= 65) return 'var(--primary)';
+  return 'var(--success)';
+}
+
+function formatRam(mb: number): string {
+  if (!Number.isFinite(mb) || mb < 0) return '0 MB';
+  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
+  return `${Math.round(mb)} MB`;
 }
 
 function quotaStatusColor(status: ProviderQuota['status']): string {
@@ -96,7 +174,7 @@ function resolveFallbackRoute(
   return null;
 }
 
-function orderCritiques(critiques: readonly Critique[]): Array<{ item: Critique; isChild: boolean }> {
+function orderCritiques(critiques: readonly Critique[]): Array<{ item: Critique; depth: number }> {
   const byId = new Set(critiques.map((c) => c.critique_id));
   const childrenByParent = new Map<string, Critique[]>();
   const roots: Critique[] = [];
@@ -109,14 +187,14 @@ function orderCritiques(critiques: readonly Critique[]): Array<{ item: Critique;
       roots.push(c);
     }
   }
-  const ordered: Array<{ item: Critique; isChild: boolean }> = [];
-  const visit = (item: Critique, isChild: boolean) => {
-    ordered.push({ item, isChild });
+  const ordered: Array<{ item: Critique; depth: number }> = [];
+  const visit = (item: Critique, depth: number) => {
+    ordered.push({ item, depth });
     for (const child of childrenByParent.get(item.critique_id) ?? []) {
-      visit(child, true);
+      visit(child, depth + 1);
     }
   };
-  for (const root of roots) visit(root, false);
+  for (const root of roots) visit(root, 0);
   return ordered;
 }
 
@@ -129,6 +207,7 @@ export function FactoryTab({
   onSearchMemory,
   onSearchSkills,
   onListQuotas,
+  onGetSystemResources,
 }: FactoryTabProps) {
   const [memoryQuery, setMemoryQuery] = useState('');
   const [memoryTier, setMemoryTier] = useState<MemoryTier | ''>('');
@@ -141,6 +220,10 @@ export function FactoryTab({
 
   const [liveQuotas, setLiveQuotas] = useState<ProviderQuota[]>(bundle?.quotas ?? []);
   const [quotasBusy, setQuotasBusy] = useState(false);
+
+  const [resources, setResources] = useState<SystemResources | null>(null);
+  const [resourcesBusy, setResourcesBusy] = useState(false);
+  const [envCopied, setEnvCopied] = useState(false);
 
   const runMemorySearch = async (q: string, tier: MemoryTier | '') => {
     setMemoryBusy(true);
@@ -178,11 +261,29 @@ export function FactoryTab({
     }
   };
 
+  const runResourcesRefresh = async () => {
+    if (!onGetSystemResources) {
+      setResources(null);
+      return;
+    }
+    setResourcesBusy(true);
+    try {
+      const next = await onGetSystemResources();
+      setResources(next);
+    } catch {
+      // Show calm unavailable fallback when older daemon or offline
+      setResources(null);
+    } finally {
+      setResourcesBusy(false);
+    }
+  };
+
   useEffect(() => {
     void runMemorySearch('', '');
     void runSkillsSearch('');
     void runQuotaRefresh();
-  }, [swarm.swarm_id]);
+    void runResourcesRefresh();
+  }, [swarm.swarm_id, onGetSystemResources]);
 
   useEffect(() => {
     if (bundle?.memories && memories.length === 0) {
@@ -217,6 +318,22 @@ export function FactoryTab({
         ? Math.min(100, Math.round((telemetry.total_tokens / telemetry.token_budget) * 100))
         : null;
 
+  const copyRecommendedEnv = () => {
+    if (!resources) return;
+    const { recommended_env: env } = resources;
+    const text = [
+      `CARGO_BUILD_JOBS=${String(env.CARGO_BUILD_JOBS)}`,
+      `NODE_OPTIONS=${String(env.NODE_OPTIONS)}`,
+      `RAYON_NUM_THREADS=${String(env.RAYON_NUM_THREADS)}`,
+    ].join('\n');
+    void navigator.clipboard?.writeText(text).then(() => {
+      setEnvCopied(true);
+      setTimeout(() => setEnvCopied(false), 1200);
+    });
+  };
+
+  const ramPct = resources ? Math.min(100, Math.max(0, Math.round(resources.ram_used_pct))) : 0;
+
   return (
     <div class={styles.factory}>
       <div class={styles.topBar}>
@@ -230,10 +347,11 @@ export function FactoryTab({
           <button
             type="button"
             class={`${shared.btn} ${shared.btnSm}`}
-            disabled={loading || quotasBusy}
+            disabled={loading || quotasBusy || resourcesBusy}
             onClick={() => {
               onRefresh();
               void runQuotaRefresh();
+              void runResourcesRefresh();
             }}
           >
             <RefreshCw size={12} aria-hidden="true" />
@@ -396,13 +514,15 @@ export function FactoryTab({
                       {telemetry.by_member.map((row) => {
                         const rowLowCache =
                           row.cache_hit_pct < 40 && row.input_tokens + row.cache_read_tokens > 0;
+                        const modelLabel =
+                          row.provider && row.model
+                            ? `${row.provider}/${row.model}`
+                            : (row.model ?? row.provider ?? '—');
                         return (
                           <tr key={row.member_id ?? row.member_name}>
-                            <td style={{ fontWeight: 600 }}>@{row.member_name}</td>
-                            <td class={styles.kpiSub}>
-                              {row.provider && row.model
-                                ? `${row.provider}/${row.model}`
-                                : (row.model ?? row.provider ?? '—')}
+                            <td class={styles.tableMemberCell}>@{row.member_name}</td>
+                            <td class={styles.tableModelCell} title={modelLabel}>
+                              {modelLabel}
                             </td>
                             <td class={styles.numCell}>{row.turns}</td>
                             <td class={styles.numCell}>{formatCompactTokens(row.input_tokens)}</td>
@@ -413,7 +533,9 @@ export function FactoryTab({
                             <td class={`${styles.numCell} ${rowLowCache ? styles.warnText : ''}`}>
                               {Math.round(row.cache_hit_pct)}%
                             </td>
-                            <td class={styles.numCell}>{formatUsd(row.cost_usd)}</td>
+                            <td class={`${styles.numCell} ${styles.costCell}`}>
+                              {formatUsd(row.cost_usd)}
+                            </td>
                           </tr>
                         );
                       })}
@@ -444,7 +566,140 @@ export function FactoryTab({
         </div>
       </section>
 
-      {/* 2. Debate & Critiques */}
+      {/* 2. Host Resources & Concurrency */}
+      <section class={styles.section} aria-label="Host resources and concurrency">
+        <div class={styles.sectionHead}>
+          <h3 class={styles.sectionTitle}>
+            <Cpu size={14} aria-hidden="true" />
+            <span>Host Resources &amp; Concurrency</span>
+          </h3>
+          {resources && (
+            <div class={styles.sectionHeadMeta}>
+              <span
+                class={shared.badge}
+                style={badgeTone(pressureColor(resources.pressure))}
+                data-pressure={resources.pressure}
+              >
+                <span class={styles.pressureDot} aria-hidden="true" />
+                {resources.pressure} pressure
+              </span>
+              <span class={styles.kpiSub}>
+                {resources.physical_cpus}c / {resources.logical_cpus}t
+              </span>
+            </div>
+          )}
+        </div>
+        <div class={styles.sectionBody}>
+          {!resources ? (
+            <div class={styles.mutedNote}>
+              {resourcesBusy
+                ? 'Loading host resource telemetry…'
+                : 'Host resource telemetry unavailable (requires a daemon exposing /api/v1/system/resources).'}
+            </div>
+          ) : (
+            <>
+              <div class={styles.resourceMeterGrid}>
+                <div class={styles.resourceTile}>
+                  <div class={styles.resourceTileHead}>
+                    <span class={styles.kpiLabel}>Memory</span>
+                    <span class={styles.kpiSub}>{ramPct}% used</span>
+                  </div>
+                  <div
+                    class={styles.resourceValue}
+                    title={`${resources.available_ram_mb} MB free of ${resources.total_ram_mb} MB`}
+                  >
+                    {formatRam(resources.available_ram_mb)} free of{' '}
+                    {formatRam(resources.total_ram_mb)}
+                  </div>
+                  <div
+                    class={styles.progressTrack}
+                    role="progressbar"
+                    aria-label="Host memory usage"
+                    aria-valuenow={ramPct}
+                  >
+                    <div
+                      style={{
+                        width: `${ramPct}%`,
+                        background: ramBarColor(resources.ram_used_pct),
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div class={styles.resourceTile}>
+                  <div class={styles.resourceTileHead}>
+                    <span class={styles.kpiLabel}>CPU &amp; Load</span>
+                    <span class={styles.kpiSub}>
+                      1m load:{' '}
+                      {resources.load_avg_1m !== null ? resources.load_avg_1m.toFixed(2) : 'n/a'}
+                    </span>
+                  </div>
+                  <div class={styles.resourceValue}>
+                    {resources.physical_cpus} physical / {resources.logical_cpus} logical cores
+                  </div>
+                  <span class={styles.kpiSub}>{pressureGuidance(resources.pressure)}</span>
+                </div>
+              </div>
+
+              <div class={styles.slotGrid} aria-label="Recommended concurrency slots">
+                <div class={styles.slotCard}>
+                  <span class={styles.kpiLabel}>Light I/O</span>
+                  <span class={styles.slotValue}>{resources.recommended_slots.light_io}</span>
+                  <span class={styles.slotSub}>research / docs</span>
+                </div>
+                <div class={styles.slotCard}>
+                  <span class={styles.kpiLabel}>Medium Dev</span>
+                  <span class={styles.slotValue}>{resources.recommended_slots.medium_dev}</span>
+                  <span class={styles.slotSub}>edit / lint / test</span>
+                </div>
+                <div class={styles.slotCard}>
+                  <span class={styles.kpiLabel}>Heavy Build</span>
+                  <span class={styles.slotValue}>{resources.recommended_slots.heavy_build}</span>
+                  <span class={styles.slotSub}>cargo / vite</span>
+                </div>
+                <div class={styles.slotCard}>
+                  <span class={styles.kpiLabel}>LTO Release</span>
+                  <span class={styles.slotValue}>
+                    {resources.recommended_slots.heavy_lto_release}
+                  </span>
+                  <span class={styles.slotSub}>exclusive</span>
+                </div>
+                <div class={`${styles.slotCard} ${styles.slotCardTotal}`}>
+                  <span class={styles.kpiLabel}>Max Total</span>
+                  <span class={styles.slotValue}>
+                    {resources.recommended_slots.max_total_agents}
+                  </span>
+                  <span class={styles.slotSub}>concurrent cap</span>
+                </div>
+              </div>
+
+              <div class={styles.envStrip} aria-label="Recommended environment variables">
+                <div class={styles.envChipList}>
+                  <code class={styles.envChip}>
+                    CARGO_BUILD_JOBS={String(resources.recommended_env.CARGO_BUILD_JOBS)}
+                  </code>
+                  <code class={styles.envChip}>
+                    NODE_OPTIONS={String(resources.recommended_env.NODE_OPTIONS)}
+                  </code>
+                  <code class={styles.envChip}>
+                    RAYON_NUM_THREADS={String(resources.recommended_env.RAYON_NUM_THREADS)}
+                  </code>
+                </div>
+                <button
+                  type="button"
+                  class={`${shared.btn} ${shared.btnSm} ${shared.btnGhost}`}
+                  onClick={copyRecommendedEnv}
+                >
+                  {envCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                  {envCopied ? 'Copied' : 'Copy env'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* 3. Debate & Critiques */}
       <section class={styles.section} aria-label="Debate and critiques">
         <div class={styles.sectionHead}>
           <h3 class={styles.sectionTitle}>
@@ -452,7 +707,8 @@ export function FactoryTab({
             <span>Debate &amp; Critiques</span>
           </h3>
           <span class={styles.kpiSub}>
-            {critiques.filter((c) => c.stance === 'critique' && c.status === 'open').length} open / {critiques.length} total
+            {critiques.filter((c) => c.stance === 'critique' && c.status === 'open').length} open /{' '}
+            {critiques.length} total
           </span>
         </div>
         <div class={styles.sectionBody}>
@@ -460,43 +716,66 @@ export function FactoryTab({
             <div class={styles.mutedNote}>No adversarial critiques recorded yet.</div>
           ) : (
             <div class={styles.critiqueList}>
-              {orderedCritiques.map(({ item, isChild }) => (
-                <article
-                  key={item.critique_id}
-                  class={`${styles.critiqueCard} ${isChild ? styles.critiqueChild : ''}`}
-                >
-                  <div class={styles.critiqueHead}>
-                    <span class={shared.badge} style={badgeTone('var(--info)')}>
-                      {item.stance}
-                    </span>
-                    <span class={shared.badge} style={badgeTone(severityColor(item.severity))}>
-                      {item.severity}
-                    </span>
-                    <span class={shared.badge}>{item.status}</span>
-                    <span class={styles.kpiSub}>R{item.round}</span>
-                    {item.author_name && <span class={shared.mentionChip}>@{item.author_name}</span>}
-                    {item.target_name && (
-                      <>
-                        <span class={styles.kpiSub}>&rarr;</span>
-                        <span class={shared.mentionChip}>@{item.target_name}</span>
-                      </>
+              {orderedCritiques.map(({ item, depth }) => {
+                const visualDepth = Math.min(depth, 3);
+                const stanceClass =
+                  item.stance === 'rebuttal'
+                    ? styles.critiqueRebuttal
+                    : item.stance === 'ruling'
+                      ? styles.critiqueRuling
+                      : item.status === 'open'
+                        ? styles.critiqueCritiqueOpen
+                        : '';
+                return (
+                  <article
+                    key={item.critique_id}
+                    class={`${styles.critiqueCard} ${stanceClass}`}
+                    data-critique-depth={visualDepth}
+                    style={
+                      visualDepth > 0
+                        ? ({ '--critique-depth': String(visualDepth) } as Record<string, string>)
+                        : undefined
+                    }
+                  >
+                    <div class={styles.critiqueHead}>
+                      <span class={shared.badge} style={badgeTone(stanceColor(item.stance))}>
+                        {item.stance}
+                      </span>
+                      <span class={shared.badge} style={badgeTone(severityColor(item.severity))}>
+                        {item.severity}
+                      </span>
+                      <span class={shared.badge} style={badgeTone(critiqueStatusColor(item.status))}>
+                        {item.status}
+                      </span>
+                      <span class={styles.kpiSub}>R{item.round}</span>
+                      {item.author_name && (
+                        <span class={shared.mentionChip}>@{item.author_name}</span>
+                      )}
+                      {item.target_name && (
+                        <>
+                          <span class={styles.kpiSub}>&rarr;</span>
+                          <span class={shared.mentionChip}>@{item.target_name}</span>
+                        </>
+                      )}
+                    </div>
+                    <div class={styles.critiqueEvidenceRow}>
+                      <span class={styles.evidenceChip} title="Evidence reference">
+                        {item.evidence_ref}
+                      </span>
+                    </div>
+                    <p class={styles.critiqueClaim}>{item.claim}</p>
+                    {item.repro_or_fix && (
+                      <div class={styles.critiqueFix}>Suggested fix: {item.repro_or_fix}</div>
                     )}
-                    <span class={styles.evidenceChip} title="Evidence reference">
-                      {item.evidence_ref}
-                    </span>
-                  </div>
-                  <p class={styles.critiqueClaim}>{item.claim}</p>
-                  {item.repro_or_fix && (
-                    <div class={styles.critiqueFix}>Suggested fix: {item.repro_or_fix}</div>
-                  )}
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </div>
       </section>
 
-      {/* 3. Memory & Skills */}
+      {/* 4. Memory & Skills */}
       <section class={styles.section} aria-label="Memory and skills">
         <div class={styles.sectionHead}>
           <h3 class={styles.sectionTitle}>
@@ -530,7 +809,7 @@ export function FactoryTab({
                   onInput={(e) => setMemoryQuery((e.target as HTMLInputElement).value)}
                 />
                 <select
-                  class={shared.select}
+                  class={`${shared.select} ${styles.searchSelect}`}
                   aria-label="Filter memory tier"
                   value={memoryTier}
                   onChange={(e) => {
@@ -546,7 +825,11 @@ export function FactoryTab({
                     </option>
                   ))}
                 </select>
-                <button type="submit" class={`${shared.btn} ${shared.btnPrimary}`} disabled={memoryBusy}>
+                <button
+                  type="submit"
+                  class={`${shared.btn} ${shared.btnPrimary} ${styles.searchBtn}`}
+                  disabled={memoryBusy}
+                >
                   <Search size={12} aria-hidden="true" />
                   Search
                 </button>
@@ -612,7 +895,11 @@ export function FactoryTab({
                   value={skillQuery}
                   onInput={(e) => setSkillQuery((e.target as HTMLInputElement).value)}
                 />
-                <button type="submit" class={`${shared.btn} ${shared.btnPrimary}`} disabled={skillsBusy}>
+                <button
+                  type="submit"
+                  class={`${shared.btn} ${shared.btnPrimary} ${styles.searchBtn}`}
+                  disabled={skillsBusy}
+                >
                   <Search size={12} aria-hidden="true" />
                   Search
                 </button>
@@ -656,7 +943,7 @@ export function FactoryTab({
         </div>
       </section>
 
-      {/* 4. Quotas & Failover */}
+      {/* 5. Quotas & Failover */}
       <section class={styles.section} aria-label="Quotas and failover">
         <div class={styles.sectionHead}>
           <h3 class={styles.sectionTitle}>
@@ -684,25 +971,33 @@ export function FactoryTab({
                           : ''
                     }`}
                   >
-                    <div class={styles.quotaTitle}>
-                      {quota.provider}/{quota.model}
+                    <div class={styles.quotaHead}>
+                      <div class={styles.quotaTitle}>
+                        {quota.provider}/{quota.model}
+                      </div>
+                      <div class={styles.itemMeta}>
+                        <span class={shared.badge} style={badgeTone(statusTone)}>
+                          {quota.status}
+                        </span>
+                        <span class={`${shared.badge} ${shared.monoBadge}`}>{cooldown}</span>
+                      </div>
                     </div>
-                    <div class={styles.itemMeta}>
-                      <span class={shared.badge} style={badgeTone(statusTone)}>
-                        {quota.status}
-                      </span>
-                      <span class={`${shared.badge} ${shared.monoBadge}`}>{cooldown}</span>
-                    </div>
-                    <div class={styles.quotaDetail}>
-                      <span>
-                        Reset:{' '}
+                    <dl class={styles.quotaDetailGrid}>
+                      <dt>Reset</dt>
+                      <dd>
                         {quota.reset_at
                           ? `${quota.reset_at} (${formatRelativeTime(quota.reset_at, nowMs)})`
                           : 'n/a'}
-                      </span>
-                      <span>Fallback: {fallback ?? 'none configured'}</span>
-                      {quota.reason && <span>Reason: {quota.reason}</span>}
-                    </div>
+                      </dd>
+                      <dt>Fallback</dt>
+                      <dd>{fallback ?? 'none configured'}</dd>
+                      {quota.reason && (
+                        <>
+                          <dt>Reason</dt>
+                          <dd>{quota.reason}</dd>
+                        </>
+                      )}
+                    </dl>
                   </article>
                 );
               })}

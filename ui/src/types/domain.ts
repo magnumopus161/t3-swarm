@@ -478,3 +478,31 @@ export interface SwarmV2Bundle {
   kv: SwarmKvEntry[];
   memories?: MemoryEntry[];
 }
+
+export type ResourcePressure = 'low' | 'normal' | 'high' | 'critical';
+
+export interface RecommendedSlots {
+  light_io: number;
+  medium_dev: number;
+  heavy_build: number;
+  heavy_lto_release: number;
+  max_total_agents: number;
+}
+
+export interface RecommendedEnv {
+  CARGO_BUILD_JOBS: string;
+  NODE_OPTIONS: string;
+  RAYON_NUM_THREADS: string;
+}
+
+export interface SystemResources {
+  logical_cpus: number;
+  physical_cpus: number;
+  total_ram_mb: number;
+  available_ram_mb: number;
+  ram_used_pct: number;
+  load_avg_1m: number | null;
+  recommended_slots: RecommendedSlots;
+  recommended_env: RecommendedEnv;
+  pressure: ResourcePressure;
+}

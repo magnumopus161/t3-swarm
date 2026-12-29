@@ -19,6 +19,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use t3_swarm_core::{
+    domain_packs::{self, DomainPack},
     repo::{self, *},
     resource_governor::{self, GovernorPolicy, HostResourcesReport, ScheduledTaskSpec},
     v2_repo::{self, *},
@@ -44,6 +45,15 @@ fn err_result(err: CoreError) -> Result<CallToolResult, McpError> {
     let mut res = CallToolResult::structured_error(err.to_error_envelope());
     res.content = vec![ContentBlock::text(format!("[{}] {}", err.code(), err))];
     Ok(res)
+}
+
+const PACK_MATCH_THRESHOLD: f64 = 0.35;
+
+fn builtin_pack(pack_id: &str) -> Result<DomainPack, CoreError> {
+    domain_packs::builtin_domain_packs()
+        .into_iter()
+        .find(|p| p.pack_id == pack_id)
+        .ok_or_else(|| CoreError::InvalidArgument(format!("unknown domain pack '{pack_id}'")))
 }
 
 fn parse_enum_opt<T, F>(raw: Option<String>, field: &str, f: F) -> Result<Option<T>, CoreError>
@@ -453,6 +463,19 @@ pub struct SwarmFactoryInitParams {
     pub swarm_id: String,
     pub template: Option<String>,
     pub custom_stages: Option<Vec<CustomStageSpec>>,
+    /// Built-in domain pack whose stages to use (see swarm_domain_pack). Exclusive with template/custom_stages.
+    pub pack_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmDomainPackParams {
+    /// Task description: selects the best built-in pack, or synthesizes one for an unseen domain.
+    pub task: Option<String>,
+    /// Fetch one built-in pack by id.
+    pub pack_id: Option<String>,
+    /// MCP tool names to bind into a synthesized pack.
+    #[serde(default)]
+    pub available_mcp_tools: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1398,13 +1421,82 @@ impl SwarmMcpServer {
         }
     }
 
-    #[tool(name = "swarm_factory_init", description = "Initialize a stage-gate pipeline for a swarm (software_factory, trading_quant, content_automation, math_research, or custom_stages).")]
+    #[tool(name = "swarm_domain_pack", description = "List built-in domain packs (no arguments), fetch one (pack_id), or find the best pack for a task and synthesize one for an unseen domain (task). Returns roles, stages, risk tier and verification rubric.")]
+    async fn swarm_domain_pack(&self, Parameters(p): Parameters<SwarmDomainPackParams>) -> Result<CallToolResult, McpError> {
+        if let Some(pack_id) = p.pack_id.as_deref() {
+            return match builtin_pack(pack_id) {
+                Ok(pack) => ok_result(format!("Domain pack `{pack_id}`."), json!({ "pack": pack })),
+                Err(e) => err_result(e),
+            };
+        }
+        let builtins = domain_packs::builtin_domain_packs();
+        let Some(task) = p.task.as_deref() else {
+            let packs: Vec<Value> = builtins
+                .iter()
+                .map(|pack| {
+                    json!({
+                        "pack_id": pack.pack_id,
+                        "name": pack.name,
+                        "description": pack.description,
+                        "default_risk_tier": pack.default_risk_tier,
+                    })
+                })
+                .collect();
+            return ok_result(format!("{} built-in domain pack(s).", packs.len()), json!({ "packs": packs }));
+        };
+
+        let selection = match domain_packs::select_or_synthesize_pack(task, &p.available_mcp_tools, PACK_MATCH_THRESHOLD) {
+            Ok(s) => s,
+            Err(e) => return err_result(e.into()),
+        };
+        let mut scored: Vec<(f64, &str)> = builtins
+            .iter()
+            .map(|pack| (domain_packs::score_pack(pack, task), pack.pack_id.as_str()))
+            .filter(|(score, _)| *score > 0.0)
+            .collect();
+        // Stable sort keeps builtin order on ties, matching select_or_synthesize_pack.
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let candidates: Vec<Value> = scored
+            .into_iter()
+            .take(3)
+            .map(|(score, pack_id)| json!({ "pack_id": pack_id, "score": score }))
+            .collect();
+        let next = if selection.matched_builtin {
+            "Call swarm_factory_init with pack_id."
+        } else {
+            "Synthesized pack: call swarm_factory_init with custom_stages."
+        };
+        ok_result(
+            format!("Domain pack `{}` (matched_builtin={}). {next}", selection.pack.pack_id, selection.matched_builtin),
+            json!({
+                "pack": selection.pack,
+                "custom_stages": selection.pack.to_custom_stage_specs(),
+                "score": selection.score,
+                "matched_builtin": selection.matched_builtin,
+                "candidates": candidates,
+            }),
+        )
+    }
+
+    #[tool(name = "swarm_factory_init", description = "Initialize a stage-gate pipeline for a swarm (software_factory, trading_quant, content_automation, math_research, custom_stages, or a built-in domain pack_id).")]
     async fn swarm_factory_init(&self, Parameters(p): Parameters<SwarmFactoryInitParams>) -> Result<CallToolResult, McpError> {
+        let (template, custom_stages) = match p.pack_id {
+            Some(_) if p.template.is_some() || p.custom_stages.is_some() => {
+                return err_result(CoreError::InvalidArgument(
+                    "'pack_id' cannot be combined with 'template' or 'custom_stages'".into(),
+                ));
+            }
+            Some(pack_id) => match builtin_pack(&pack_id) {
+                Ok(pack) => (Some(pack_id), Some(pack.to_custom_stage_specs())),
+                Err(e) => return err_result(e),
+            },
+            None => (p.template, p.custom_stages),
+        };
         match v2_repo::init_factory_pipeline(
             &self.state.db,
             &p.swarm_id,
-            p.template.as_deref(),
-            p.custom_stages.as_deref(),
+            template.as_deref(),
+            custom_stages.as_deref(),
         ) {
             Ok(gates) => ok_result(
                 format!("Initialized {} stage gate(s) for swarm `{}`.", gates.len(), p.swarm_id),
@@ -1435,6 +1527,22 @@ impl SwarmMcpServer {
                     None => return err_result(CoreError::InvalidArgument("missing required field 'status' for gate update".into())),
                 };
                 // SECURITY INVARIANT: MCP callers are agents and must never self-approve human gates.
+                // Core blocks `passed`; waiving would skip the gate just the same.
+                if status == StageGateStatus::Waived {
+                    let gates = match v2_repo::list_stage_gates(&self.state.db, &p.swarm_id) {
+                        Ok(g) => g,
+                        Err(e) => return err_result(e),
+                    };
+                    if gates.iter().any(|g| {
+                        (g.stage == stage || g.gate_id == stage)
+                            && g.requires_human_approval
+                            && !g.approved_by_human
+                    }) {
+                        return err_result(CoreError::Conflict(
+                            "stage gate requires explicit human approval and cannot be waived by an agent".into(),
+                        ));
+                    }
+                }
                 match v2_repo::update_stage_gate(
                     &self.state.db,
                     &p.swarm_id,

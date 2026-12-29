@@ -138,7 +138,7 @@ async fn server_rest_mcp_and_ui_end_to_end() {
     let list_body = list_resp.text().await.unwrap();
     let list_json = parse_sse_or_json(&list_ct, &list_body);
     let tools = list_json["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 31, "expected 31 MCP tools, got {}", tools.len());
+    assert_eq!(tools.len(), 32, "expected 32 MCP tools, got {}", tools.len());
     let tool_names: Vec<&str> = tools
         .iter()
         .filter_map(|t| t["name"].as_str())
@@ -158,6 +158,7 @@ async fn server_rest_mcp_and_ui_end_to_end() {
         "swarm_factory_gate",
         "swarm_resource_plan",
         "swarm_apply_plan",
+        "swarm_domain_pack",
     ] {
         assert!(
             tool_names.contains(&expected_name),
@@ -1094,6 +1095,58 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
         &client, &base, &token, sid_opt, 36, "swarm_task_update", claim_args(write_id),
     ).await;
     assert_eq!(duplicate["result"]["isError"], true);
+
+    // --- domain packs ---
+    let call = |id: u64, tool: &'static str, args: Value| {
+        let (client, base, token) = (&client, &base, &token);
+        async move {
+            mcp_call_tool(client, base, token, sid_opt, id, tool, args).await["result"].clone()
+        }
+    };
+
+    let listed = call(100, "swarm_domain_pack", json!({})).await;
+    let packs = listed["structuredContent"]["packs"].as_array().expect("packs");
+    for id in ["economics", "physics", "biology-biomedicine", "chemistry", "earth-climate", "math-science"] {
+        assert!(packs.iter().any(|p| p["pack_id"] == id), "missing pack {id}");
+    }
+
+    let found = call(101, "swarm_domain_pack", json!({ "task": "chemistry reaction synthesis yield" })).await;
+    let found = &found["structuredContent"];
+    assert_eq!(found["matched_builtin"], true);
+    assert_eq!(found["pack"]["pack_id"], "chemistry");
+    assert_eq!(found["candidates"][0]["pack_id"], "chemistry");
+
+    let unseen = call(102, "swarm_domain_pack", json!({ "task": "hydroponic greenhouse nutrient dosing controller" })).await;
+    let unseen = &unseen["structuredContent"];
+    assert_eq!(unseen["matched_builtin"], false);
+    assert_eq!(unseen["pack"]["synthesized"], true);
+    assert!(!unseen["custom_stages"].as_array().unwrap().is_empty());
+
+    let unknown = call(103, "swarm_domain_pack", json!({ "pack_id": "nope" })).await;
+    assert_eq!(unknown["isError"], true);
+
+    let sw = call(104, "swarm_init", json!({ "title": "Pack swarm" })).await;
+    let pack_swarm = sw["structuredContent"]["swarm"]["swarm_id"].as_str().unwrap().to_string();
+
+    let bad = call(105, "swarm_factory_init", json!({ "swarm_id": pack_swarm, "pack_id": "nope" })).await;
+    assert_eq!(bad["isError"], true, "unknown pack must not fall back to a preset");
+    let both = call(106, "swarm_factory_init", json!({
+        "swarm_id": pack_swarm,
+        "pack_id": "chemistry",
+        "custom_stages": [{ "stage": "a", "name": "A" }]
+    })).await;
+    assert_eq!(both["isError"], true, "custom stages must not override a pack's gates");
+
+    let init = call(107, "swarm_factory_init", json!({ "swarm_id": pack_swarm, "pack_id": "chemistry" })).await;
+    let gates = init["structuredContent"]["stage_gates"].as_array().expect("pack gates");
+    assert!(gates.iter().any(|g| g["stage"] == "human_approval_gate" && g["requires_human_approval"] == true));
+
+    for (id, status) in [(108, "passed"), (109, "waived")] {
+        let res = call(id, "swarm_factory_gate", json!({
+            "swarm_id": pack_swarm, "stage": "human_approval_gate", "status": status
+        })).await;
+        assert_eq!(res["isError"], true, "agent set human gate to {status}: {res}");
+    }
 
     shutdown.cancel();
     handle.await.unwrap();

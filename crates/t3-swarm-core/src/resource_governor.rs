@@ -48,6 +48,15 @@ pub struct HostResources {
     pub available_ram_mb: u64,
     pub ram_used_pct: f64,
     pub load_avg_1m: Option<f64>,
+    /// System commit limit (MiB). `None` when the platform does not report it.
+    #[serde(default)]
+    pub commit_limit_mb: Option<u64>,
+    /// Commit limit minus committed memory (MiB). `None` when unknown.
+    #[serde(default)]
+    pub commit_available_mb: Option<u64>,
+    /// Sampled whole-system CPU busy percentage in `[0, 100]`. `None` when unknown.
+    #[serde(default)]
+    pub cpu_usage_pct: Option<f64>,
 }
 
 impl HostResources {
@@ -76,7 +85,23 @@ impl HostResources {
             available_ram_mb: available,
             ram_used_pct: ram_used_pct.clamp(0.0, 100.0),
             load_avg_1m: sanitized_load,
+            commit_limit_mb: None,
+            commit_available_mb: None,
+            cpu_usage_pct: None,
         }
+    }
+
+    /// Attach system commit telemetry (MiB).
+    pub fn with_commit_mb(mut self, limit_mb: u64, available_mb: u64) -> Self {
+        self.commit_limit_mb = Some(limit_mb);
+        self.commit_available_mb = Some(available_mb.min(limit_mb));
+        self
+    }
+
+    /// Attach a sampled CPU busy percentage, clamped to `[0, 100]`.
+    pub fn with_cpu_usage_pct(mut self, pct: f64) -> Self {
+        self.cpu_usage_pct = pct.is_finite().then(|| pct.clamp(0.0, 100.0));
+        self
     }
 }
 
@@ -267,6 +292,12 @@ pub struct HostResourcesReport {
     pub available_ram_mb: u64,
     pub ram_used_pct: f64,
     pub load_avg_1m: Option<f64>,
+    #[serde(default)]
+    pub commit_limit_mb: Option<u64>,
+    #[serde(default)]
+    pub commit_available_mb: Option<u64>,
+    #[serde(default)]
+    pub cpu_usage_pct: Option<f64>,
     pub recommended_slots: RecommendedSlots,
     pub recommended_env: RecommendedEnv,
     pub pressure: PressureLevel,
@@ -281,6 +312,9 @@ impl HostResourcesReport {
             available_ram_mb: host.available_ram_mb,
             ram_used_pct: host.ram_used_pct,
             load_avg_1m: host.load_avg_1m,
+            commit_limit_mb: host.commit_limit_mb,
+            commit_available_mb: host.commit_available_mb,
+            cpu_usage_pct: host.cpu_usage_pct,
             recommended_slots: admission.recommended_slots,
             recommended_env: admission.recommended_env.clone(),
             pressure: admission.pressure,
@@ -341,18 +375,33 @@ pub struct ResourceWavePlan {
     pub warnings: Vec<String>,
 }
 
-/// Classify current host pressure from RAM usage, absolute free RAM, and Unix 1m load average.
+/// Classify current host pressure from RAM usage, absolute free RAM, commit headroom,
+/// sampled CPU usage, and Unix 1m load average.
+///
+/// CPU usage alone never exceeds `High`: a short saturated sample should stop new
+/// builds, not stop all dispatch.
 pub fn classify_pressure(host: &HostResources) -> PressureLevel {
     let cpu_load_ratio = host
         .load_avg_1m
         .map(|l| l / host.physical_cpus.max(1) as f64)
         .unwrap_or(0.0);
+    let commit_available_mb = host.commit_available_mb.unwrap_or(u64::MAX);
+    let cpu_usage_pct = host.cpu_usage_pct.unwrap_or(0.0);
 
-    if host.ram_used_pct >= 90.0 || host.available_ram_mb < 1024 || cpu_load_ratio >= 1.25 {
+    if host.ram_used_pct >= 90.0
+        || host.available_ram_mb < 1024
+        || commit_available_mb < 1024
+        || cpu_load_ratio >= 1.25
+    {
         PressureLevel::Critical
-    } else if host.ram_used_pct >= 80.0 || host.available_ram_mb < 2048 || cpu_load_ratio >= 0.90 {
+    } else if host.ram_used_pct >= 80.0
+        || host.available_ram_mb < 2048
+        || commit_available_mb < 2048
+        || cpu_load_ratio >= 0.90
+        || cpu_usage_pct >= 90.0
+    {
         PressureLevel::High
-    } else if host.ram_used_pct >= 60.0 || cpu_load_ratio >= 0.55 {
+    } else if host.ram_used_pct >= 60.0 || cpu_load_ratio >= 0.55 || cpu_usage_pct >= 55.0 {
         PressureLevel::Normal
     } else {
         PressureLevel::Low
@@ -373,10 +422,21 @@ pub fn compute_concurrency_slots(
 
     let reserve_from_pct = ((host.total_ram_mb as f64) * effective_policy.ram_reserve_pct).ceil() as u64;
     let reserved_ram_mb = reserve_from_pct.max(effective_policy.min_free_ram_mb);
-    let usable_ram_mb = host.available_ram_mb.saturating_sub(reserved_ram_mb);
+    // Allocations fail when commit runs out, even with physical RAM still free,
+    // so the memory budget is whichever of the two is tighter.
+    let commit_headroom_mb = host.commit_available_mb.map_or(u64::MAX, |available| {
+        available.saturating_sub(effective_policy.min_free_ram_mb)
+    });
+    let usable_ram_mb = host
+        .available_ram_mb
+        .saturating_sub(reserved_ram_mb)
+        .min(commit_headroom_mb);
 
     let base_cpu_budget = (host.physical_cpus.max(1) as f64) * effective_policy.cpu_target_pct;
-    let load_penalty = host.load_avg_1m.unwrap_or(0.0).max(0.0) * 0.5;
+    // Load average and sampled usage both measure busy cores; take the larger one.
+    let sampled_busy_cores =
+        host.cpu_usage_pct.unwrap_or(0.0) / 100.0 * host.physical_cpus.max(1) as f64;
+    let load_penalty = host.load_avg_1m.unwrap_or(0.0).max(sampled_busy_cores) * 0.5;
     let usable_cpus = (base_cpu_budget - load_penalty).max(0.25);
 
     let default_cap = (host.physical_cpus.max(1) * 2).clamp(2, 16);
@@ -785,7 +845,10 @@ pub fn infer_workload_tier(
     }
 }
 
-/// Probe live host CPU, RAM, and load average using OS-native zero-dependency calls.
+/// Probe live host CPU, RAM, commit headroom, CPU usage, and load average using
+/// OS-native zero-dependency calls.
+///
+/// On Windows this blocks for `CPU_SAMPLE_INTERVAL` to sample CPU usage.
 pub fn probe_host_resources() -> HostResources {
     let logical_cpus = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -794,31 +857,116 @@ pub fn probe_host_resources() -> HostResources {
     let (physical_cpus, total_ram_mb, available_ram_mb, load_avg_1m) =
         probe_platform(logical_cpus);
 
-    HostResources::from_raw(
+    let host = HostResources::from_raw(
         logical_cpus,
         physical_cpus,
         total_ram_mb,
         available_ram_mb,
         load_avg_1m,
-    )
+    );
+
+    #[cfg(target_os = "windows")]
+    let host = with_windows_telemetry(host);
+
+    host
+}
+
+#[cfg(target_os = "windows")]
+const CPU_SAMPLE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Cumulative `(idle, kernel, user)` system times; kernel time includes idle.
+#[cfg(any(target_os = "windows", test))]
+type SystemTimes = (u64, u64, u64);
+
+#[cfg(any(target_os = "windows", test))]
+fn cpu_usage_from_times(before: SystemTimes, after: SystemTimes) -> Option<f64> {
+    let idle = after.0.checked_sub(before.0)?;
+    let kernel = after.1.checked_sub(before.1)?;
+    let user = after.2.checked_sub(before.2)?;
+    let total = kernel.checked_add(user).filter(|&total| total > 0)?;
+    Some(total.saturating_sub(idle) as f64 / total as f64 * 100.0)
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Default)]
+struct MemoryStatusEx {
+    dw_length: u32,
+    dw_memory_load: u32,
+    ull_total_phys: u64,
+    ull_avail_phys: u64,
+    ull_total_page_file: u64,
+    ull_avail_page_file: u64,
+    ull_total_virtual: u64,
+    ull_avail_virtual: u64,
+    ull_avail_extended_virtual: u64,
+}
+
+#[cfg(target_os = "windows")]
+fn windows_memory_status() -> Option<MemoryStatusEx> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+    }
+
+    let mut mem = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `mem` is properly initialized with exact struct size `dw_length`.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut mem) } != 0;
+    ok.then_some(mem)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_system_times() -> Option<SystemTimes> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+    }
+
+    let (mut idle, mut kernel, mut user) =
+        (FileTime::default(), FileTime::default(), FileTime::default());
+    // SAFETY: all three pointers refer to live, writable `FILETIME`-layout structs.
+    let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0;
+    let ticks = |t: FileTime| (u64::from(t.high) << 32) | u64::from(t.low);
+    ok.then(|| (ticks(idle), ticks(kernel), ticks(user)))
+}
+
+/// Add commit headroom and a short CPU usage sample; failed calls leave `None`.
+#[cfg(target_os = "windows")]
+fn with_windows_telemetry(mut host: HostResources) -> HostResources {
+    const MIB: u64 = 1024 * 1024;
+
+    let before = windows_system_times();
+    std::thread::sleep(CPU_SAMPLE_INTERVAL);
+    if let Some(pct) = before
+        .zip(windows_system_times())
+        .and_then(|(before, after)| cpu_usage_from_times(before, after))
+    {
+        host = host.with_cpu_usage_pct(pct);
+    }
+
+    // The "page file" fields are the system commit limit and what is left of it.
+    if let Some(mem) = windows_memory_status().filter(|mem| mem.ull_total_page_file > 0) {
+        host = host.with_commit_mb(
+            mem.ull_total_page_file / MIB,
+            mem.ull_avail_page_file / MIB,
+        );
+    }
+    host
 }
 
 #[cfg(target_os = "windows")]
 fn probe_platform(logical_cpus: usize) -> (usize, u64, u64, Option<f64>) {
     const RELATION_PROCESSOR_CORE: i32 = 0;
-
-    #[repr(C)]
-    struct MemoryStatusEx {
-        dw_length: u32,
-        dw_memory_load: u32,
-        ull_total_phys: u64,
-        ull_avail_phys: u64,
-        ull_total_page_file: u64,
-        ull_avail_page_file: u64,
-        ull_total_virtual: u64,
-        ull_avail_virtual: u64,
-        ull_avail_extended_virtual: u64,
-    }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -830,31 +978,15 @@ fn probe_platform(logical_cpus: usize) -> (usize, u64, u64, Option<f64>) {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
         fn GetLogicalProcessorInformation(buffer: *mut u8, returned_length: *mut u32) -> i32;
     }
 
-    let mut mem = MemoryStatusEx {
-        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
-        dw_memory_load: 0,
-        ull_total_phys: 0,
-        ull_avail_phys: 0,
-        ull_total_page_file: 0,
-        ull_avail_page_file: 0,
-        ull_total_virtual: 0,
-        ull_avail_virtual: 0,
-        ull_avail_extended_virtual: 0,
-    };
-
-    // SAFETY: `mem` is properly initialized with exact struct size `dw_length`.
-    let mem_ok = unsafe { GlobalMemoryStatusEx(&mut mem) } != 0;
-    let (total_mb, avail_mb) = if mem_ok && mem.ull_total_phys > 0 {
-        (
+    let (total_mb, avail_mb) = match windows_memory_status() {
+        Some(mem) if mem.ull_total_phys > 0 => (
             mem.ull_total_phys / (1024 * 1024),
             mem.ull_avail_phys / (1024 * 1024),
-        )
-    } else {
-        (8192, 4096)
+        ),
+        _ => (8192, 4096),
     };
 
     let mut physical_cpus = (logical_cpus / 2).max(1);
@@ -1324,6 +1456,101 @@ mod tests {
         assert!(err2.to_string().contains("missing"));
     }
 
+    /// 4c/8t, 16 GiB with 12 GiB physically free: `Low` pressure on RAM alone.
+    fn roomy_host() -> HostResources {
+        HostResources::from_raw(8, 4, 16_384, 12_288, None)
+    }
+
+    fn one_heavy_build() -> Vec<ScheduledTaskSpec> {
+        vec![ScheduledTaskSpec {
+            task_id: "build".into(),
+            tier: WorkloadTier::HeavyBuild,
+            est_duration_secs: 180.0,
+            depends_on: vec![],
+        }]
+    }
+
+    #[test]
+    fn tight_commit_headroom_blocks_heavy_builds_despite_free_ram() {
+        let policy = GovernorPolicy::default();
+        // 3 GiB of commit left, minus the 1 GiB floor, cannot fit a 3 GiB build.
+        let host = roomy_host().with_commit_mb(24_576, 3_000);
+        let decision = compute_concurrency_slots(&host, &policy);
+
+        assert_eq!(decision.usable_ram_mb, 1_976);
+        assert_eq!(decision.recommended_slots.heavy_build, 0);
+        assert_eq!(decision.recommended_slots.heavy_lto_release, 0);
+
+        let plan = plan_dispatch_waves(&host, &policy, &one_heavy_build()).unwrap();
+        assert_eq!(plan.warnings.len(), 1);
+    }
+
+    #[test]
+    fn exhausted_commit_raises_pressure() {
+        let policy = GovernorPolicy::default();
+        let pressure = |available| {
+            compute_concurrency_slots(&roomy_host().with_commit_mb(24_576, available), &policy)
+                .pressure
+        };
+        assert_eq!(pressure(800), PressureLevel::Critical);
+        assert_eq!(pressure(1_800), PressureLevel::High);
+        assert_eq!(pressure(20_000), PressureLevel::Low);
+    }
+
+    #[test]
+    fn saturated_cpu_blocks_heavy_builds_without_load_average() {
+        let policy = GovernorPolicy::default();
+        let decision = compute_concurrency_slots(&roomy_host().with_cpu_usage_pct(95.0), &policy);
+
+        assert_eq!(decision.pressure, PressureLevel::High);
+        assert_eq!(decision.recommended_slots.heavy_build, 0);
+        assert_eq!(decision.recommended_env.cargo_build_jobs, "1");
+    }
+
+    #[test]
+    fn busy_cpu_shrinks_heavy_build_slots() {
+        let policy = GovernorPolicy::default();
+        let idle = compute_concurrency_slots(&roomy_host().with_cpu_usage_pct(0.0), &policy);
+        let busy = compute_concurrency_slots(&roomy_host().with_cpu_usage_pct(70.0), &policy);
+
+        assert_eq!(idle.recommended_slots.heavy_build, 2);
+        assert_eq!(busy.pressure, PressureLevel::Normal);
+        assert_eq!(busy.usable_cpus, 1.8);
+        assert_eq!(busy.recommended_slots.heavy_build, 1);
+    }
+
+    #[test]
+    fn cpu_usage_is_derived_from_system_time_deltas() {
+        // Kernel time includes idle: 1000 ticks elapsed, 250 of them idle.
+        assert_eq!(
+            cpu_usage_from_times((100, 200, 300), (350, 800, 700)),
+            Some(75.0)
+        );
+        assert_eq!(cpu_usage_from_times((1, 2, 3), (1, 2, 3)), None);
+        assert_eq!(cpu_usage_from_times((5, 5, 5), (1, 9, 9)), None);
+    }
+
+    #[test]
+    fn report_exposes_new_telemetry_and_still_reads_old_payloads() {
+        let host = roomy_host()
+            .with_commit_mb(24_576, 20_000)
+            .with_cpu_usage_pct(250.0);
+        let admission = compute_concurrency_slots(&host, &GovernorPolicy::default());
+        let report = HostResourcesReport::from_host_and_admission(&host, &admission);
+        let mut json = serde_json::to_value(&report).unwrap();
+
+        assert_eq!(json["commit_limit_mb"], 24_576);
+        assert_eq!(json["commit_available_mb"], 20_000);
+        assert_eq!(json["cpu_usage_pct"], 100.0);
+
+        let object = json.as_object_mut().unwrap();
+        for key in ["commit_limit_mb", "commit_available_mb", "cpu_usage_pct"] {
+            object.remove(key);
+        }
+        let old: HostResourcesReport = serde_json::from_value(json).unwrap();
+        assert_eq!(old.commit_available_mb, None);
+    }
+
     #[test]
     fn unix_parsers_extract_expected_telemetry() {
         let meminfo = "\
@@ -1369,6 +1596,10 @@ Pages speculative:                        10240.
         assert!(host.total_ram_mb >= 512);
         assert!(host.available_ram_mb <= host.total_ram_mb);
         assert!((0.0..=100.0).contains(&host.ram_used_pct));
+        if cfg!(target_os = "windows") {
+            assert!(host.commit_available_mb.unwrap() <= host.commit_limit_mb.unwrap());
+            assert!((0.0..=100.0).contains(&host.cpu_usage_pct.unwrap()));
+        }
 
         let report = probe_host_resources_report();
         assert_eq!(report.logical_cpus, host.logical_cpus);

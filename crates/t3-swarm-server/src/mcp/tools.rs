@@ -1528,7 +1528,7 @@ impl SwarmMcpServer {
                 "usable_cpus": plan.usable_cpus,
                 "usable_ram_mb": plan.usable_ram_mb,
                 "recommended_slots": host_report.recommended_slots,
-                "recommended_env": host_report.recommended_env,
+                "recommended_env": plan.recommended_env,
                 "cpm_makespan_secs": plan.cpm_makespan_secs,
                 "estimated_wave_makespan_secs": plan.estimated_wave_makespan_secs,
                 "waves": plan.waves,

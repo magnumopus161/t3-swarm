@@ -56,7 +56,7 @@ All outputs are sanitized so `physical_cpus` stays in `[1, logical_cpus]`, `avai
 | --- | --- | --- | --- | --- | --- |
 | `light_io` | `0.25` | `256` MiB | `30s` | No | Research, docs, specs, UI design review, critique, audits |
 | `medium_dev` | `1.0` | `1024` MiB | `120s` | No | Code edits, unit lint, TypeScript checks and unit tests |
-| `heavy_build` | `2.5` | `3072` MiB | `180s` | No | `cargo test`, `cargo clippy`, `vite build`, `pnpm run build`, E2E suites |
+| `heavy_build` | `1.5` | `3072` MiB | `180s` | No | `cargo test`, `cargo clippy`, `vite build`, `pnpm run build`, E2E suites |
 | `heavy_lto_release` | exclusive (`usable_cpus`) | `4096` MiB | `300s` | **Yes** | `cargo build --release`, full LTO release builds |
 
 When `swarm_resource_plan` auto-loads open tasks from a swarm without explicit `tasks`, `infer_workload_tier` checks `metadata.workload_tier` / `metadata.tier` first, then applies keyword classification across `title`, `description`, and `verification_cmd`. Explicit `metadata.est_duration_secs` overrides the tier default when finite and non-negative.
@@ -102,16 +102,17 @@ Slot ceilings are derived per pressure band:
 All values are serialized as strings so callers can pass them straight into process environments:
 
 - **`CARGO_BUILD_JOBS` & `RAYON_NUM_THREADS`:** `"1"` under `high`/`critical`; otherwise `clamp(1, 4)` using `floor(physical_cpus * 0.5)` when `heavy_build <= 1` or `floor(usable_cpus / heavy_build)` when running multiple heavy builds.
+- **Plan-specific build limits:** With tasks supplied, `swarm_resource_plan` sets the shared build job cap from the actual waves. It divides CPU headroom left after non-build tasks among the simultaneous builds and uses the smallest cap across build waves. On a 4-core host this allows two jobs for a single build with CPU room and one job per build in a two-build wave.
 - **`NODE_OPTIONS`:** `--max-old-space-size=<MB>` scaled by pressure and `usable_ram_mb` (`512` for `critical` or `<1536` MiB, `768` for `high` or `<3072` MiB, `1024` for `<8192` MiB, `1536` for `<16384` MiB, `2048` otherwise).
 
 ### 4.5 Reference Example: 4c/8t, 16 GiB Workstation (12 GiB free)
 
 - `pressure`: `"low"` (`25.0%` used)
 - `reserved_ram_mb`: `3277` MiB | `usable_ram_mb`: `9011` MiB | `usable_cpus`: `3.20`
-- `recommended_slots`: `{ light_io: 8, medium_dev: 3, heavy_build: 1, heavy_lto_release: 1, max_total_agents: 8 }`
-- `recommended_env`: `{ CARGO_BUILD_JOBS: "2", NODE_OPTIONS: "--max-old-space-size=1536", RAYON_NUM_THREADS: "2" }`
+- `recommended_slots`: `{ light_io: 8, medium_dev: 3, heavy_build: 2, heavy_lto_release: 1, max_total_agents: 8 }`
+- `recommended_env`: `{ CARGO_BUILD_JOBS: "1", NODE_OPTIONS: "--max-old-space-size=1536", RAYON_NUM_THREADS: "1" }`
 
-Heavy builds (`cargo test`, `vite build`) are strictly serialized to **1 at a time** while light I/O tasks (docs, reviews, research) can backfill the remaining CPU (`0.70`) and RAM headroom concurrently.
+Two independent heavy builds fit in one wave, using 3.0 CPU equivalents and 6144 MiB of planned RAM. The coordinator applies the recommended environment to each build and gives workers separate build output directories if they would otherwise share a lock. Lower available RAM or higher CPU load can reduce concurrency to one build. LTO release builds remain exclusive.
 
 ---
 
@@ -151,14 +152,14 @@ Read-only loopback endpoint (probed via `tokio::task::spawn_blocking`) returning
   "recommended_slots": {
     "light_io": 8,
     "medium_dev": 3,
-    "heavy_build": 1,
+    "heavy_build": 2,
     "heavy_lto_release": 1,
     "max_total_agents": 8
   },
   "recommended_env": {
-    "CARGO_BUILD_JOBS": "2",
+    "CARGO_BUILD_JOBS": "1",
     "NODE_OPTIONS": "--max-old-space-size=1536",
-    "RAYON_NUM_THREADS": "2"
+    "RAYON_NUM_THREADS": "1"
   },
   "pressure": "low"
 }

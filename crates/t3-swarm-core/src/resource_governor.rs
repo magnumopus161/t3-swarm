@@ -109,7 +109,7 @@ pub enum WorkloadTier {
     LightIo,
     /// Code edits, unit lint, TypeScript tests (1.0 CPU, 1024 MB RAM).
     MediumDev,
-    /// Heavy builds/tests such as `cargo test`, `vite build`, or E2E suites (2.5 CPU, 3072 MB RAM).
+    /// Bounded builds or test suites, such as `cargo test` or `vite build` (1.5 CPU, 3072 MiB RAM).
     HeavyBuild,
     /// Exclusive full release/LTO build such as `cargo build --release` (exclusive slot, 4096 MB RAM).
     HeavyLtoRelease,
@@ -140,7 +140,8 @@ impl WorkloadTier {
         match self {
             Self::LightIo => 0.25,
             Self::MediumDev => 1.0,
-            Self::HeavyBuild => 2.5,
+            // Parallel plans assume the coordinator applies the recommended worker limits.
+            Self::HeavyBuild => 1.5,
             Self::HeavyLtoRelease => 4.0,
         }
     }
@@ -695,12 +696,34 @@ pub fn plan_dispatch_waves(
         });
     }
 
+    let mut recommended_env = admission.recommended_env;
+    if matches!(admission.pressure, PressureLevel::Low | PressureLevel::Normal) {
+        let solo_jobs = (host.physical_cpus / 2).clamp(1, 4);
+        let build_jobs = waves.iter().filter_map(|wave| {
+            let build_count = wave.tasks.iter().filter(|task| {
+                matches!(task.tier, WorkloadTier::HeavyBuild | WorkloadTier::HeavyLtoRelease)
+            }).count();
+            if build_count == 0 {
+                return None;
+            }
+            let other_cpu: f64 = wave.tasks.iter().filter(|task| {
+                matches!(task.tier, WorkloadTier::LightIo | WorkloadTier::MediumDev)
+            }).map(|task| task.cpu_cost).sum();
+            let jobs = ((cpu_cap - other_cpu + FLOAT_EPS) / build_count as f64).floor() as usize;
+            Some(jobs.clamp(1, solo_jobs))
+        }).min();
+        if let Some(jobs) = build_jobs {
+            recommended_env.cargo_build_jobs = jobs.to_string();
+            recommended_env.rayon_num_threads = jobs.to_string();
+        }
+    }
+
     Ok(ResourceWavePlan {
         pressure: admission.pressure,
         usable_cpus: admission.usable_cpus,
         usable_ram_mb: admission.usable_ram_mb,
         recommended_slots: admission.recommended_slots,
-        recommended_env: admission.recommended_env,
+        recommended_env,
         cpm_makespan_secs: cpm.makespan,
         estimated_wave_makespan_secs,
         waves,
@@ -1075,12 +1098,12 @@ mod tests {
         let low = HostResources::from_raw(8, 4, 16_384, 12_288, Some(0.4));
         let d_low = compute_concurrency_slots(&low, &policy);
         assert_eq!(d_low.pressure, PressureLevel::Low);
-        assert_eq!(d_low.recommended_slots.heavy_build, 1);
+        assert_eq!(d_low.recommended_slots.heavy_build, 2);
         assert_eq!(d_low.recommended_slots.heavy_lto_release, 1);
         assert_eq!(d_low.recommended_slots.medium_dev, 3);
         assert_eq!(d_low.recommended_slots.light_io, 8);
-        assert_eq!(d_low.recommended_env.cargo_build_jobs, "2");
-        assert_eq!(d_low.recommended_env.rayon_num_threads, "2");
+        assert_eq!(d_low.recommended_env.cargo_build_jobs, "1");
+        assert_eq!(d_low.recommended_env.rayon_num_threads, "1");
         assert_eq!(d_low.recommended_env.node_options, "--max-old-space-size=1536");
 
         // Normal pressure: 4c/8t 16GB with 5.5GB free (~66% used)
@@ -1114,8 +1137,7 @@ mod tests {
     }
 
     #[test]
-    fn oom_prevention_serializes_heavy_builds_on_4c8t_16gb_and_pairs_light_io() {
-        let host = HostResources::from_raw(8, 4, 16_384, 12_288, None);
+    fn heavy_builds_share_a_wave_only_when_cpu_and_ram_allow_it() {
         let policy = GovernorPolicy::default();
         let tasks = vec![
             ScheduledTaskSpec {
@@ -1144,9 +1166,33 @@ mod tests {
             },
         ];
 
-        let plan = plan_dispatch_waves(&host, &policy, &tasks).unwrap();
+        // Reproduce the workstation benchmark with two independent heavy checks.
+        let ample = HostResources::from_raw(8, 4, 32_563, 15_000, None);
+        let parallel = plan_dispatch_waves(&ample, &policy, &tasks[..2]).unwrap();
+        assert_eq!(parallel.recommended_slots.heavy_build, 2);
+        assert_eq!(parallel.recommended_env.cargo_build_jobs, "1");
+        assert_eq!(parallel.waves.len(), 1);
+        assert_eq!(parallel.waves[0].tasks.len(), 2);
+        assert!(parallel.waves[0].total_cpu_cost <= parallel.usable_cpus);
+        assert_eq!(parallel.waves[0].total_ram_mb, 6_144);
+        assert!(parallel.waves[0].total_ram_mb <= parallel.usable_ram_mb);
+        assert!(parallel.warnings.is_empty());
+
+        let solo = plan_dispatch_waves(&ample, &policy, &tasks[..1]).unwrap();
+        assert_eq!(solo.recommended_slots.heavy_build, 2);
+        assert_eq!(solo.recommended_env.cargo_build_jobs, "2");
+        assert_eq!(solo.recommended_env.rayon_num_threads, "2");
+
+        let memory_constrained = HostResources::from_raw(8, 4, 32_563, 11_000, None);
+        let plan = plan_dispatch_waves(&memory_constrained, &policy, &tasks).unwrap();
         assert_eq!(plan.recommended_slots.heavy_build, 1);
-        assert_eq!(plan.waves.len(), 2, "heavy builds must be serialized across 2 waves");
+        assert_eq!(plan.waves.len(), 2);
+
+        let cpu_constrained = HostResources::from_raw(8, 4, 32_563, 15_000, Some(1.0));
+        let cpu_limited = plan_dispatch_waves(&cpu_constrained, &policy, &tasks[..2]).unwrap();
+        assert_eq!(cpu_limited.recommended_slots.heavy_build, 1);
+        assert_eq!(cpu_limited.waves.len(), 2);
+        assert!(cpu_limited.warnings.is_empty());
 
         for wave in &plan.waves {
             let heavy_count = wave

@@ -2267,15 +2267,15 @@ pub fn update_task(db: &SwarmDb, req: &UpdateTaskRequest) -> Result<MutationOutc
         let swarm = fetch_swarm_conn(tx, &req.swarm_id)?;
         ensure_writable_swarm(&swarm)?;
         let mut task = fetch_task_conn(tx, &req.swarm_id, &req.task_id)?;
-        if let Some(expected) = req.expected_status {
-            if task.status != expected {
-                return Err(CoreError::Conflict(format!(
-                    "Task '{}' has status {}, expected {}",
-                    task.task_id,
-                    task.status.as_str(),
-                    expected.as_str(),
-                )));
-            }
+        if let Some(expected) = req.expected_status
+            && task.status != expected
+        {
+            return Err(CoreError::Conflict(format!(
+                "Task '{}' has status {}, expected {}",
+                task.task_id,
+                task.status.as_str(),
+                expected.as_str(),
+            )));
         }
         if req.status == Some(TaskStatus::InProgress) && task.status != TaskStatus::InProgress {
             let waiting: bool = tx.query_row(

@@ -288,22 +288,25 @@ Scrolling down the **Factory** tab reveals:
 | `content_automation` | `topic_research` -> `outline_brief` -> `draft_copy` -> `fact_check_critic` -> `media_visual` -> `human_approval_gate` -> `schedule_publish` | **Yes** (`human_approval_gate`) |
 | `math_research` | `problem_formalize` -> `parallel_solvers` -> `counterexample_hunt` -> `formal_proof` -> `independent_verify` -> `final_writeup` | Optional |
 
-### 5.2 46 Built-in Specialist Profiles
+### 5.2 80 Built-in Specialist Profiles
 
 Seeded idempotently on daemon startup:
 
-- **Planning** includes `profile-product-owner`, `profile-business-analyst`, and `profile-brainstormer`.
-- **Engineering & Delivery:** `profile-architect`, `profile-backend-general`, `profile-backend-rust`, `profile-frontend-ui`, `profile-db-perf`, `profile-sec-auditor`, `profile-qa-e2e`, `profile-devops-ci`
-- **Review, Proof & Efficiency:** `profile-critic`, `profile-judge`, `profile-optimizer`, `profile-prover` (GitHub Next `pdd-kit` Trust Trail: Proven / Tested / Trusted Assumptions)
-- **Non-Coding Domains:** `profile-quant-analyst`, `profile-risk-officer`, `profile-content-strategist`, `profile-fact-checker`, `profile-math-researcher`
-
-The list above covers 20 profiles (use `profile-backend-general` for C#/.NET, Go, Python, Node, Java, or polyglot backends, and `profile-backend-rust` specifically for Rust workspaces). Three more delivery profiles are Skill Architect (`profile-skill-architect`), Skill Evaluator (`profile-skill-evaluator`), and Test Architect (`profile-test-architect`). The other 23 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`.
+- **Planning (3):** `profile-product-owner`, `profile-business-analyst`, `profile-brainstormer`.
+- **Engineering & Delivery (9):** `profile-architect`, `profile-backend-general`, `profile-backend-rust`, `profile-dotnet-csharp`, `profile-frontend-ui`, `profile-db-perf`, `profile-sec-auditor`, `profile-qa-e2e`, `profile-devops-ci`.
+- **Cloud, IaC, Platform & Observability (8):** `profile-cloud-aws`, `profile-cloud-azure`, `profile-cloud-gcp`, `profile-edge-cloudflare`, `profile-iac-terraform`, `profile-k8s-platform`, `profile-observability-grafana`, `profile-network-finops`.
+- **Security Deep-Dive & Web3 (3):** `profile-cloud-sec-iam`, `profile-dfir-secops`, `profile-smart-contract-auditor`.
+- **Technical SEO, Growth & Localization (3):** `profile-technical-seo`, `profile-product-analytics-cro`, `profile-i18n-localization`.
+- **Specialized Engineering (7):** `profile-llm-ai-engineer`, `profile-mobile-engineer`, `profile-desktop-app-engineer`, `profile-perf-load-engineer`, `profile-embedded-iot`, `profile-game-media-engineer`, `profile-payments-commerce`.
+- **Enterprise, Business & Non-IT Industries (12):** `profile-erp-crm-architect`, `profile-accounting-tax`, `profile-hr-talent`, `profile-project-delivery-pm`, `profile-customer-success-cx`, `profile-sales-revops`, `profile-supply-chain-logistics`, `profile-healthcare-clinical`, `profile-industrial-cad-bim`, `profile-education-instructional`, `profile-paid-media-sem`, `profile-pr-brand-comms`.
+- **Review, Proof, Efficiency & Skill Governance (7):** `profile-critic`, `profile-judge`, `profile-optimizer`, `profile-prover`, `profile-skill-architect`, `profile-skill-evaluator`, `profile-test-architect`.
+- **Science, Finance, Law, Content & Operations (28):** `profile-quant-analyst`, `profile-risk-officer`, `profile-content-strategist`, `profile-fact-checker`, `profile-math-researcher`, plus 23 additional specialist profiles (engineering, data, science, economics, finance, law, operations, and `profile-skill-scout`) discoverable with `swarm_skill_search` (up to `limit: 1000`).
 
 ### 5.3 Universal Domain Packs (`domain_packs.rs`) & Risk-Tier 0/1/2
 
 In v2.1, `t3-swarm-core` ships a declarative 5-block **`DomainPack`** schema (`artifacts`, `roles`, `stages`, `verifier_tier`, `mcp_bindings`) with zero-dependency JSON and TOML round-tripping:
 
-- **15 Domain Packs:** Economics, Physics, Biology/Biomedicine, Chemistry, Earth/Climate, Software Engineering, Quant/Finance, Growth/SEO/Content, Math/Science, Data/ML, Legal/Compliance, Security/Red-Team, Product/Design, Operations/Business, and Academic Research.
+- **20 Domain Packs:** Software Engineering, Cloud/Terraform IaC/Kubernetes (`cloud-platform-iac`), Technical SEO & CWV (`technical-seo-web-perf`), LLM/RAG/Agents (`ai-llm-engineering`), Payments/ERP/Accounting (`commerce-enterprise-ops`), Healthcare/Civil/BIM/Regulated (`healthcare-industrial-regulated`), Economics, Physics, Biology/Biomedicine, Chemistry, Earth/Climate, Quant/Finance, Growth/SEO/Content, Math/Science, Data/ML, Legal/Compliance, Security/Red-Team, Product/Design, Operations/Business, and Academic Research.
 - **On-the-Fly Domain & Verifier Synthesizer:** When a task brief does not match any existing pack above threshold, the synthesizer deterministically generates a valid `DomainPack` (roles, stages, verification rubric, and verifier command template).
 - **Universal Risk-Tier Classification:**
   - **Tier 0 (Read-Only / Sandbox):** fully autonomous (research, analysis, simulations, drafts).

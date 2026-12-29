@@ -68,10 +68,16 @@ pub fn harvest_repo(repo_root: &Path, local_skill_roots: &[PathBuf]) -> HarvestR
         ("pyproject.toml", "Python project", "backend"),
         ("go.mod", "Go module", "backend"),
         (".github/workflows/ci.yml", "GitHub Actions CI", "devops"),
+        ("main.tf", "Terraform IaC configuration", "devops"),
+        ("Dockerfile", "Container image build", "devops"),
+        ("docker-compose.yml", "Docker Compose stack", "devops"),
+        ("Chart.yaml", "Helm Kubernetes chart", "devops"),
+        ("main.bicep", "Azure Bicep IaC", "cloud"),
+        ("azure-pipelines.yml", "Azure Pipelines CI/CD", "devops"),
     ] {
         let path = repo_root.join(file);
         if path.exists() {
-            detected.push((file, label, domain));
+            detected.push((file.to_string(), label, domain));
             skills.push(HarvestedSkill {
                 skill_id: format!("harvest-{}-{}", repo_scope, slug(file)),
                 domain: domain.to_string(),
@@ -82,6 +88,43 @@ pub fn harvest_repo(repo_root: &Path, local_skill_roots: &[PathBuf]) -> HarvestR
                     "# {repo_name} — {label}\nDetected manifest/config `{file}`.\nVerify builds and tests cleanly before proposing changes."
                 ),
                 tags: vec![repo_scope.clone(), domain.to_string(), slug(label)],
+                recommended_role: Some("worker".to_string()),
+                recommended_model_tier: Some("balanced".to_string()),
+                installed_path: None,
+            });
+        }
+    }
+
+    if let Ok(entries) = std::fs::read_dir(repo_root) {
+        let mut dotnet_file: Option<String> = None;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".sln") {
+                dotnet_file = Some(name);
+                break;
+            } else if lower.ends_with(".csproj") && dotnet_file.is_none() {
+                dotnet_file = Some(name);
+            }
+        }
+        if let Some(file) = dotnet_file {
+            let label = "C# / .NET project";
+            let domain = "backend";
+            detected.push((file.clone(), label, domain));
+            skills.push(HarvestedSkill {
+                skill_id: format!("harvest-{}-{}", repo_scope, slug(&file)),
+                domain: domain.to_string(),
+                title: format!("{repo_name}: {label}"),
+                source_type: SkillSourceType::Harvested,
+                source_uri: Some(file.clone()),
+                content_md: format!(
+                    "# {repo_name} — {label}\nDetected manifest/config `{file}`.\nVerify builds and tests cleanly before proposing changes."
+                ),
+                tags: vec![repo_scope.clone(), domain.to_string(), "dotnet".to_string(), slug(label)],
                 recommended_role: Some("worker".to_string()),
                 recommended_model_tier: Some("balanced".to_string()),
                 installed_path: None,

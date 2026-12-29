@@ -1,6 +1,6 @@
 ---
 name: t3-swarm
-description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 34 MCP tools, 46 specialist profiles, evidence-backed planning and automatic dispatch, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
+description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 34 MCP tools, 80 specialist profiles, evidence-backed planning and automatic dispatch, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
 ---
 
 # `t3-swarm` v2.0 Agent Protocol (`/swarm` for T3 Code)
@@ -29,7 +29,7 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
   - `swarm_memory_put` - persist cross-swarm knowledge (`semantic`, `episodic`, `lesson`, or `decision`) scoped by `repo_scope` (or `_global_`).
   - `swarm_memory_search` - query SQLite FTS5 (`bm25`) with automatic safe `LIKE` fallback.
 - **Skills & Specialist Profiles Catalog (2):**
-  - `swarm_skill_search` - look up the 46 built-in specialist profiles, local `SKILL.md` entries, and harvested repo skills.
+  - `swarm_skill_search` - look up the 80 built-in specialist profiles, local `SKILL.md` entries, and harvested repo skills (optional `limit`, up to 1000).
   - `swarm_skill_upsert` - insert or update reusable domain skills or post-mortem playbooks.
 - **Quota-Aware Failover (1):** `swarm_quota_route` - report provider/model quota status (`available`, `exhausted`, `degraded`), inspect quotas, or resolve the next healthy route (or emit a `schedule_task_payload` when all candidates are exhausted).
 - **Domain Packs (1):** `swarm_domain_pack` - list built-in packs, fetch one by `pack_id`, or select the best pack for a `task` (synthesizing one for unseen domains), with roles, stages, risk tier and verification rubric.
@@ -94,9 +94,9 @@ declare function swarm_apply_plan(input: {
 
 ---
 
-## 3. Built-in Specialist Profiles (46)
+## 3. Built-in Specialist Profiles (80)
 
-All 46 profiles are seeded idempotently into `skills_catalog` on daemon startup. Query full instructions with `swarm_skill_search` and bind `profile_id` when calling `swarm_add_member`.
+All 80 profiles are seeded idempotently into `skills_catalog` on daemon startup. Query full instructions with `swarm_skill_search` and bind `profile_id` when calling `swarm_add_member`.
 
 | `skill_id` | Domain | Title | Role | Tier | Focus |
 | --- | --- | --- | --- | --- | --- |
@@ -124,9 +124,17 @@ All 46 profiles are seeded idempotently into `skills_catalog` on daemon startup.
 | `profile-skill-evaluator` | Skills | Skill Evaluator | `verifier` | `balanced` | Independent fixture evaluation and publication verdict |
 | `profile-test-architect` | QA | Test Architect | `verifier` | `balanced` | Risk-based coverage and verification briefs |
 
-The table lists 23 commonly used profiles. Use `profile-backend-general` for C#/.NET, Go, Python, Node, Java, or polyglot backends; use `profile-backend-rust` specifically for Rust workspaces. The other 23 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`; `swarm_domain_pack` picks or synthesizes a domain pack for a task.
+The table lists 23 commonly used core profiles. Use `profile-backend-general` for polyglot backends, `profile-dotnet-csharp` for C#/.NET, and `profile-backend-rust` specifically for Rust workspaces. The other 57 profiles cover:
+- **Cloud, IaC, Platform & Observability (8):** `profile-cloud-aws`, `profile-cloud-azure`, `profile-cloud-gcp`, `profile-edge-cloudflare`, `profile-iac-terraform`, `profile-k8s-platform`, `profile-observability-grafana`, `profile-network-finops`
+- **Security & Web3 (3):** `profile-cloud-sec-iam`, `profile-dfir-secops`, `profile-smart-contract-auditor`
+- **Technical SEO, Growth & i18n (3):** `profile-technical-seo`, `profile-product-analytics-cro`, `profile-i18n-localization`
+- **Specialized Engineering (8):** `profile-llm-ai-engineer`, `profile-mobile-engineer`, `profile-desktop-app-engineer`, `profile-perf-load-engineer`, `profile-dotnet-csharp`, `profile-embedded-iot`, `profile-game-media-engineer`, `profile-payments-commerce`
+- **Enterprise, Business & Non-IT Industries (12):** `profile-erp-crm-architect`, `profile-accounting-tax`, `profile-hr-talent`, `profile-project-delivery-pm`, `profile-customer-success-cx`, `profile-sales-revops`, `profile-supply-chain-logistics`, `profile-healthcare-clinical`, `profile-industrial-cad-bim`, `profile-education-instructional`, `profile-paid-media-sem`, `profile-pr-brand-comms`
+- **Core Science, Data, Legal & Ops (23):** engineering, data, science, economics, finance, law, operations, and `profile-skill-scout`.
 
-Add project-specific skills via `swarm_skill_upsert` or CLI commands `t3-swarm harvest-skills [path]` and `t3-swarm skill-import <path>`.
+Query any profile via `swarm_skill_search`; `swarm_domain_pack` selects from 20 built-in domain packs (or synthesizes one for unseen domains).
+
+Add project-specific or audited multi-profession GitHub skills via `swarm_skill_upsert`, `python scripts/import_external_skills.py`, `t3-swarm harvest-skills [path]`, or `t3-swarm skill-import <path>`.
 
 ---
 

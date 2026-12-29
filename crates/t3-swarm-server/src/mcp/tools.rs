@@ -446,6 +446,7 @@ pub struct SwarmMemorySearchParams {
 pub struct SwarmSkillSearchParams {
     pub query: Option<String>,
     pub domain: Option<String>,
+    pub limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1327,10 +1328,15 @@ impl SwarmMcpServer {
     #[tool(name = "swarm_skill_search", description = "Search built-in specialist profiles and cataloged skills by query or domain.")]
     async fn swarm_skill_search(&self, Parameters(p): Parameters<SwarmSkillSearchParams>) -> Result<CallToolResult, McpError> {
         match v2_repo::skill_search(&self.state.db, p.query.as_deref(), p.domain.as_deref()) {
-            Ok(skills) => ok_result(
-                format!("Found {} skill/profile entr{}.", skills.len(), if skills.len() == 1 { "y" } else { "ies" }),
-                json!({ "skills": skills }),
-            ),
+            Ok(mut skills) => {
+                if let Some(lim) = p.limit {
+                    skills.truncate(lim.clamp(1, 1000));
+                }
+                ok_result(
+                    format!("Found {} skill/profile entr{}.", skills.len(), if skills.len() == 1 { "y" } else { "ies" }),
+                    json!({ "skills": skills }),
+                )
+            }
             Err(e) => err_result(e),
         }
     }

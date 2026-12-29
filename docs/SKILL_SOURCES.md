@@ -235,3 +235,24 @@ The phrases matched in `claude-for-legal` (`skills-qa`), K-Dense (`markitdown` s
 - **Chemistry:** usable tool how-tos, no broad collection focused on chemistry that is widely adopted.
 - **SRE:** several small, sound collections; none widely adopted.
 - **Research synthesis:** no mature dedicated source.
+
+## Bulk multi-profession importer (`scripts/import_external_skills.py`)
+
+Added 2026-12-30 alongside expanding built-in profiles from 46 to **80** and built-in domain packs from 15 to **20** (adding Cloud/AWS/Azure/GCP/Cloudflare, Terraform/IaC, Kubernetes, Grafana/Observability, Cloud IAM/DFIR/Web3, Technical SEO, LLM/RAG, Mobile/Desktop/.NET/Embedded/Game/Payments, and Enterprise/Business/Regulated professions).
+
+`scripts/import_external_skills.py` streams pinned tarballs **purely in memory** (never extracts executables or runs external scripts), rejects hidden/bidi Unicode, non-English bodies (>10 CJK chars), prompt-injection/bypass/destructive commands, shallow stubs (<400 chars), and files referencing missing sibling `scripts/` or `references/` assets, appends human-gate notes for regulated/live domains, and upserts clean standalone entries via `/mcp` `swarm_skill_upsert`:
+
+| Repo | Pinned SHA | Licence (file checked) | Scope imported |
+| --- | --- | --- | --- |
+| [msitarzewski/agency-agents](https://github.com/msitarzewski/agency-agents) | `fd23acfd643df79c208da537d94a2ba7afc1fe6a` | MIT | 18 specialist divisions (`academic`, `design`, `engineering`, `finance`, `game-development`, `gis`, `healthcare`, `marketing`, `paid-media`, `product`, `project-management`, `research`, `sales`, `security`, `spatial-computing`, `specialized`, `support`, `testing`); excludes `strategy/`, `examples/`, `integrations/`, `scripts/`. |
+| [wshobson/agents](https://github.com/wshobson/agents) | `6bd882757248cbe78282d8625b61fec169bf3045` | MIT | 22 gap plugins (`cloud-infrastructure`, `kubernetes-operations`, `observability-monitoring`, `seo-technical-optimization`, `seo-analysis-monitoring`, `cicd-automation`, `deployment-strategies`, `backend-api-security`, `llm-application-dev`, `llm-finetuning`, `machine-learning-ops`, `payment-processing`, `application-performance`, `performance-testing-review`, `dotnet-contribution`, `frontend-mobile-development`, `multi-platform-apps`, `arm-cortex-microcontrollers`, `blockchain-web3`, `hr-legal-compliance`, `customer-sales-automation`, `business-analytics`). |
+| [MicrosoftDocs/Agent-Skills](https://github.com/MicrosoftDocs/Agent-Skills) | `245898aba94172cac5b2853283b207299ad8dd01` | CC-BY-4.0 | Official Azure service/architecture/Bicep/Pipelines `skills/*/SKILL.md` entries. |
+
+Also noted for future manual review (not bulk-imported yet due to mixed scripts/plugin layouts): [alirezarezvani/claude-skills](https://github.com/alirezarezvani/claude-skills) (`40b19f35dbeb989f87fae219f700cbc7af635a61`, MIT).
+
+Usage:
+
+```sh
+python scripts/import_external_skills.py --dry-run   # audit only
+python scripts/import_external_skills.py             # upsert into running daemon
+```

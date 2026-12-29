@@ -544,7 +544,7 @@ pub async fn list_skills(
     match v2_repo::skill_search(&state.db, q.q.as_deref(), q.domain.as_deref()) {
         Ok(mut skills) => {
             if let Some(lim) = q.limit {
-                skills.truncate(lim.clamp(1, 100));
+                skills.truncate(lim.clamp(1, 1000));
             }
             (
                 StatusCode::OK,

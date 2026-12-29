@@ -1598,7 +1598,219 @@ pub fn builtin_domain_packs() -> Vec<DomainPack> {
         },
     ];
     packs.extend(science_domain_packs());
+    packs.extend(extended_specialist_domain_packs());
     packs
+}
+
+fn extended_specialist_domain_packs() -> Vec<DomainPack> {
+    vec![
+        DomainPack {
+            pack_id: "cloud-platform-iac".to_string(),
+            name: "Cloud, Terraform IaC & Kubernetes Platform Pack".to_string(),
+            domain: "cloud_platform_iac".to_string(),
+            version: "1.0.0".to_string(),
+            description: "Multi-cloud architecture (AWS, Azure, GCP, Cloudflare), Terraform/OpenTofu IaC, Kubernetes/Helm platform delivery, Grafana/Prometheus observability, and IAM security gates.".to_string(),
+            keywords: svec(&[
+                "aws", "azure", "gcp", "cloudflare", "terraform", "opentofu", "bicep",
+                "pulumi", "iac", "kubernetes", "k8s", "eks", "aks", "gke", "helm",
+                "gitops", "grafana", "prometheus", "opentelemetry", "loki", "promql",
+                "observability", "vpc", "iam", "finops", "cdn", "waf",
+            ]),
+            synthesized: false,
+            default_risk_tier: RiskTier::Tier2,
+            verifier_tier: VerifierTier::EmpiricalTool,
+            rubric: svec(&[
+                "Architecture enforces least-privilege IAM, short-lived OIDC/workload identity, encryption, and audit logging.",
+                "Terraform/Bicep/Helm plans pass validation and static policy scans with zero unintended destroys.",
+                "Observability covers RED/USE signals, bounded label cardinality, and SLO burn-rate alerts.",
+                "Live cloud applies, DNS/WAF edits, or cluster syncs require explicit human approval.",
+            ]),
+            artifacts: vec![
+                art("infra_spec", "spec", "Cloud topology, IAM boundaries, and cost/RPO estimates", true),
+                art("iac_plan", "diff", "Validated Terraform/Bicep/Helm plan diff and policy scan", true),
+                art("observability_pack", "test_report", "Grafana dashboard JSON, PromQL rules, and alert test log", true),
+                art("change_ticket", "spec", "Production rollout and rollback checklist for approval", true),
+            ],
+            roles: vec![
+                role("cloud_arch", "profile-cloud-aws", "worker", "Designs cloud topology, networking, and resilience", true),
+                role("iac_eng", "profile-iac-terraform", "worker", "Authors composable IaC modules and verifies plans", true),
+                role("k8s_eng", "profile-k8s-platform", "worker", "Hardens containers, Helm charts, and cluster policies", false),
+                role("obs_eng", "profile-observability-grafana", "worker", "Builds Grafana dashboards, OTel traces, and SLO alerts", false),
+                role("cloud_sec", "profile-cloud-sec-iam", "verifier", "Audits IAM policies, zero-trust boundaries, and SBOMs", true),
+            ],
+            stages: vec![
+                stage("topology_spec", "Cloud & Observability Architecture", RiskTier::Tier0, false, false, false, VerifierTier::EmpiricalTool, &["infra_spec"], None),
+                stage("iac_and_manifests", "IaC, Helm & Policy Scan", RiskTier::Tier1, false, true, false, VerifierTier::EmpiricalTool, &["iac_plan"], Some("terraform validate")),
+                stage("observability_verify", "Telemetry & Alert Verification", RiskTier::Tier1, false, true, false, VerifierTier::EmpiricalTool, &["observability_pack"], None),
+                stage("human_approval_gate", "Live Cloud Apply & Rollout Gate", RiskTier::Tier2, true, true, true, VerifierTier::EmpiricalTool, &["change_ticket"], None),
+            ],
+            mcp_bindings: vec![],
+        },
+        DomainPack {
+            pack_id: "technical-seo-web-perf".to_string(),
+            name: "Technical SEO & Core Web Vitals Pack".to_string(),
+            domain: "technical_seo_perf".to_string(),
+            version: "1.0.0".to_string(),
+            description: "Crawlability, indexing diagnostics, JSON-LD structured data, canonical/hreflang hygiene, Core Web Vitals tuning, and load/performance regression gates.".to_string(),
+            keywords: svec(&[
+                "technical seo", "core web vitals", "cwv", "lcp", "inp", "cls",
+                "json-ld", "structured data", "schema markup", "canonical", "hreflang",
+                "sitemap", "robots.txt", "crawl budget", "indexing", "lighthouse", "redirect",
+            ]),
+            synthesized: false,
+            default_risk_tier: RiskTier::Tier2,
+            verifier_tier: VerifierTier::EmpiricalTool,
+            rubric: svec(&[
+                "Crawl, status-code, canonical, hreflang, and sitemap findings cite primary rendered HTML or GSC data.",
+                "Structured data matches visible page facts and passes schema validation cleanly.",
+                "Core Web Vitals and load checks compare reproducible before/after baselines.",
+                "Bulk redirects, robots.txt blocks, or noindex rollouts require human approval.",
+            ]),
+            artifacts: vec![
+                art("crawl_audit", "spec", "Indexability, canonical, hreflang, and bot-log findings", true),
+                art("markup_diff", "diff", "Scoped HTML, header, sitemap, or JSON-LD changes", true),
+                art("perf_report", "benchmark", "Lighthouse/CWV and load-test comparison report", true),
+                art("rollout_plan", "spec", "Redirect/indexing rollout and rollback checklist", true),
+            ],
+            roles: vec![
+                role("tech_seo", "profile-technical-seo", "worker", "Audits crawlability, indexing, and structured data", true),
+                role("perf_eng", "profile-perf-load-engineer", "verifier", "Runs CWV and reproducible latency/load baselines", true),
+                role("frontend", "profile-frontend-ui", "worker", "Implements rendering, asset, and layout-stability fixes", false),
+                role("critic", "profile-critic", "verifier", "Challenges accidental de-indexing or redirect loops", true),
+            ],
+            stages: vec![
+                stage("crawl_and_gsc_audit", "Crawl & Indexability Audit", RiskTier::Tier0, false, false, false, VerifierTier::EmpiricalTool, &["crawl_audit"], None),
+                stage("markup_and_perf_fix", "Markup, Headers & Speed Fixes", RiskTier::Tier1, false, true, false, VerifierTier::EmpiricalTool, &["markup_diff"], None),
+                stage("cwv_verification", "CWV & Load Verification", RiskTier::Tier1, false, true, false, VerifierTier::EmpiricalTool, &["perf_report"], None),
+                stage("human_approval_gate", "Indexing & Redirect Release Gate", RiskTier::Tier2, true, true, true, VerifierTier::EmpiricalTool, &["rollout_plan"], None),
+            ],
+            mcp_bindings: vec![
+                binding("tseo-gsc", "gsc_search_analytics", "crawl_and_gsc_audit", "Inspect indexed queries, impressions, and CTR trends", true),
+                binding("tseo-inspect", "gsc_batch_url_inspect", "crawl_and_gsc_audit", "Verify canonical selection and indexing status per URL", true),
+            ],
+        },
+        DomainPack {
+            pack_id: "ai-llm-engineering".to_string(),
+            name: "LLM, RAG & Agent Systems Pack".to_string(),
+            domain: "ai_llm_engineering".to_string(),
+            version: "1.0.0".to_string(),
+            description: "RAG retrieval pipelines, vector embeddings, tool-calling agents, prompt-injection guardrails, and reproducible offline eval gates.".to_string(),
+            keywords: svec(&[
+                "llm", "rag", "vector", "embedding", "embeddings", "prompt",
+                "guardrails", "hallucination", "eval", "evals", "agentic",
+                "retrieval", "reranker", "tool-calling", "context window",
+            ]),
+            synthesized: false,
+            default_risk_tier: RiskTier::Tier2,
+            verifier_tier: VerifierTier::EmpiricalTool,
+            rubric: svec(&[
+                "Prompt, chunking, retrieval, and tool contracts define latency, token, and cost budgets.",
+                "Held-out evaluation suites measure accuracy, groundedness, and regression deltas against a baseline.",
+                "Adversarial security checks cover prompt injection, secret/PII leakage, and tool-scope escapes.",
+                "Production rollout of autonomous external actions requires human approval.",
+            ]),
+            artifacts: vec![
+                art("ai_design", "spec", "RAG/agent architecture, budgets, and threat model", true),
+                art("pipeline_diff", "diff", "Prompt, retrieval, guardrail, or orchestration changes", true),
+                art("eval_report", "benchmark", "Held-out eval scores, cost, latency, and injection tests", true),
+                art("launch_brief", "spec", "Safety posture and rollout checklist for sign-off", true),
+            ],
+            roles: vec![
+                role("ai_eng", "profile-llm-ai-engineer", "worker", "Designs RAG, embeddings, prompts, and eval harnesses", true),
+                role("sec_auditor", "profile-sec-auditor", "verifier", "Audits prompt injection, data egress, and tool permissions", true),
+                role("qa", "profile-qa-e2e", "verifier", "Re-runs held-out eval fixtures and failure fallbacks", true),
+                role("critic", "profile-critic", "verifier", "Tests hallucination and adversarial edge cases", true),
+            ],
+            stages: vec![
+                stage("eval_and_design", "Architecture & Eval Rubric", RiskTier::Tier0, false, false, false, VerifierTier::EmpiricalTool, &["ai_design"], None),
+                stage("pipeline_impl", "RAG, Prompts & Guardrails", RiskTier::Tier1, false, true, false, VerifierTier::EmpiricalTool, &["pipeline_diff"], None),
+                stage("eval_and_safety", "Eval & Security Verification", RiskTier::Tier1, false, true, false, VerifierTier::EmpiricalTool, &["eval_report"], None),
+                stage("human_approval_gate", "Production AI Rollout Gate", RiskTier::Tier2, true, true, true, VerifierTier::EmpiricalTool, &["launch_brief"], None),
+            ],
+            mcp_bindings: vec![],
+        },
+        DomainPack {
+            pack_id: "commerce-enterprise-ops".to_string(),
+            name: "Payments, ERP/CRM & Corporate Finance Pack".to_string(),
+            domain: "commerce_enterprise_ops".to_string(),
+            version: "1.0.0".to_string(),
+            description: "Payment webhooks, double-entry ledgers, PCI-safe checkout, ERP/CRM integrations (SAP/Odoo/Salesforce), and accounting/tax reconciliation.".to_string(),
+            keywords: svec(&[
+                "stripe", "payment", "payments", "billing", "webhook", "webhooks",
+                "double-entry", "ledger", "pci", "ecommerce", "checkout",
+                "erp", "crm", "sap", "odoo", "salesforce", "accounting",
+                "ifrs", "gaap", "vas", "tax", "reconciliation", "journal entry",
+            ]),
+            synthesized: false,
+            default_risk_tier: RiskTier::Tier2,
+            verifier_tier: VerifierTier::EmpiricalTool,
+            rubric: svec(&[
+                "Money arithmetic uses integer minor units with balanced double-entry ledger invariants.",
+                "Webhooks and ERP/CRM sync jobs are idempotent, signature-verified, and dead-letter recoverable.",
+                "Accounting/tax reconciliations cite the reporting framework, period, currency, and primary sources.",
+                "Live charges, payouts, ERP migrations, or tax filings strictly require human approval.",
+            ]),
+            artifacts: vec![
+                art("domain_contract", "spec", "Ledger invariants, ERP mapping, and tax/framework scope", true),
+                art("integration_diff", "diff", "Sandbox payment/ERP code or reconciliation scripts", true),
+                art("recon_report", "test_report", "Webhook replay, balance-sheet, and rounding test logs", true),
+                art("approval_memo", "spec", "Live cutover or filing package awaiting human sign-off", true),
+            ],
+            roles: vec![
+                role("payments_eng", "profile-payments-commerce", "worker", "Implements idempotent billing, checkout, and ledger logic", true),
+                role("erp_arch", "profile-erp-crm-architect", "worker", "Maps canonical ERP/CRM data flows and migrations", false),
+                role("accounting", "profile-accounting-tax", "worker", "Reconciles IFRS/GAAP/VAS entries and tax schedules", false),
+                role("sec_auditor", "profile-sec-auditor", "verifier", "Checks PCI boundaries, webhook signatures, and secrets", true),
+            ],
+            stages: vec![
+                stage("contract_and_mapping", "Financial & Integration Spec", RiskTier::Tier0, false, false, false, VerifierTier::EmpiricalTool, &["domain_contract"], None),
+                stage("sandbox_build", "Sandbox Build & Reconciliation", RiskTier::Tier1, false, true, false, VerifierTier::EmpiricalTool, &["integration_diff"], None),
+                stage("audit_and_replay", "Idempotency & Security Check", RiskTier::Tier1, false, true, false, VerifierTier::EmpiricalTool, &["recon_report"], None),
+                stage("human_approval_gate", "Live Payment, Cutover & Filing Gate", RiskTier::Tier2, true, true, true, VerifierTier::EmpiricalTool, &["approval_memo"], None),
+            ],
+            mcp_bindings: vec![],
+        },
+        DomainPack {
+            pack_id: "healthcare-industrial-regulated".to_string(),
+            name: "Healthcare, Civil/BIM & Regulated Professions Pack".to_string(),
+            domain: "healthcare_industrial".to_string(),
+            version: "1.0.0".to_string(),
+            description: "Healthcare informatics (HL7/FHIR/HIPAA), clinical evidence synthesis, civil/mechanical/electrical/BIM/GIS engineering drafts, and regulatory compliance gates.".to_string(),
+            keywords: svec(&[
+                "healthcare", "hl7", "fhir", "hipaa", "clinical", "medical",
+                "phi", "icd", "snomed", "loinc", "bim", "gis", "cad",
+                "civil", "structural", "mechanical", "electrical", "revit",
+            ]),
+            synthesized: false,
+            default_risk_tier: RiskTier::Tier2,
+            verifier_tier: VerifierTier::ProbabilisticAdversarial,
+            rubric: svec(&[
+                "Data schemas, codes, units, tolerances, and applicable standards are cited explicitly.",
+                "PHI/sensitive records enforce de-identification, minimum-necessary access, and encryption.",
+                "Every clinical or engineering claim maps to verifiable primary standards or peer-reviewed evidence.",
+                "No diagnosis, prescription, or stamped engineering approval occurs without licensed human sign-off.",
+            ]),
+            artifacts: vec![
+                art("regulated_scope", "spec", "Applicable standards, jurisdiction, units, and safety scope", true),
+                art("technical_draft", "spec", "Interoperability mapping, clinical synthesis, or engineering draft", true),
+                art("compliance_audit", "test_report", "Citation, unit, privacy, and regulatory gap report", true),
+                art("human_signoff_pack", "spec", "Summary of limitations for licensed professional approval", true),
+            ],
+            roles: vec![
+                role("health_analyst", "profile-healthcare-clinical", "worker", "Analyzes HL7/FHIR, privacy, and clinical evidence", true),
+                role("industrial_eng", "profile-industrial-cad-bim", "worker", "Drafts civil/MEP/BIM/GIS specs with unit checks", false),
+                role("compliance", "profile-compliance-auditor", "verifier", "Checks regulatory controls and evidence gaps", true),
+                role("fact_checker", "profile-fact-checker", "verifier", "Independently verifies standards and citations", true),
+            ],
+            stages: vec![
+                stage("standards_scoping", "Standards & Jurisdiction Scoping", RiskTier::Tier0, false, false, false, VerifierTier::ProbabilisticAdversarial, &["regulated_scope"], None),
+                stage("draft_and_validate", "Technical Draft & Checks", RiskTier::Tier1, false, true, false, VerifierTier::ProbabilisticAdversarial, &["technical_draft"], None),
+                stage("compliance_verify", "Independent Compliance & Fact Check", RiskTier::Tier1, false, true, false, VerifierTier::ProbabilisticAdversarial, &["compliance_audit"], None),
+                stage("human_approval_gate", "Licensed Professional Sign-Off Gate", RiskTier::Tier2, true, true, true, VerifierTier::ProbabilisticAdversarial, &["human_signoff_pack"], None),
+            ],
+            mcp_bindings: vec![],
+        },
+    ]
 }
 
 /// Research packs that share one stage shape: scope, analyse, verify, human release gate.
@@ -2308,7 +2520,7 @@ mod tests {
     #[test]
     fn all_builtin_packs_validate_and_round_trip() {
         let packs = builtin_domain_packs();
-        assert_eq!(packs.len(), 15);
+        assert_eq!(packs.len(), 20);
 
         let expected_ids = [
             "software-engineering",
@@ -2326,6 +2538,11 @@ mod tests {
             "biology-biomedicine",
             "chemistry",
             "earth-climate",
+            "cloud-platform-iac",
+            "technical-seo-web-perf",
+            "ai-llm-engineering",
+            "commerce-enterprise-ops",
+            "healthcare-industrial-regulated",
         ];
 
         let mut seen = HashSet::new();
@@ -2536,6 +2753,25 @@ verifier_cmd_template = "lake build \"Main\""
             ("climate emissions warming projection", "earth-climate", "profile-earth-climate-scientist"),
             ("GDPR contract", "legal-compliance", "profile-compliance-auditor"),
             ("Lean 4 theorem", "math-science", "profile-math-researcher"),
+        ] {
+            let selection = select_or_synthesize_pack(brief, &[], 0.35).expect("select");
+            assert!(selection.matched_builtin, "'{brief}' did not match a builtin");
+            assert_eq!(selection.pack.pack_id, pack_id, "brief '{brief}'");
+            assert!(
+                selection.pack.roles.iter().any(|r| r.profile_id == profile),
+                "pack {pack_id} lacks role with {profile}"
+            );
+        }
+    }
+
+    #[test]
+    fn extended_specialist_briefs_select_their_pack() {
+        for (brief, pack_id, profile) in [
+            ("Terraform AWS EKS Grafana Prometheus", "cloud-platform-iac", "profile-iac-terraform"),
+            ("Core Web Vitals JSON-LD canonical hreflang crawl budget", "technical-seo-web-perf", "profile-technical-seo"),
+            ("RAG vector embeddings prompt guardrails eval", "ai-llm-engineering", "profile-llm-ai-engineer"),
+            ("Stripe webhook double-entry ledger SAP ERP", "commerce-enterprise-ops", "profile-payments-commerce"),
+            ("HL7 FHIR clinical interoperability BIM civil structural", "healthcare-industrial-regulated", "profile-healthcare-clinical"),
         ] {
             let selection = select_or_synthesize_pack(brief, &[], 0.35).expect("select");
             assert!(selection.matched_builtin, "'{brief}' did not match a builtin");

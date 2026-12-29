@@ -1386,7 +1386,7 @@ pub fn skill_search(
              WHERE (?1 IS NULL OR domain = ?1)
                AND (?2 IS NULL OR skill_id LIKE ?2 OR title LIKE ?2 OR content_md LIKE ?2 OR tags_json LIKE ?2)
              ORDER BY source_type ASC, domain ASC, skill_id ASC
-             LIMIT 100",
+             LIMIT 1000",
         )?;
         let rows = stmt.query_map(params![dom, like_q], map_skill)?;
         let mut out = Vec::new();

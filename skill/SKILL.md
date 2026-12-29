@@ -1,6 +1,6 @@
 ---
 name: t3-swarm
-description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 32 MCP tools, 19 specialist profiles, evidence-backed planning and automatic dispatch, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
+description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 32 MCP tools, 43 specialist profiles, evidence-backed planning and automatic dispatch, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
 ---
 
 # `t3-swarm` v2.0 Agent Protocol (`/swarm` for T3 Code)
@@ -29,7 +29,7 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
   - `swarm_memory_put` - persist cross-swarm knowledge (`semantic`, `episodic`, `lesson`, or `decision`) scoped by `repo_scope` (or `_global_`).
   - `swarm_memory_search` - query SQLite FTS5 (`bm25`) with automatic safe `LIKE` fallback.
 - **Skills & Specialist Profiles Catalog (2):**
-  - `swarm_skill_search` - look up the 19 built-in specialist profiles, local `SKILL.md` entries, and harvested repo skills.
+  - `swarm_skill_search` - look up the 43 built-in specialist profiles, local `SKILL.md` entries, and harvested repo skills.
   - `swarm_skill_upsert` - insert or update reusable domain skills or post-mortem playbooks.
 - **Quota-Aware Failover (1):** `swarm_quota_route` - report provider/model quota status (`available`, `exhausted`, `degraded`), inspect quotas, or resolve the next healthy route (or emit a `schedule_task_payload` when all candidates are exhausted).
 - **Domain Packs (1):** `swarm_domain_pack` - list built-in packs, fetch one by `pack_id`, or select the best pack for a `task` (synthesizing one for unseen domains), with roles, stages, risk tier and verification rubric.
@@ -89,9 +89,9 @@ declare function swarm_apply_plan(input: {
 
 ---
 
-## 3. Built-in Specialist Profiles (19)
+## 3. Built-in Specialist Profiles (43)
 
-All 19 profiles are seeded idempotently into `skills_catalog` on daemon startup. Query full instructions with `swarm_skill_search` and bind `profile_id` when calling `swarm_add_member`.
+All 43 profiles are seeded idempotently into `skills_catalog` on daemon startup. Query full instructions with `swarm_skill_search` and bind `profile_id` when calling `swarm_add_member`.
 
 | `skill_id` | Domain | Title | Role | Tier | Focus |
 | --- | --- | --- | --- | --- | --- |
@@ -114,6 +114,8 @@ All 19 profiles are seeded idempotently into `skills_catalog` on daemon startup.
 | `profile-product-owner` | `planning` | Product Owner | `worker` | `balanced` | Read-only planning for user outcomes, scope, priorities, and measurable success criteria |
 | `profile-business-analyst` | `planning` | Business Analyst | `worker` | `balanced` | Read-only requirements analysis, current behavior, constraints, and edge cases |
 | `profile-brainstormer` | `planning` | Brainstormer | `worker` | `strong` | Read-only comparison of options, evidence-backed recommendation, and draft DAG |
+
+The table lists the core 19. The other 24 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`; `swarm_domain_pack` picks or synthesizes a domain pack for a task.
 
 Add project-specific skills via `swarm_skill_upsert` or CLI commands `t3-swarm harvest-skills [path]` and `t3-swarm skill-import <path>`.
 

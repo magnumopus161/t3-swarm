@@ -35,6 +35,9 @@ pub struct HarvestReport {
     pub memories: Vec<HarvestedMemory>,
 }
 
+/// Upper bound per imported `SKILL.md`, so one oversized file cannot bloat the catalog.
+const MAX_SKILL_CHARS: usize = 64_000;
+
 fn slug(raw: &str) -> String {
     let mut out = String::new();
     for ch in raw.chars() {
@@ -136,7 +139,7 @@ pub fn harvest_repo(repo_root: &Path, local_skill_roots: &[PathBuf]) -> HarvestR
                 continue;
             };
             let name = entry.file_name().to_string_lossy().to_string();
-            let snippet: String = content.chars().take(4000).collect();
+            let snippet: String = content.chars().take(MAX_SKILL_CHARS).collect();
             skills.push(HarvestedSkill {
                 skill_id: format!("local-{}", slug(&name)),
                 domain: "local".to_string(),
@@ -172,12 +175,13 @@ mod tests {
         std::fs::create_dir_all(skills_root.join("my-skill")).unwrap();
         std::fs::write(repo.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
         std::fs::write(repo.join("ui/package.json"), "{}\n").unwrap();
-        std::fs::write(skills_root.join("my-skill/SKILL.md"), "# My Skill\nCheck tests.\n").unwrap();
+        std::fs::write(skills_root.join("my-skill/SKILL.md"), format!("# My Skill\n{}\nLAST RULE\n", "x".repeat(10_000))).unwrap();
 
         let report = harvest_repo(&repo, &[skills_root]);
         assert!(report.skills.iter().any(|s| s.skill_id == "harvest-demo-app-cargo-toml"));
         assert!(report.skills.iter().any(|s| s.skill_id == "harvest-demo-app-ui-package-json"));
-        assert!(report.skills.iter().any(|s| s.skill_id == "local-my-skill"));
+        let local = report.skills.iter().find(|s| s.skill_id == "local-my-skill").unwrap();
+        assert!(local.content_md.ends_with("LAST RULE\n"), "skill text was truncated");
         assert!(report.memories.iter().any(|m| m.tier == MemoryTier::Semantic));
 
         let _ = std::fs::remove_dir_all(&root);

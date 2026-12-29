@@ -12,7 +12,7 @@ Welcome to **t3-swarm**, a fast, single-binary Rust orchestrator that brings ful
 4. [Visual Tour of the T3 Code Dashboard](#4-visual-tour-of-the-t3-code-dashboard)
 5. [Multi-Domain Playbooks & Universal Domain Packs (v2.1)](#5-multi-domain-playbooks--universal-domain-packs-v21)
 6. [Mathematical Reliability & Autonomous Token Optimization](#6-mathematical-reliability--autonomous-token-optimization)
-7. [Complete 31-Tool MCP Reference](#7-complete-31-tool-mcp-reference)
+7. [Complete 32-Tool MCP Reference](#7-complete-32-tool-mcp-reference)
 8. [CLI Cheat Sheet, Environment Variables & Troubleshooting](#8-cli-cheat-sheet-environment-variables--troubleshooting)
 
 ---
@@ -26,7 +26,7 @@ T3 Code Agent(s)
    |  stdio JSON-RPC (with automatic 401/404 session re-init)
    v
 t3-swarm mcp  --->  t3-swarm serve (127.0.0.1:4731)
-                       |-- Streamable HTTP MCP (/mcp, 31 tools)
+                       |-- Streamable HTTP MCP (/mcp, 32 tools)
                        |-- REST & WebSocket API (/api/v1/*, v1 + v2)
                        |-- Embedded 5-Tab Dashboard (/, /swarm/:id)
                        |-- SEP-1865 MCP App (/mcp-app.html) & Static Snapshot
@@ -117,7 +117,7 @@ Example healthy `t3-swarm doctor` output:
 }
 ```
 
-> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 31-tool MCP schema.
+> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 32-tool MCP schema.
 
 ---
 
@@ -238,7 +238,7 @@ Inspect the same host snapshot with `t3-swarm doctor` or `GET /api/v1/system/res
 Scrolling down the **Factory** tab reveals:
 - **Debate & Critiques:** threaded `critique` / `rebuttal` / `ruling` cards with severity, round number, status, and clickable-looking `evidence_ref` chips. Resolving a thread via `ruling` closes both the root critique and any child rebuttals in the same swarm (`0 open / 6 total` below).
 - **Persistent Memory (FTS5):** live BM25 full-text search filtered by tier (`semantic`, `episodic`, `lesson`, `decision`), confidence score, tags, and hit count.
-- **Skills Catalog:** searchable catalog of all 19 built-in specialist profiles plus harvested repository and local `SKILL.md` skills (68 indexed in the live capture below).
+- **Skills Catalog:** searchable catalog of all 43 built-in specialist profiles plus harvested repository and local `SKILL.md` skills (68 indexed in the live capture below).
 - **Quotas & Failover:** provider/model availability cards, reset timestamps, cooldown timers, and configured fallback routes.
 
 ![Factory tab scrolled view showing resolved debate thread, FTS5 persistent memory, and 68-entry skills catalog](./images/06-factory-debates-memory-skills.png)
@@ -256,7 +256,7 @@ Scrolling down the **Factory** tab reveals:
 | `content_automation` | `topic_research` -> `outline_brief` -> `draft_copy` -> `fact_check_critic` -> `media_visual` -> `human_approval_gate` -> `schedule_publish` | **Yes** (`human_approval_gate`) |
 | `math_research` | `problem_formalize` -> `parallel_solvers` -> `counterexample_hunt` -> `formal_proof` -> `independent_verify` -> `final_writeup` | Optional |
 
-### 5.2 19 Built-in Specialist Profiles
+### 5.2 43 Built-in Specialist Profiles
 
 Seeded idempotently on daemon startup:
 
@@ -300,7 +300,7 @@ All statistical and optimization engines live in pure Rust inside `crates/t3-swa
 
 ---
 
-## 7. Complete 31-Tool MCP Reference
+## 7. Complete 32-Tool MCP Reference
 
 | Category | Tools |
 | --- | --- |
@@ -355,7 +355,7 @@ Use `swarm_apply_plan` with a `swarm_id` and a `plan` of tasks. Each task suppli
 ### Troubleshooting
 
 - **Browser shows stale UI after an upgrade:** Press **Ctrl+F5** (or hard-reload the Preview pane) to clear cached `/assets/index-*.js` bundles.
-- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 31-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
+- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 32-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
 - **Upgrading on Windows fails with "file in use":** Run `t3-swarm stop`, rename `t3-swarm.exe` to `t3-swarm.exe.old-<timestamp>`, copy the new binary, then run `t3-swarm doctor`. (`scripts/install.ps1` does this automatically.)
 - **Screenshot artifact returns 403:** Only artifacts registered with `kind: "screenshot"` and extensions `.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`, or `.gif` on local disk are served by `/api/v1/artifacts/{id}/file`.
 - **Human approval button fails with 403:** Ensure the request originates from loopback and carries header `X-T3-Swarm-Human: 1`. Agents calling `swarm_factory_gate` can never approve human-only gates.

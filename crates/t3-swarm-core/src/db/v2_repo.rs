@@ -1591,7 +1591,7 @@ pub fn update_stage_gate(
             .ok_or_else(|| CoreError::InvalidArgument(format!("stage gate '{stage_or_id}' not found")))?;
 
         if existing.requires_human_approval
-            && status == StageGateStatus::Passed
+            && matches!(status, StageGateStatus::Passed | StageGateStatus::Waived)
             && !human_approved
             && !existing.approved_by_human
         {
@@ -1995,6 +1995,18 @@ mod tests {
             None,
             None,
             Some("self"),
+            false,
+        )
+        .is_err());
+        // Waiving is not a way around the human gate
+        assert!(update_stage_gate(
+            &db,
+            &sw_trade.swarm_id,
+            "human_approval_gate",
+            StageGateStatus::Waived,
+            None,
+            None,
+            Some("skip"),
             false,
         )
         .is_err());

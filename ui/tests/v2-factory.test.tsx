@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OverviewTab } from '../src/components/Overview/OverviewTab';
 import { MembersTab } from '../src/components/Members/MembersTab';
 import { FactoryTab } from '../src/components/Factory/FactoryTab';
+import { McpAppTransport } from '../src/transport/mcp-app-transport';
 import { WebTransport } from '../src/transport/web-transport';
 import {
   EVENT_TYPES,
@@ -17,6 +18,7 @@ import {
   type Swarm,
   type SwarmStats,
   type SwarmV2Bundle,
+  type SystemResources,
 } from '../src/types/domain';
 
 const SWARM_ID = 'swm_v2factory01';
@@ -360,6 +362,28 @@ function makeBundle(overrides: Partial<SwarmV2Bundle> = {}): SwarmV2Bundle {
   };
 }
 
+const SAMPLE_RESOURCES: SystemResources = {
+  logical_cpus: 12,
+  physical_cpus: 6,
+  total_ram_mb: 16384,
+  available_ram_mb: 6144,
+  ram_used_pct: 62.5,
+  load_avg_1m: null,
+  recommended_slots: {
+    light_io: 8,
+    medium_dev: 4,
+    heavy_build: 1,
+    heavy_lto_release: 1,
+    max_total_agents: 6,
+  },
+  recommended_env: {
+    CARGO_BUILD_JOBS: '2',
+    NODE_OPTIONS: '--max-old-space-size=1024',
+    RAYON_NUM_THREADS: '4',
+  },
+  pressure: 'normal',
+};
+
 describe('v2.0 Factory UI', () => {
   afterEach(() => {
     cleanup();
@@ -403,6 +427,9 @@ describe('v2.0 Factory UI', () => {
     const specCard = container.querySelector('[data-gate-stage="spec"]')!;
     const humanCard = container.querySelector('[data-gate-stage="human_approval_gate"]')!;
     const approvedCard = container.querySelector('[data-gate-stage="release_approval"]')!;
+    expect(specCard.getAttribute('data-gate-status')).toBe('passed');
+    expect(humanCard.getAttribute('data-gate-status')).toBe('pending');
+    expect(approvedCard.getAttribute('data-gate-status')).toBe('passed');
     expect(within(specCard as HTMLElement).queryByRole('button', { name: 'Approve Gate' })).toBeNull();
     expect(within(approvedCard as HTMLElement).queryByRole('button', { name: 'Approve Gate' })).toBeNull();
     expect(within(approvedCard as HTMLElement).getByText('Human approved')).toBeTruthy();
@@ -533,11 +560,14 @@ describe('v2.0 Factory UI', () => {
     });
 
     // Quotas & Failover cards
-    expect(screen.getByText('exhausted')).toBeTruthy();
-    expect(screen.getByText('Cooldown active')).toBeTruthy();
-    expect(screen.getByText('Fallback: anthropic/claude-sonnet-4')).toBeTruthy();
-    expect(screen.getByText(/2099-01-01T00:00:00Z/)).toBeTruthy();
-    expect(screen.getByText('Ready')).toBeTruthy();
+    const quotasRegion = screen.getByRole('region', { name: 'Quotas and failover' });
+    expect(within(quotasRegion).getByText('exhausted')).toBeTruthy();
+    expect(within(quotasRegion).getByText('Cooldown active')).toBeTruthy();
+    const gptQuotaCard = within(quotasRegion).getByText('openai/gpt-5').closest('article')!;
+    expect(within(gptQuotaCard).getByText('Fallback')).toBeTruthy();
+    expect(within(gptQuotaCard).getByText('anthropic/claude-sonnet-4')).toBeTruthy();
+    expect(within(gptQuotaCard).getByText(/2099-01-01T00:00:00Z/)).toBeTruthy();
+    expect(within(quotasRegion).getByText('Ready')).toBeTruthy();
   });
 
   it('counts only open root critiques in Debate header (ignores historical open rebuttals)', () => {
@@ -607,9 +637,162 @@ describe('v2.0 Factory UI', () => {
       expect(transport.getArtifactFileUrl('art_shot_1')).toBe(
         'http://127.0.0.1:4731/api/v1/artifacts/art_shot_1/file?token=tok',
       );
+      expect(await transport.getSystemResources()).toBeNull();
     } finally {
       transport.dispose();
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('renders Host Resources & Concurrency card with slots, env chips, pressure badge, copy env, and 404/offline fallback', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const onGetSystemResources = vi.fn().mockResolvedValue(SAMPLE_RESOURCES);
+    const { unmount } = render(
+      <FactoryTab
+        swarm={makeSwarm()}
+        bundle={makeBundle()}
+        onSearchMemory={vi.fn().mockResolvedValue([])}
+        onSearchSkills={vi.fn().mockResolvedValue([])}
+        onListQuotas={vi.fn().mockResolvedValue([])}
+        onGetSystemResources={onGetSystemResources}
+      />,
+    );
+
+    const section = screen.getByRole('region', { name: 'Host resources and concurrency' });
+    await waitFor(() => {
+      expect(within(section).getByText('normal pressure')).toBeTruthy();
+    });
+
+    expect(within(section).getByText('6c / 12t')).toBeTruthy();
+    expect(within(section).getByText('6.0 GB free of 16.0 GB')).toBeTruthy();
+    expect(within(section).getByText('1m load: n/a')).toBeTruthy();
+    expect(within(section).getByText('Balanced load')).toBeTruthy();
+
+    const ramBar = within(section).getByRole('progressbar', { name: 'Host memory usage' });
+    expect(ramBar.getAttribute('aria-valuenow')).toBe('63');
+
+    const slotsRegion = within(section).getByLabelText('Recommended concurrency slots');
+    expect(within(slotsRegion).getByText('Light I/O')).toBeTruthy();
+    expect(within(slotsRegion).getByText('8')).toBeTruthy();
+    expect(within(slotsRegion).getByText('Medium Dev')).toBeTruthy();
+    expect(within(slotsRegion).getByText('4')).toBeTruthy();
+    expect(within(slotsRegion).getByText('Heavy Build')).toBeTruthy();
+    expect(within(slotsRegion).getByText('LTO Release')).toBeTruthy();
+    expect(within(slotsRegion).getByText('Max Total')).toBeTruthy();
+    expect(within(slotsRegion).getByText('6')).toBeTruthy();
+
+    expect(within(section).getByText('CARGO_BUILD_JOBS=2')).toBeTruthy();
+    expect(within(section).getByText('NODE_OPTIONS=--max-old-space-size=1024')).toBeTruthy();
+    expect(within(section).getByText('RAYON_NUM_THREADS=4')).toBeTruthy();
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Copy env' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        'CARGO_BUILD_JOBS=2\nNODE_OPTIONS=--max-old-space-size=1024\nRAYON_NUM_THREADS=4',
+      );
+    });
+
+    unmount();
+
+    // 404 / null fallback shows calm muted note (not an error alert)
+    const { unmount: unmountNull } = render(
+      <FactoryTab
+        swarm={makeSwarm()}
+        bundle={makeBundle()}
+        onSearchMemory={vi.fn().mockResolvedValue([])}
+        onSearchSkills={vi.fn().mockResolvedValue([])}
+        onListQuotas={vi.fn().mockResolvedValue([])}
+        onGetSystemResources={vi.fn().mockResolvedValue(null)}
+      />,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Host resource telemetry unavailable (requires a daemon exposing /api/v1/system/resources).',
+        ),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    unmountNull();
+
+    // Offline / rejected fetch falls back cleanly with no alert banner
+    render(
+      <FactoryTab
+        swarm={makeSwarm()}
+        bundle={makeBundle()}
+        onSearchMemory={vi.fn().mockResolvedValue([])}
+        onSearchSkills={vi.fn().mockResolvedValue([])}
+        onListQuotas={vi.fn().mockResolvedValue([])}
+        onGetSystemResources={vi.fn().mockRejectedValue(new Error('Network down'))}
+      />,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Host resource telemetry unavailable (requires a daemon exposing /api/v1/system/resources).',
+        ),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('fetches /api/v1/system/resources in WebTransport and returns null safely in McpAppTransport', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/system/resources')) {
+        return new Response(JSON.stringify({ ...SAMPLE_RESOURCES, load_avg_1m: 1.25 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('missing', { status: 404, statusText: 'Not Found' });
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const web = new WebTransport({ baseUrl: 'http://127.0.0.1:4731', token: 'tok' });
+    const mcp = new McpAppTransport();
+    try {
+      const data = await web.getSystemResources();
+      expect(data?.load_avg_1m).toBe(1.25);
+      expect(data?.recommended_slots.heavy_build).toBe(1);
+      expect(data?.recommended_env.CARGO_BUILD_JOBS).toBe('2');
+
+      const callsBefore = fetchMock.mock.calls.length;
+      expect(await mcp.getSystemResources()).toBeNull();
+      expect(fetchMock.mock.calls.length).toBe(callsBefore);
+    } finally {
+      web.dispose();
+      mcp.dispose();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('clamps nested critique thread indentation depth at 3', () => {
+    const deepCritiques: Critique[] = [
+      { ...SAMPLE_CRITIQUES[0], critique_id: 'c0', parent_critique_id: null },
+      { ...SAMPLE_CRITIQUES[1], critique_id: 'c1', parent_critique_id: 'c0', stance: 'rebuttal' },
+      { ...SAMPLE_CRITIQUES[1], critique_id: 'c2', parent_critique_id: 'c1', stance: 'rebuttal' },
+      { ...SAMPLE_CRITIQUES[1], critique_id: 'c3', parent_critique_id: 'c2', stance: 'rebuttal' },
+      { ...SAMPLE_CRITIQUES[1], critique_id: 'c4', parent_critique_id: 'c3', stance: 'ruling' },
+    ];
+    const { container } = render(
+      <FactoryTab
+        swarm={makeSwarm()}
+        bundle={{ ...makeBundle(), critiques: deepCritiques }}
+        onSearchMemory={vi.fn().mockResolvedValue([])}
+        onSearchSkills={vi.fn().mockResolvedValue([])}
+        onListQuotas={vi.fn().mockResolvedValue([])}
+      />,
+    );
+    const depths = Array.from(container.querySelectorAll('[data-critique-depth]')).map((el) =>
+      el.getAttribute('data-critique-depth'),
+    );
+    expect(depths).toEqual(['0', '1', '2', '3', '3']);
   });
 });

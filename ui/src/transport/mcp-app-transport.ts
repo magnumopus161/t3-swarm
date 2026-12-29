@@ -19,6 +19,7 @@ import type {
   SwarmId,
   SwarmStats,
   SwarmV2Bundle,
+  SystemResources,
   Task,
   TaskDependency,
 } from '../types/domain';
@@ -443,6 +444,10 @@ export class McpAppTransport implements SwarmTransport {
     } catch {
       return [];
     }
+  }
+
+  async getSystemResources(): Promise<SystemResources | null> {
+    return null;
   }
 
   subscribe(swarmId: SwarmId, _sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe {

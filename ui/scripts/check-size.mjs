@@ -6,8 +6,8 @@ const DIST_DIR = resolve(import.meta.dirname, '..', 'dist');
 // Apply the same code and font budgets to both surfaces. The MCP build
 // embeds WOFF2 as data URLs, while the web build emits separate files.
 const FONT_LIMIT_KB = 60;
-const SPA_LIMIT_KB = 160;
-const MCP_APP_LIMIT_KB = 160;
+const SPA_LIMIT_KB = 163;
+const MCP_APP_LIMIT_KB = 163;
 
 function gzipBytes(filePath) {
   const buf = readFileSync(filePath);

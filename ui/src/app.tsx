@@ -18,6 +18,7 @@ import {
   events,
   focusMemberOnGraph,
   getArtifactFileUrl,
+  getSystemResources,
   highlightedPostSeq,
   isPlaying,
   jumpToBoard,
@@ -366,6 +367,7 @@ export function App() {
             onSearchMemory={searchMemory}
             onSearchSkills={searchSkills}
             onListQuotas={listQuotas}
+            onGetSystemResources={getSystemResources}
           />
         )}
       </main>

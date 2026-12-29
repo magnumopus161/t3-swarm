@@ -23,6 +23,7 @@ import type {
   SkillCatalogEntry,
   SwarmId,
   SwarmV2Bundle,
+  SystemResources,
 } from '../types/domain';
 import { generateRequestId } from '../utils/format';
 import { readTokenFromUrl } from './detect';
@@ -212,6 +213,15 @@ export class WebTransport implements SwarmTransport {
       return unwrapList<ProviderQuota>(data, 'quotas');
     } catch (err) {
       if (isNotSupportedStatus(err)) return [];
+      throw err;
+    }
+  }
+
+  async getSystemResources(): Promise<SystemResources | null> {
+    try {
+      return await this.fetchJson<SystemResources>('/api/v1/system/resources');
+    } catch (err) {
+      if (isNotSupportedStatus(err)) return null;
       throw err;
     }
   }

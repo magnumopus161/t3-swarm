@@ -171,7 +171,7 @@ export function MembersTab({
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
           <button
             type="button"
-            class={`${styles.btn} ${styles.btnSm} ${filterGroup === null ? styles.btnPrimary : ''}`}
+            class={`${styles.btn} ${styles.btnSm} ${filterGroup === null ? styles.btnPrimary : styles.memberFilterBtn}`}
             onClick={() => onFilterGroupChange(null)}
           >
             All ({members.length})
@@ -180,7 +180,7 @@ export function MembersTab({
             <button
               key={g.key}
               type="button"
-              class={`${styles.btn} ${styles.btnSm} ${filterGroup === g.key ? styles.btnPrimary : ''}`}
+              class={`${styles.btn} ${styles.btnSm} ${filterGroup === g.key ? styles.btnPrimary : styles.memberFilterBtn}`}
               onClick={() => onFilterGroupChange(filterGroup === g.key ? null : g.key)}
             >
               {g.label} ({grouped[g.key].length})
@@ -188,7 +188,7 @@ export function MembersTab({
           ))}
           <button
             type="button"
-            class={`${styles.btn} ${styles.btnSm} ${filterGroup === 'approvals' ? styles.btnWarning : ''}`}
+            class={`${styles.btn} ${styles.btnSm} ${filterGroup === 'approvals' ? styles.btnWarning : styles.memberFilterBtn}`}
             onClick={() => onFilterGroupChange(filterGroup === 'approvals' ? null : 'approvals')}
           >
             Pending approvals ({members.filter((m) => m.pending_approval_count > 0).length})
@@ -279,30 +279,6 @@ export function MembersTab({
                               d{member.spawn_depth}
                             </span>
                           )}
-                          {showTel && tel && (
-                            <span
-                              class={`${styles.badge} ${styles.monoBadge}`}
-                              data-cache-warning={lowCache ? 'true' : undefined}
-                              style={
-                                lowCache
-                                  ? {
-                                      color: 'var(--warning)',
-                                      background: 'var(--warning-surface)',
-                                      borderColor: 'color-mix(in srgb, var(--warning) 45%, transparent)',
-                                    }
-                                  : undefined
-                              }
-                              title={
-                                lowCache
-                                  ? 'Low prompt cache hit rate (< 40%)'
-                                  : 'Token usage, cost, and prompt cache hit rate'
-                              }
-                            >
-                              {lowCache && <AlertIcon size={11} />}
-                              {formatCompactTokens(tel.total_tokens)} tok · {formatUsd(tel.cost_usd)} ·{' '}
-                              {Math.round(tel.cache_hit_pct)}% cache
-                            </span>
-                          )}
                           <span class={`${styles.badge} ${styles.monoBadge}`}>
                             {member.workspace_mode}
                           </span>
@@ -327,6 +303,22 @@ export function MembersTab({
                           )}
                         </div>
 
+                        {showTel && tel && (
+                          <div
+                            class={`${styles.memberTelStrip} ${lowCache ? styles.memberTelStripWarn : ''}`}
+                            data-cache-warning={lowCache ? 'true' : undefined}
+                            title={
+                              lowCache
+                                ? 'Low prompt cache hit rate (< 40%)'
+                                : 'Token usage, cost, and prompt cache hit rate'
+                            }
+                          >
+                            {lowCache && <AlertIcon size={11} />}
+                            {formatCompactTokens(tel.total_tokens)} tok · {formatUsd(tel.cost_usd)} ·{' '}
+                            {Math.round(tel.cache_hit_pct)}% cache
+                          </div>
+                        )}
+
                         {member.state === 'paused_quota' && member.quota_reason && (
                           <div class={`${styles.banner} ${styles.bannerWarn}`} style={{ padding: '6px 8px' }}>
                             <span>Quota: {member.quota_reason}</span>
@@ -337,6 +329,7 @@ export function MembersTab({
                           <button
                             type="button"
                             class={`${styles.btn} ${styles.btnSm} ${styles.btnGhost}`}
+                            style={{ paddingInline: 0 }}
                             onClick={() => onOpenBoardForMember(member.name)}
                             title="Filter Board posts from this member"
                           >
@@ -414,7 +407,7 @@ export function MembersTab({
                               {member.role !== 'coordinator' && (
                                 <button
                                   type="button"
-                                  class={`${styles.btn} ${styles.btnSm} ${styles.btnDangerOutline}`}
+                                  class={`${styles.btn} ${styles.btnSm} ${styles.btnDangerOutline} ${styles.memberKillBtn}`}
                                   disabled={busy || isReplayMode}
                                   onClick={() => openKillModal(member)}
                                 >

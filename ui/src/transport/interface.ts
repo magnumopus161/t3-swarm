@@ -15,6 +15,7 @@ import type {
   SkillCatalogEntry,
   SwarmId,
   SwarmV2Bundle,
+  SystemResources,
 } from '../types/domain';
 import type { McpHostContext } from '../types/mcp-app';
 
@@ -59,6 +60,7 @@ export interface SwarmTransport {
   searchMemory(query: string, opts?: MemorySearchOptions): Promise<MemoryEntry[]>;
   searchSkills(query: string): Promise<SkillCatalogEntry[]>;
   listQuotas(): Promise<ProviderQuota[]>;
+  getSystemResources(): Promise<SystemResources | null>;
   getArtifactFileUrl?(artifactId: string): string;
   subscribe(swarmId: SwarmId, sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe;
   openExternalLink(url: string): Promise<void>;

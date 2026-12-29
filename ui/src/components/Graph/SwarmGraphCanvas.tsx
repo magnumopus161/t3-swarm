@@ -21,8 +21,8 @@ type Mention = Edge<{ count: number; broadcast: boolean; reverse: boolean; activ
 // Vite aliases React to preact/compat. Keep the JSX type boundary local.
 const Flow = ReactFlow as unknown as ComponentType<ReactFlowProps<Agent, Mention>>;
 const Port = Handle as unknown as ComponentType<{ type: 'source' | 'target'; position: Position; className: string }>;
-const WIDTH = 192;
-const HEIGHT = 68;
+const WIDTH = 208;
+const HEIGHT = 72;
 const fitOptions = { padding: 0.18, maxZoom: 1.2 };
 
 function AgentCard({ data, selected }: NodeProps<Agent>) {
@@ -40,9 +40,17 @@ function AgentCard({ data, selected }: NodeProps<Agent>) {
         <small><i style={{ background: stateColorVar(state) }} />{role} · {state.replaceAll('_', ' ')}</small>
       </div>
       <span class="hive-flags">
-        {nudged && <span>Nudged</span>}
-        {approvals > 0 && <span title={`${approvals} pending approvals`}>! {approvals}</span>}
-        {unread > 0 && <span title={`${unread} unread`}>{unread > 99 ? '99+' : unread}</span>}
+        {nudged && <span class="hive-flag-nudged">Nudged</span>}
+        {approvals > 0 && (
+          <span class="hive-flag-approvals" title={`${approvals} pending approvals`}>
+            ! {approvals}
+          </span>
+        )}
+        {unread > 0 && (
+          <span class="hive-flag-unread" title={`${unread} unread`}>
+            {unread > 99 ? '99+' : unread}
+          </span>
+        )}
       </span>
     </div>
   );
@@ -54,7 +62,7 @@ function MentionArc({ sourceX, sourceY, targetX, targetY, data }: EdgeProps<Ment
   const dy = targetY - sourceY;
   const distance = Math.hypot(dx, dy);
   if (!distance) return null;
-  const bend = Math.min(distance * 0.22, data.reverse ? 66 : 26);
+  const bend = Math.min(distance * 0.24, data.reverse ? 78 : 30);
   const cx = (sourceX + targetX) / 2 - dy / distance * bend;
   const cy = (sourceY + targetY) / 2 + dx / distance * bend;
   // Intersect each card with the tangent toward the quadratic control point.
@@ -67,6 +75,9 @@ function MentionArc({ sourceX, sourceY, targetX, targetY, data }: EdgeProps<Ment
   const angle = Math.atan2(b.y - cy, b.x - cx) * 180 / Math.PI;
   const path = `M${a.x},${a.y} Q${cx},${cy} ${b.x},${b.y}`;
   const { pulse, active, count } = data;
+  const lx = (a.x + 2 * cx + b.x) / 4;
+  const ly = (a.y + 2 * cy + b.y) / 4;
+  const pillW = count >= 10 ? 24 : 18;
   return (
     <g opacity={data.dim ? 0.22 : 1}
       class={active ? 'hive-arc hive-arc-active' : 'hive-arc'}>
@@ -74,8 +85,21 @@ function MentionArc({ sourceX, sourceY, targetX, targetY, data }: EdgeProps<Ment
       <path d={path} fill="none" stroke="currentColor" strokeWidth={Math.min(4, 1 + Math.log2(count + 1) * 0.65)}
         strokeDasharray={data.broadcast ? '5 5' : undefined} />
       <path transform={`translate(${b.x} ${b.y}) rotate(${angle})`} d="M1 0 -9 -5 -7 0 -9 5Z" fill="currentColor" />
-      {count > 1 && <text x={(a.x + 2 * cx + b.x) / 4} y={(a.y + 2 * cy + b.y) / 4}
-        textAnchor="middle" dominantBaseline="central">{count}</text>}
+      {count > 1 && (
+        <g transform={`translate(${lx} ${ly})`}>
+          <rect
+            x={-pillW / 2}
+            y={-8}
+            width={pillW}
+            height={16}
+            rx={8}
+            fill="var(--capsule-bg)"
+            stroke={active ? 'var(--primary)' : 'var(--capsule-stroke)'}
+            stroke-width="1"
+          />
+          <text textAnchor="middle" dominantBaseline="central">{count}</text>
+        </g>
+      )}
       {pulse && <circle key={pulse.startedAtEventSeq} class="hive-pollen" r="4.5" style={{ offsetPath: `path('${path}')` }}
         fill={pulse.kind === 'alert' ? 'var(--destructive)' : 'var(--primary)'} />}
     </g>
@@ -171,9 +195,9 @@ export function SwarmGraphCanvas({
     const index = workers.indexOf(entry);
     const row = Math.floor(index / columns);
     const rowSize = Math.min(columns, workers.length - row * columns);
-    const position = index < 0 ? { x: 0, y: -176 } : {
-      x: (index % columns - (rowSize - 1) / 2) * 284,
-      y: row * 174,
+    const position = index < 0 ? { x: 0, y: -190 } : {
+      x: (index % columns - (rowSize - 1) / 2) * 304,
+      y: row * 188,
     };
     const unread = replayState.unreadCounts[id] ?? 0;
     const post = replayState.highlightedPost;

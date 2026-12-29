@@ -1600,10 +1600,19 @@ pub fn update_stage_gate(
             ));
         }
 
+        let mid = resolve_member_opt(tx, swarm_id, member).map(|m| m.member_id);
+        if existing.stage == crate::delivery::READINESS_STAGE
+            && status == StageGateStatus::Passed
+            && (mid.is_none() || notes.is_none_or(|notes| notes.trim().is_empty()))
+        {
+            return Err(CoreError::InvalidArgument(
+                "Implementation readiness needs a recorded reviewer and evidence notes".into(),
+            ));
+        }
+
         // An approval only lasts while the gate stays passed or waived.
         let next_human_approved = matches!(status, StageGateStatus::Passed | StageGateStatus::Waived)
             && (existing.approved_by_human || human_approved);
-        let mid = resolve_member_opt(tx, swarm_id, member).map(|m| m.member_id);
         tx.execute(
             "UPDATE stage_gates
              SET status = ?3,

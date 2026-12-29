@@ -138,7 +138,7 @@ async fn server_rest_mcp_and_ui_end_to_end() {
     let list_body = list_resp.text().await.unwrap();
     let list_json = parse_sse_or_json(&list_ct, &list_body);
     let tools = list_json["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 32, "expected 32 MCP tools, got {}", tools.len());
+    assert_eq!(tools.len(), 34, "expected 34 MCP tools, got {}", tools.len());
     let tool_names: Vec<&str> = tools
         .iter()
         .filter_map(|t| t["name"].as_str())
@@ -159,6 +159,8 @@ async fn server_rest_mcp_and_ui_end_to_end() {
         "swarm_resource_plan",
         "swarm_apply_plan",
         "swarm_domain_pack",
+        "swarm_delivery_route",
+        "swarm_skill_evaluate",
     ] {
         assert!(
             tool_names.contains(&expected_name),
@@ -1147,6 +1149,57 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
         })).await;
         assert_eq!(res["isError"], true, "agent set human gate to {status}: {res}");
     }
+
+    let route = call(110, "swarm_delivery_route", json!({
+        "bounded": true,
+        "test_plan_known": true,
+        "cross_component": false,
+        "architecture_or_data_change": false,
+        "material_uncertainty": false,
+        "requires_approval": false
+    })).await;
+    assert_eq!(route["structuredContent"]["route"], "quick_flow");
+
+    let delivery = call(111, "swarm_init", json!({ "title": "Quick Flow readiness" })).await;
+    let delivery_id = &delivery["structuredContent"]["swarm"]["swarm_id"];
+    let reviewer = call(112, "swarm_add_member", json!({
+        "swarm_id": delivery_id, "name": "reviewer", "role": "verifier", "post_brief": false
+    })).await;
+    assert_ne!(reviewer["isError"], true);
+    let gate = call(113, "swarm_factory_init", json!({
+        "swarm_id": delivery_id,
+        "template": "quick_flow",
+        "custom_stages": [
+            {"stage":"implementation_readiness","name":"Implementation readiness","requires_human_approval":false}
+        ]
+    })).await;
+    assert_ne!(gate["isError"], true);
+    let task = call(114, "swarm_task_create", json!({
+        "swarm_id": delivery_id, "title": "Fix rendering regression"
+    })).await;
+    let claim = json!({
+        "swarm_id": delivery_id, "task_id": task["structuredContent"]["task"]["task_id"],
+        "expected_status": "pending", "status": "in_progress"
+    });
+    assert_eq!(call(115, "swarm_task_update", claim.clone()).await["isError"], true);
+    let mut decision = json!({
+        "swarm_id": delivery_id, "stage": "implementation_readiness",
+        "status": "passed", "member": "reviewer"
+    });
+    assert_eq!(call(116, "swarm_factory_gate", decision.clone()).await["isError"], true);
+    decision["notes"] = json!("Scope and test command verified against existing rendering fixture.");
+    assert_ne!(call(117, "swarm_factory_gate", decision).await["isError"], true);
+    assert_ne!(call(118, "swarm_task_update", claim).await["isError"], true);
+
+    let evaluation = call(119, "swarm_skill_evaluate", json!({
+        "cases": [
+            {"id":"normal","kind":"representative","baseline_passed":true,"candidate_passed":true,"evidence":"fixture 1"},
+            {"id":"edge","kind":"boundary","baseline_passed":true,"candidate_passed":true,"evidence":"fixture 2"},
+            {"id":"unexpected","kind":"adversarial","baseline_passed":true,"candidate_passed":false,"evidence":"fixture 3"}
+        ],
+        "review_blockers": []
+    })).await;
+    assert_eq!(evaluation["structuredContent"]["passed"], false);
 
     shutdown.cancel();
     handle.await.unwrap();

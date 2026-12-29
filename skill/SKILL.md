@@ -1,6 +1,6 @@
 ---
 name: t3-swarm
-description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 32 MCP tools, 43 specialist profiles, evidence-backed planning and automatic dispatch, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
+description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 34 MCP tools, 46 specialist profiles, evidence-backed planning and automatic dispatch, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
 ---
 
 # `t3-swarm` v2.0 Agent Protocol (`/swarm` for T3 Code)
@@ -9,7 +9,7 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
 
 ---
 
-## 1. MCP Tool Contract (32 Tools Total)
+## 1. MCP Tool Contract (34 Tools Total)
 
 ### 1.1 Core v1 Tools (17)
 - **Lifecycle (5):** `swarm_init`, `swarm_update`, `swarm_get`, `swarm_list`, `swarm_control`
@@ -18,7 +18,7 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
 - **Task List & DAG (5):** `swarm_task_create`, `swarm_task_update`, `swarm_task_list`, `swarm_task_dep`, `swarm_task_ready`
 - **UI / MCP App (1):** `swarm_open_ui` (`_meta.ui.resourceUri = "ui://t3-swarm/dashboard"`)
 
-### 1.2 v2.0 Factory & Universal Tools (12)
+### 1.2 Factory & Universal Tools (13)
 - **Artifacts (1):** `swarm_artifact_add` - register screenshots, diffs, specs, test reports, `proof_report` Trust Trails, benchmarks, PRs, or logs (`kind` in `ArtifactKind`).
 - **Token & Cost Telemetry (2):**
   - `swarm_usage_report` - record per-turn input, cache read, cache write, output, reasoning tokens, and optional cost USD (deduplicated on `turn_ref`).
@@ -29,7 +29,7 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
   - `swarm_memory_put` - persist cross-swarm knowledge (`semantic`, `episodic`, `lesson`, or `decision`) scoped by `repo_scope` (or `_global_`).
   - `swarm_memory_search` - query SQLite FTS5 (`bm25`) with automatic safe `LIKE` fallback.
 - **Skills & Specialist Profiles Catalog (2):**
-  - `swarm_skill_search` - look up the 43 built-in specialist profiles, local `SKILL.md` entries, and harvested repo skills.
+  - `swarm_skill_search` - look up the 46 built-in specialist profiles, local `SKILL.md` entries, and harvested repo skills.
   - `swarm_skill_upsert` - insert or update reusable domain skills or post-mortem playbooks.
 - **Quota-Aware Failover (1):** `swarm_quota_route` - report provider/model quota status (`available`, `exhausted`, `degraded`), inspect quotas, or resolve the next healthy route (or emit a `schedule_task_payload` when all candidates are exhausted).
 - **Domain Packs (1):** `swarm_domain_pack` - list built-in packs, fetch one by `pack_id`, or select the best pack for a `task` (synthesizing one for unseen domains), with roles, stages, risk tier and verification rubric.
@@ -65,6 +65,11 @@ declare function swarm_apply_plan(input: {
 
 ---
 
+### Delivery routing and evaluation (2)
+
+- `swarm_delivery_route` selects Quick Flow or Full Factory from scope and risk flags.
+- `swarm_skill_evaluate` scores observed baseline and candidate cases and returns a verdict.
+
 ## 2. IDs, Naming & Canonical Enums (`snake_case`)
 
 - **Prefixed IDs:** `swm_<12>` | `mem_<12>` | `tsk_<short>` | `art_<12>` | `crt_<12>` | `chk_<12>` | `memy_<12>` | `gat_<12>` (12-char lowercase base36 suffix from UUIDv7).
@@ -89,9 +94,9 @@ declare function swarm_apply_plan(input: {
 
 ---
 
-## 3. Built-in Specialist Profiles (43)
+## 3. Built-in Specialist Profiles (46)
 
-All 43 profiles are seeded idempotently into `skills_catalog` on daemon startup. Query full instructions with `swarm_skill_search` and bind `profile_id` when calling `swarm_add_member`.
+All 46 profiles are seeded idempotently into `skills_catalog` on daemon startup. Query full instructions with `swarm_skill_search` and bind `profile_id` when calling `swarm_add_member`.
 
 | `skill_id` | Domain | Title | Role | Tier | Focus |
 | --- | --- | --- | --- | --- | --- |
@@ -114,8 +119,11 @@ All 43 profiles are seeded idempotently into `skills_catalog` on daemon startup.
 | `profile-product-owner` | `planning` | Product Owner | `worker` | `balanced` | Read-only planning for user outcomes, scope, priorities, and measurable success criteria |
 | `profile-business-analyst` | `planning` | Business Analyst | `worker` | `balanced` | Read-only requirements analysis, current behavior, constraints, and edge cases |
 | `profile-brainstormer` | `planning` | Brainstormer | `worker` | `strong` | Read-only comparison of options, evidence-backed recommendation, and draft DAG |
+| `profile-skill-architect` | Skills | Skill Architect | `worker` | `balanced` | Author and package a focused skill draft |
+| `profile-skill-evaluator` | Skills | Skill Evaluator | `verifier` | `balanced` | Independent fixture evaluation and publication verdict |
+| `profile-test-architect` | QA | Test Architect | `verifier` | `balanced` | Risk-based coverage and verification briefs |
 
-The table lists the core 19. The other 24 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`; `swarm_domain_pack` picks or synthesizes a domain pack for a task.
+The table lists 22 commonly used profiles. The other 24 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`; `swarm_domain_pack` picks or synthesizes a domain pack for a task.
 
 Add project-specific skills via `swarm_skill_upsert` or CLI commands `t3-swarm harvest-skills [path]` and `t3-swarm skill-import <path>`.
 
@@ -331,11 +339,11 @@ First step: Call `swarm_board_read(swarm_id: "<swarm_id>", since_seq: <anchor_se
 
 ### 12.1 Activation
 
-- **Delivery** begins when the user explicitly activates `t3-swarm` and gives an objective to deliver. For example, “Use the `t3-swarm` skill to add CSV export to the reports screen and verify it.” Run the planning group, validate and apply its plan, then dispatch ready work automatically within the authorized scope. Applying a plan grants no additional permissions and leaves human gates subject to §6.
+- **Delivery** begins when the user explicitly activates `t3-swarm` and gives an objective to deliver. For example, “Use the `t3-swarm` skill to add CSV export to the reports screen and verify it.” Route through ?13 before starting planning or dispatch. Apply the validated plan and dispatch ready work within the authorized scope. Applying a plan grants no additional permissions and leaves human gates subject to §6.
 - **Plan-only** requests such as “Use the `t3-swarm` skill to propose a plan for CSV export. Planning only.” or a host-enforced plan mode end with the proposed plan, its evidence, and open decisions. Use planning agents only if permitted by that mode. If the user explicitly requests saving the plan and the host permits writes, call `swarm_apply_plan` to save it without any implementation claims. A later delivery request may execute the saved task IDs.
 - A request for ordinary help or a mention of the skill leaves automatic planning and dispatch inactive. A restart or wake continues a recorded delivery within its current authorization. Activate this skill by its `t3-swarm` name in T3 Code.
 
-### 12.2 Planning and validation
+### 12.2 Full Factory planning and validation
 
 1. Record the objective, user constraints, and success measures. Read the relevant repository or source material, prior swarm state, and lessons. Look up the three registered planning profiles with `swarm_skill_search` and bind each `profile_id` to a distinct member with `swarm_add_member` when a matching member is unavailable. Use the catalog role and tier, subject to the host's routing rules.
 2. Give the **Product Owner** (`profile-product-owner`) and **Business Analyst** (`profile-business-analyst`) the same objective, material, and constraints. Run them independently in parallel when the host, quotas, and permissions allow. Check live agent capacity with `swarm_resource_plan()` for this planning step and run them in sequence when only one slot is available.
@@ -400,3 +408,43 @@ First step: Call `swarm_board_read(swarm_id: "<swarm_id>", since_seq: <anchor_se
 ```
 
 Use `task_ids["csv-export"]` in the first resource plan if it is pending and ready. Consider `task_ids["verify-csv"]` in a later recommendation after the export prerequisite satisfies its criteria.
+
+## 13. Delivery modes and skill maintenance
+
+### 13.1 Choose a delivery route
+
+Call `swarm_delivery_route` once after inspecting scope. Set `bounded` and `test_plan_known` only when the change fits one component and a verification command is known. Set the other flags from the evidence. Missing or materially uncertain scope goes to Full Factory. Honor explicit requests for Full Factory or planning only.
+
+- **Quick Flow, two steps.** (1) Coordinator writes a compact spec with outcome, affected paths, constraints and verification. Use the readiness check below. (2) Apply and claim ready tasks, implement, run the relevant checks, and report evidence. Skip PO, BA and Brainstormer. Escalate if scope or risk grows.
+- **Full Factory.** Run ?12.2 and consult the test architect on high-risk acceptance criteria. Prepare the readiness gate before claiming the first task. Continue through the chosen domain's verification and approval stages.
+
+### 13.2 Implementation readiness
+
+For a new delivery using these modes, include the following custom stage in the initial `swarm_factory_init` call, before implementation. Preserve all required stages and human approvals from the chosen preset or domain. Quick Flow can use just readiness and verification. Existing pipelines without this stage continue to use their original gates.
+
+```json
+{"stage":"implementation_readiness","name":"Implementation readiness","requires_human_approval":false}
+```
+
+Review the exact spec and queued plan for four conditions:
+
+1. A worker can identify the outcome, inputs, scope and constraints from its brief and cited files.
+2. Requirements and dependencies agree, including ownership and failure behavior.
+3. Every acceptance criterion has a concrete verification step and expected result.
+4. Unresolved blockers and required approvals are visible and keep affected work pending.
+
+Record the reviewer and evidence notes with `swarm_factory_gate`. Leave a failing gate pending or failed, correct the spec, and recheck. When the gate exists, the daemon rejects new task starts until its status is passed.
+
+### 13.3 Party Mode
+
+When the user asks for `/party-mode` or a roundtable in this skill, give the architect, relevant engineer, QA/test architect, and security reviewer the same question and constraints. Collect independent, short observations first, then allow one response to substantive disagreements. Ask each reviewer for a recommendation, blocker and evidence. The Coordinator records the chosen option, rationale, dissent and unresolved blockers on the board. Keep the roundtable advisory unless delivery was also requested. This is a skill invocation phrase in T3 Code, so no native slash command setup is required.
+
+### 13.4 Context sharding and TEA
+
+For each worker, send the goal, its task ID, owned paths, cited spec sections, relevant decisions, required dependency outputs, acceptance criteria and a verification command. Keep shared invariants and approvals in every relevant shard. Send links to other sections so workers can request context when assumptions conflict. Ask `profile-test-architect` to map high-risk behavior to concrete checks and record coverage gaps for the verifier.
+
+### 13.5 Create and evaluate a skill
+
+Use `profile-skill-architect` to draft or revise a specific `SKILL.md` and list its activation conditions, dependencies, provenance and expected outputs. Keep an exact revision or content digest in the evaluation record. Ask an independent `profile-skill-evaluator` to predeclare cases and the rubric. Compare the baseline and candidate on the same representative request, boundary or non-trigger case, and adversarial fixture. Use synthetic inputs for cases involving sensitive data or unexpected instructions. Inspect untrusted scripts and references without running them.
+
+Record pass/fail for each baseline and candidate, evidence references, and any review blockers in `swarm_skill_evaluate`. A failing case, missing coverage, or unresolved blocker stops publication. Review the output and call `swarm_skill_upsert` only when evaluation passed for the same revision and catalog publication is within the request. The evaluation tool scores observed results and does not execute a skill or publish it. Rerun the cases after a revision.

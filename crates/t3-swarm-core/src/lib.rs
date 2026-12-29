@@ -2,6 +2,7 @@ pub mod bounce;
 pub mod config;
 pub mod dag;
 pub mod db;
+pub mod delivery;
 pub mod domain;
 pub mod domain_packs;
 pub mod error;

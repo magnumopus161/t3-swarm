@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use t3_swarm_core::{
     domain_packs::{self, DomainPack},
+    delivery::{DeliveryScope, SkillEvalCase, evaluate_skill},
     repo::{self, *},
     resource_governor::{self, GovernorPolicy, HostResourcesReport, ScheduledTaskSpec},
     v2_repo::{self, *},
@@ -233,6 +234,13 @@ pub struct SwarmBoardReadParams {
     pub reader_member: Option<String>,
     #[serde(default)]
     pub advance_cursor: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SkillEvaluateParams {
+    pub cases: Vec<SkillEvalCase>,
+    #[serde(default)]
+    pub review_blockers: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1476,6 +1484,25 @@ impl SwarmMcpServer {
                 "candidates": candidates,
             }),
         )
+    }
+
+    #[tool(name = "swarm_delivery_route", description = "Choose quick flow or full factory from verified task scope and risk flags.")]
+    async fn swarm_delivery_route(
+        &self,
+        Parameters(scope): Parameters<DeliveryScope>,
+    ) -> Result<CallToolResult, McpError> {
+        ok_result("Delivery route selected.".into(), json!({ "route": scope.route() }))
+    }
+
+    #[tool(name = "swarm_skill_evaluate", description = "Score observed baseline and candidate skill cases without executing content or publishing a skill.")]
+    async fn swarm_skill_evaluate(
+        &self,
+        Parameters(p): Parameters<SkillEvaluateParams>,
+    ) -> Result<CallToolResult, McpError> {
+        match evaluate_skill(&p.cases, &p.review_blockers) {
+            Ok(verdict) => ok_result("Skill evaluation scored.".into(), json!(verdict)),
+            Err(error) => err_result(error),
+        }
     }
 
     #[tool(name = "swarm_factory_init", description = "Initialize a stage-gate pipeline for a swarm (software_factory, trading_quant, content_automation, math_research, custom_stages, or a built-in domain pack_id).")]

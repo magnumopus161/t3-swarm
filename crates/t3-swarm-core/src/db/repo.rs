@@ -2287,6 +2287,19 @@ pub fn update_task(db: &SwarmDb, req: &UpdateTaskRequest) -> Result<MutationOutc
         }
         let now = now_rfc3339();
         let old_status = task.status;
+        if req.status == Some(TaskStatus::InProgress) && old_status != TaskStatus::InProgress {
+            let gate_pending: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM stage_gates
+                  WHERE swarm_id = ?1 AND stage = ?2 AND status != 'passed')",
+                params![req.swarm_id, crate::delivery::READINESS_STAGE],
+                |row| row.get(0),
+            )?;
+            if gate_pending {
+                return Err(CoreError::Conflict(
+                    "Implementation readiness must pass before starting work".into(),
+                ));
+            }
+        }
 
         if let Some(ref title) = req.title {
             if title.trim().is_empty() {

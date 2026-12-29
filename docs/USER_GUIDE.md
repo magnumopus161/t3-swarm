@@ -12,7 +12,7 @@ Welcome to **t3-swarm**, a fast, single-binary Rust orchestrator that brings ful
 4. [Visual Tour of the T3 Code Dashboard](#4-visual-tour-of-the-t3-code-dashboard)
 5. [Multi-Domain Playbooks & Universal Domain Packs (v2.1)](#5-multi-domain-playbooks--universal-domain-packs-v21)
 6. [Mathematical Reliability & Autonomous Token Optimization](#6-mathematical-reliability--autonomous-token-optimization)
-7. [Complete 32-Tool MCP Reference](#7-complete-32-tool-mcp-reference)
+7. [Complete 34-Tool MCP Reference](#7-complete-34-tool-mcp-reference)
 8. [CLI Cheat Sheet, Environment Variables & Troubleshooting](#8-cli-cheat-sheet-environment-variables--troubleshooting)
 
 ---
@@ -26,7 +26,7 @@ T3 Code Agent(s)
    |  stdio JSON-RPC (with automatic 401/404 session re-init)
    v
 t3-swarm mcp  --->  t3-swarm serve (127.0.0.1:4731)
-                       |-- Streamable HTTP MCP (/mcp, 32 tools)
+                       |-- Streamable HTTP MCP (/mcp, 34 tools)
                        |-- REST & WebSocket API (/api/v1/*, v1 + v2)
                        |-- Embedded 5-Tab Dashboard (/, /swarm/:id)
                        |-- SEP-1865 MCP App (/mcp-app.html) & Static Snapshot
@@ -117,7 +117,7 @@ Example healthy `t3-swarm doctor` output:
 }
 ```
 
-> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 32-tool MCP schema.
+> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 34-tool MCP schema.
 
 ---
 
@@ -161,6 +161,14 @@ Start with a bounded objective, the files or features in scope, and how you want
 3. To run the saved plan, ask the Coordinator to execute it using the swarm ID. To authorize local delivery in the original prompt, ask it to execute the validated plan after saving. The Coordinator uses `swarm_task_ready` to check dependency readiness and `swarm_resource_plan` to check current host capacity and suggested waves. It claims an eligible task using `swarm_task_update` with `expected_status: "pending"` before launching its worker. If the task already started or its prerequisites are unfinished, the claim fails. The Coordinator replans as work completes or host pressure changes.
 
 The daemon owns validation and durable state. The T3 Code agent owns execution, including decisions about when to call native or T3 delegations. The resource planner suggests concurrency and build settings. The Coordinator applies them when launching work, and machine-wide limits remain outside the planner's scope. External actions such as publishing, deploying, or placing orders require separate user authorization.
+
+### Scale-adaptive delivery and skill evaluation
+
+Call `swarm_delivery_route` after checking the change scope and verification plan. Quick Flow handles a bounded, single-component change in two steps: write and check a short spec, then implement and verify. Full Factory runs the planning roles for complex work, unclear requirements or approvals. Initialize an `implementation_readiness` stage before implementation, preserving any existing approval requirements. Tasks cannot start while this stage is present and has not passed. Record reviewer notes against the current spec.
+
+Ask the skill for `/party-mode` to compare architecture, implementation, QA and security concerns. Invoke this phrase through the `t3-swarm` skill in T3 Code. Use `profile-test-architect` to map risk to tests and give workers just their relevant requirements, paths, dependencies and verification criteria.
+
+For skill creation, `profile-skill-architect` drafts the bundle and `profile-skill-evaluator` runs independent baseline and candidate cases. Submit observed results through `swarm_skill_evaluate`. Publishing to the catalog is a separate coordinator decision after a passing verdict.
 
 ### 3.3 Coordinator Lifecycle Inside T3 Code
 
@@ -238,7 +246,7 @@ Inspect the same host snapshot with `t3-swarm doctor` or `GET /api/v1/system/res
 Scrolling down the **Factory** tab reveals:
 - **Debate & Critiques:** threaded `critique` / `rebuttal` / `ruling` cards with severity, round number, status, and clickable-looking `evidence_ref` chips. Resolving a thread via `ruling` closes both the root critique and any child rebuttals in the same swarm (`0 open / 6 total` below).
 - **Persistent Memory (FTS5):** live BM25 full-text search filtered by tier (`semantic`, `episodic`, `lesson`, `decision`), confidence score, tags, and hit count.
-- **Skills Catalog:** searchable catalog of all 43 built-in specialist profiles plus harvested repository and local `SKILL.md` skills (68 indexed in the live capture below).
+- **Skills Catalog:** searchable catalog of all 46 built-in specialist profiles plus harvested repository and local `SKILL.md` skills (68 indexed in the live capture below).
 - **Quotas & Failover:** provider/model availability cards, reset timestamps, cooldown timers, and configured fallback routes.
 
 ![Factory tab scrolled view showing resolved debate thread, FTS5 persistent memory, and 68-entry skills catalog](./images/06-factory-debates-memory-skills.png)
@@ -256,7 +264,7 @@ Scrolling down the **Factory** tab reveals:
 | `content_automation` | `topic_research` -> `outline_brief` -> `draft_copy` -> `fact_check_critic` -> `media_visual` -> `human_approval_gate` -> `schedule_publish` | **Yes** (`human_approval_gate`) |
 | `math_research` | `problem_formalize` -> `parallel_solvers` -> `counterexample_hunt` -> `formal_proof` -> `independent_verify` -> `final_writeup` | Optional |
 
-### 5.2 43 Built-in Specialist Profiles
+### 5.2 46 Built-in Specialist Profiles
 
 Seeded idempotently on daemon startup:
 
@@ -265,7 +273,7 @@ Seeded idempotently on daemon startup:
 - **Review, Proof & Efficiency:** `profile-critic`, `profile-judge`, `profile-optimizer`, `profile-prover` (GitHub Next `pdd-kit` Trust Trail: Proven / Tested / Trusted Assumptions)
 - **Non-Coding Domains:** `profile-quant-analyst`, `profile-risk-officer`, `profile-content-strategist`, `profile-fact-checker`, `profile-math-researcher`
 
-The list above covers the original 19 profiles. The other 24 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`.
+The list above covers the original 19 profiles. The new delivery profiles are Skill Architect (`profile-skill-architect`), Skill Evaluator (`profile-skill-evaluator`), and Test Architect (`profile-test-architect`). The other 24 (engineering, data, science, economics, finance, law, operations and `profile-skill-scout`) are found with `swarm_skill_search`.
 
 ### 5.3 Universal Domain Packs (`domain_packs.rs`) & Risk-Tier 0/1/2
 
@@ -302,12 +310,14 @@ All statistical and optimization engines live in pure Rust inside `crates/t3-swa
 
 ---
 
-## 7. Complete 32-Tool MCP Reference
+## 7. Complete 34-Tool MCP Reference
 
 | Category | Tools |
 | --- | --- |
 | **Lifecycle & Discovery (5)** | `swarm_init`, `swarm_list`, `swarm_get`, `swarm_status`, `swarm_update` |
 | **Members & Recursive Spawn (3)** | `swarm_add_member`, `swarm_update_member`, `swarm_kill_member` |
+| **Domain packs (1)** | `swarm_domain_pack` |
+| **Delivery and evaluation (2)** | `swarm_delivery_route`, `swarm_skill_evaluate` |
 | **Task DAG (6)** | `swarm_apply_plan`, `swarm_task_create`, `swarm_task_list`, `swarm_task_ready`, `swarm_task_update`, `swarm_task_dep` |
 | **Board, Control & UI (4)** | `swarm_post`, `swarm_board_read`, `swarm_control`, `swarm_open_ui` |
 | **Artifacts & Proof Reports (1)** | `swarm_artifact_add` |
@@ -357,7 +367,7 @@ Use `swarm_apply_plan` with a `swarm_id` and a `plan` of tasks. Each task suppli
 ### Troubleshooting
 
 - **Browser shows stale UI after an upgrade:** Press **Ctrl+F5** (or hard-reload the Preview pane) to clear cached `/assets/index-*.js` bundles.
-- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 32-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
+- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 34-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
 - **Upgrading on Windows fails with "file in use":** Run `t3-swarm stop`, rename `t3-swarm.exe` to `t3-swarm.exe.old-<timestamp>`, copy the new binary, then run `t3-swarm doctor`. (`scripts/install.ps1` does this automatically.)
 - **Screenshot artifact returns 403:** Only artifacts registered with `kind: "screenshot"` and extensions `.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`, or `.gif` on local disk are served by `/api/v1/artifacts/{id}/file`.
 - **Human approval button fails with 403:** Ensure the request originates from loopback and carries header `X-T3-Swarm-Human: 1`. Agents calling `swarm_factory_gate` can never approve human-only gates.

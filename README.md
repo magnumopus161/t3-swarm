@@ -11,6 +11,8 @@ Universal multi-agent `/swarm` orchestrator and **Software Factory** plugin for 
 
 ![t3-swarm v2.1 Overview Dashboard in T3 Code](./docs/images/01-overview-factory-gates.png)
 
+Quick Flow, implementation readiness, Party Mode, and task-specific briefs are available through the installed skill. The Skill Architect, Skill Evaluator, and Test Architect support authoring, independent evaluation, and risk-based verification. [Read the delivery guide](./docs/USER_GUIDE.md#scale-adaptive-delivery-and-skill-evaluation).
+
 ## What's New in v2.2
 
 - **Planning swarms** turn a bounded delivery objective into a validated task DAG. Ask for plan-only mode to review the saved plan, or authorize delivery in the same prompt. See [Plan and deliver from one prompt](#plan-and-deliver-from-one-prompt).
@@ -27,8 +29,8 @@ Universal multi-agent `/swarm` orchestrator and **Software Factory** plugin for 
 
 ## Highlights
 
-- **32 MCP tools** cover swarm state, the task DAG, the dashboard, Factory workflows, resource planning (`swarm_resource_plan`), and plan validation and persistence (`swarm_apply_plan`).
-- **43 built-in specialist profiles** include the Product Owner (`profile-product-owner`), Business Analyst (`profile-business-analyst`), and Brainstormer (`profile-brainstormer`). The [User Guide lists all profiles](./docs/USER_GUIDE.md#52-43-built-in-specialist-profiles).
+- **34 MCP tools** cover swarm state, the task DAG, the dashboard, Factory workflows, resource planning (`swarm_resource_plan`), and plan validation and persistence (`swarm_apply_plan`).
+- **46 built-in specialist profiles** include the Product Owner (`profile-product-owner`), Business Analyst (`profile-business-analyst`), and Brainstormer (`profile-brainstormer`). The [User Guide lists all profiles](./docs/USER_GUIDE.md#52-46-built-in-specialist-profiles).
 - **Software Factory & 4 Multi-Domain Pipeline Presets** - built-in stage-gate workflows for `software_factory` (8 stages), `trading_quant` (7 stages), `content_automation` (7 stages), and `math_research` (6 stages), plus custom stages.
 - **DB-Enforced Human Approval Gates** - sensitive gates (`human_approval_gate` for live orders and public publishing) cannot be self-approved by agents (`swarm_factory_gate` hardcodes `human_approved: false`); only the CSRF-guarded dashboard endpoint `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` unlocks them.
 - **GitHub Next `pdd-kit` Proof-Driven Development** - workflows for `pdd-plan`, `pdd-prove` (Verus, Lean 4, TLA+, Pulse-C/C#), mutant killing, and `proof_report` Trust Trail artifacts (**Proven** / **Tested** / **Trusted Assumptions**) surfaced directly in the dashboard.
@@ -47,7 +49,7 @@ T3 Code Agent(s)
    |  stdio (JSON-RPC)
    v
 t3-swarm mcp  --(auto-spawn & bearer token reload)-->  t3-swarm serve (127.0.0.1:4731)
-                                                          |-- Streamable HTTP MCP (/mcp, 32 tools)
+                                                          |-- Streamable HTTP MCP (/mcp, 34 tools)
                                                           |-- REST & WS API (/api/v1/*, v1 + v2)
                                                           |-- Embedded 5-Tab UI (/, /swarm/:id)
                                                           |-- Static Snapshot (/inline-html)
@@ -57,8 +59,8 @@ t3-swarm mcp  --(auto-spawn & bearer token reload)-->  t3-swarm serve (127.0.0.1
 ```
 
 - **Workspace crates:**
-  - `crates/t3-swarm-core`: SQLite WAL + FTS5 schema (`0001_init.sql`, `0002_v2_factory.sql`), 43 built-in profiles, pricing table, skill harvester, transcript sync, IDs, state machines, `@mention` parser, DAG cycle detector, bounce guard, and recursive spawn guardrails.
-  - `crates/t3-swarm-server`: `rmcp` MCP server (32 tools) & resources, `axum` REST/WS server (v1 + v2 routes, safe screenshot streaming, CSRF-guarded human gate approval), loopback security, `@monitor` watchdog, Auto-Mode-B Wake Bridge, `rust-embed` assets.
+  - `crates/t3-swarm-core`: SQLite WAL + FTS5 schema (`0001_init.sql`, `0002_v2_factory.sql`), 46 built-in profiles, pricing table, skill harvester, transcript sync, IDs, state machines, `@mention` parser, DAG cycle detector, bounce guard, and recursive spawn guardrails.
+  - `crates/t3-swarm-server`: `rmcp` MCP server (34 tools) & resources, `axum` REST/WS server (v1 + v2 routes, safe screenshot streaming, CSRF-guarded human gate approval), loopback security, `@monitor` watchdog, Auto-Mode-B Wake Bridge, `rust-embed` assets.
   - `crates/t3-swarm-cli`: `t3-swarm` binary (`mcp`, `serve`, `status`, `open`, `stop`, `install-skill`, `harvest-skills`, `sync-usage`, `skill-import`, `doctor`).
 - **Frontend:** `ui/` (`Vite` + `Preact` + `TypeScript` + `@xyflow/react` + `lucide-preact` + embedded `Inter` Variable font).
 - **Agent protocol skill:** [skill/SKILL.md](./skill/SKILL.md) (`name: t3-swarm`).

@@ -87,10 +87,11 @@
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  min-width: 270px;
-  max-width: min(350px, 92vw);
-  max-height: 320px;
+  width: min(480px, calc(100vw - 88px));
+  min-width: 0;
+  max-height: min(440px, 65dvh);
   overflow-y: auto;
+  overflow-x: hidden;
   background: var(--popover);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
@@ -109,6 +110,9 @@
   border-radius: 7px;
   background: transparent;
   text-align: left;
+  align-items: stretch;
+  white-space: normal;
+  font: inherit;
 }
 
 .switcherOption:hover,
@@ -118,16 +122,29 @@
 
 .switcherOptTop {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
   font-weight: 600;
+}
+
+.switcherOptTop .switcherTitle {
+  flex: 1 1 180px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+
+.switcherOptTop > :last-child {
+  flex-shrink: 0;
 }
 
 .switcherOptMeta {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   color: var(--muted-foreground);
   font-size: 12px;
   font-family: var(--font-mono);

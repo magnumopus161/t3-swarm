@@ -198,15 +198,15 @@ For skill creation, `profile-skill-architect` drafts the bundle and `profile-ski
 
 ## 4. Visual Tour of the T3 Code Dashboard
 
-Use the web dashboard in T3 Code's Preview panel for live updates. The inline MCP App shows a snapshot and supports manual updates via **Refresh swarm snapshot**. Hosts that ask for approval on each MCP tool call will only see prompts when opening a swarm or requesting an update or action.
+Use the web dashboard in T3 Code's Preview panel for live task, board and graph updates. Factory data, including readiness gates and telemetry, refreshes every 15 seconds while live Overview or Factory is visible, and remains a snapshot between requests. Use **Refresh gate status** or **Factory → Refresh** for an immediate update. Refresh pauses in hidden tabs and replay. The inline MCP App uses manual snapshot updates and never polls MCP tools. Screenshot/proof artifacts and human gate approval currently require the web dashboard.
 
-All screenshots below were captured live inside **T3 Code's Preview panel** (`1280x800`) against the self-hosted `t3-swarm` v2.1 dogfooding swarm (`swm_0sun61mttwn7`).
+Screenshots were refreshed on December 29, 2026 in **T3 Code's Preview panel** against the installed daemon. The images use the local dogfooding, Party Mode and regression swarms. The [extended screenshot tour](./SCREENSHOT_TOUR.md) includes the swarm switcher at 390 CSS pixels, readiness before and after approval, replay, task views, resource planning, searches, quota state and screenshot zoom. The [technical audit](./TECHNICAL_AUDIT_2026-12-29.md) records the fixes and test evidence.
 
 ### 4.1 Overview, PDD Proof Report & Stage Gates
 
 The **Overview** tab opens with the obsidian-and-bee header (swarm switcher, `Live` WebSocket indicator, member state counters, and `Close` control), task progress bar, bounce-budget guard, **PDD Proof Report Trust Trail** (`Proven` / `Tested` / `Trusted`), **Stage Gates** strip, and switchable task views (**Checklist**, **Kanban**, **Dependency DAG**).
 
-- Whenever a swarm registers `screenshot` artifacts, a **Visual Screenshot Timeline** strip appears above the task list with Prev/Next navigation and an Escape-dismissible zoom modal.
+- Whenever a swarm registers `screenshot` artifacts, a **Visual Screenshot Timeline** strip appears above the task list. Open a thumbnail to zoom. Tab and Shift+Tab cycle through the dialog controls. Escape closes the dialog and returns focus to the thumbnail. Prev/Next appears when multiple screenshots exist.
 - Pending gates with `requires_human_approval: true` render an inline **Approve Gate** button backed by `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` (requiring both CSRF validation and `X-T3-Swarm-Human: 1`).
 
 ![Overview tab showing task progress, PDD Proof Report Trust Trail, Stage Gates, and task checklist](./images/01-overview-factory-gates.png)
@@ -223,11 +223,21 @@ The **Board** tab is the append-only audit log of briefs, updates, reviews, verd
 
 ![Board tab showing filtered adversarial critique, rebuttal, ruling, and verdict messages](./images/03-board-adversarial-critiques.png)
 
+#### Live example: four-agent Party Mode roundtable
+
+Ask the Coordinator to run `/party-mode` with a specific architecture question. Architect, engineer, QA, and security reviewers receive the same question and constraints. Each returns a recommendation, caveat, and repository evidence. The Coordinator records the chosen option, rationale, dissent, and unresolved blockers in a `verdict` post.
+
+![Live Party Mode board in T3 Code showing security, architect, engineer, and QA reviews followed by the Coordinator verdict](./images/08-live-party-mode-board.png)
+
+This live capture shows all four independent reviews and the final consensus about implementation readiness. Use **Kind: review** to read the specialist findings, or **Kind: verdict** to find the decision. The message badges identify the author, role, provider, and linked task. **Follow: On** keeps the board near new messages. The `Live` indicator describes the dashboard connection; this roundtable had already finished when the screenshot was taken.
+
+Open the captured swarm on the same machine at [the live Party Mode board](http://127.0.0.1:4731/swarm/swm_0sviknd7arsb?tab=board). Swarm IDs and ports belong to the local installation; use `swarm_open_ui` to obtain the URL for another swarm.
+
 ### 4.4 Members, Specialist Profiles & Per-Member Telemetry
 
-The **Members** tab groups agents by live state (`Coordinator`, `Active`, `Waiting (0-token)`, `Paused (Quota)`, `Retired (Killed)`), showing each member's assigned specialist profile (`profile-architect`, `profile-backend-rust`, `profile-critic`, `profile-prover`, `profile-optimizer`), spawn depth (`d1`, `d2`), token/USD/cache-hit pill (highlighting `<40%` cache hit rates in warning amber), read cursor, and quick actions (**Graph**, **Switch Model**, **Kill**).
+The **Members** tab groups agents by state (`Coordinator`, `Active`, `Waiting`, `Paused (Quota)`, `Retired (Killed)`), showing each member's assigned specialist profile, spawn depth, token/USD/cache-hit pill, read cursor, and quick actions (**Graph**, **Switch Model**, **Kill**). The UI's “Waiting (0-token)” label describes the recorded member state; actual provider usage must be checked through telemetry and the host run state.
 
-![Members tab showing specialist profile badges, 0-token waiting states, and telemetry pills](./images/04-members-profiles-telemetry.png)
+![Members tab showing specialist profile badges, recorded waiting states, and telemetry pills](./images/04-members-profiles-telemetry.png)
 
 ### 4.5 Factory Control: Telemetry, Budgets & Prompt Cache
 
@@ -244,12 +254,14 @@ Inspect the same host snapshot with `t3-swarm doctor` or `GET /api/v1/system/res
 ### 4.6 Adversarial Debate, FTS5 Memory & Skills Catalog
 
 Scrolling down the **Factory** tab reveals:
-- **Debate & Critiques:** threaded `critique` / `rebuttal` / `ruling` cards with severity, round number, status, and clickable-looking `evidence_ref` chips. Resolving a thread via `ruling` closes both the root critique and any child rebuttals in the same swarm (`0 open / 6 total` below).
+- **Debate & Critiques:** threaded `critique` / `rebuttal` / `ruling` cards with severity, round number, status, and `evidence_ref` chips. The header counts open root critiques; historical reply status labels can differ from the current root decision.
 - **Persistent Memory (FTS5):** live BM25 full-text search filtered by tier (`semantic`, `episodic`, `lesson`, `decision`), confidence score, tags, and hit count.
-- **Skills Catalog:** searchable catalog of all 46 built-in specialist profiles plus harvested repository and local `SKILL.md` skills (68 indexed in the live capture below).
+- **Skills Catalog:** searchable catalog of built-in specialist profiles plus harvested repository and local `SKILL.md` skills. Counts depend on the installed catalog and active query.
 - **Quotas & Failover:** provider/model availability cards, reset timestamps, cooldown timers, and configured fallback routes.
 
-![Factory tab scrolled view showing resolved debate thread, FTS5 persistent memory, and 68-entry skills catalog](./images/06-factory-debates-memory-skills.png)
+![Factory tab showing critique threads and their evidence](./images/06-factory-debates-memory-skills.png)
+
+![Factory memory and skills search with current catalog results](./images/13-memory-skills.png)
 
 ---
 

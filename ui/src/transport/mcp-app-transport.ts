@@ -338,11 +338,22 @@ export class McpAppTransport implements SwarmTransport {
         this.callTool('swarm_telemetry', { swarm_id: swarmId }),
         this.callTool('swarm_critique', { swarm_id: swarmId, action: 'list' }).catch(() => null),
         this.callTool('swarm_checkpoint', { swarm_id: swarmId, action: 'list' }).catch(() => null),
-        this.callTool('swarm_factory_gate', { swarm_id: swarmId, action: 'list' }).catch(() => null),
+        this.callTool('swarm_factory_gate', { swarm_id: swarmId, action: 'list' }),
         this.callTool('swarm_quota_route', { action: 'list' }).catch(() => null),
       ]);
       if (!telemetry || typeof telemetry !== 'object' || !('total_tokens' in telemetry)) {
         return null;
+      }
+      const gates = Array.isArray(gatesRes)
+        ? gatesRes
+        : gatesRes && typeof gatesRes === 'object'
+          ? (gatesRes as Record<string, unknown>).stage_gates
+          : null;
+      if (!Array.isArray(gates) || gates.some((gate) =>
+        !gate || typeof gate !== 'object' || typeof gate.stage !== 'string' ||
+        !['pending', 'running', 'passed', 'failed', 'waived'].includes(gate.status)
+      )) {
+        throw new Error('Stage gate status is unavailable: invalid gate-list response.');
       }
       const listField = <T>(raw: unknown, key: string): T[] => {
         if (Array.isArray(raw)) return raw as T[];
@@ -358,12 +369,12 @@ export class McpAppTransport implements SwarmTransport {
         artifacts: [],
         critiques: listField(critiquesRes, 'critiques'),
         checkpoints: listField(checkpointsRes, 'checkpoints'),
-        stage_gates: listField(gatesRes, 'stage_gates'),
+        stage_gates: gates as SwarmV2Bundle['stage_gates'],
         quotas: listField(quotasRes, 'quotas'),
         kv: [],
       };
-    } catch {
-      return null;
+    } catch (err) {
+      throw err instanceof Error ? err : new Error(String(err));
     }
   }
 

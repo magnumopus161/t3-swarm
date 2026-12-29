@@ -1509,34 +1509,54 @@ pub fn init_factory_pipeline(
     template: Option<&str>,
     custom_stages: Option<&[CustomStageSpec]>,
 ) -> Result<Vec<StageGate>, CoreError> {
-    let existing = list_stage_gates(db, swarm_id)?;
-    if !existing.is_empty() {
-        return Ok(existing);
-    }
     let now = now_rfc3339();
     let tpl = template
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("software_factory");
-    let specs: Vec<(String, String, bool)> = if let Some(custom) = custom_stages.filter(|s| !s.is_empty()) {
-        custom
-            .iter()
-            .map(|c| (c.stage.trim().to_string(), c.name.trim().to_string(), c.requires_human_approval))
-            .collect()
-    } else {
-        let preset = match tpl {
-            "trading_quant" => TRADING_QUANT_GATES,
-            "content_automation" => CONTENT_AUTOMATION_GATES,
-            "math_research" => MATH_RESEARCH_GATES,
-            _ => SOFTWARE_FACTORY_GATES,
+    let specs: Vec<(String, String, bool)> =
+        if let Some(custom) = custom_stages.filter(|s| !s.is_empty()) {
+            custom
+                .iter()
+                .map(|c| {
+                    (
+                        c.stage.trim().to_string(),
+                        c.name.trim().to_string(),
+                        c.requires_human_approval,
+                    )
+                })
+                .collect()
+        } else {
+            let preset = match tpl {
+                "trading_quant" => TRADING_QUANT_GATES,
+                "content_automation" => CONTENT_AUTOMATION_GATES,
+                "math_research" => MATH_RESEARCH_GATES,
+                _ => SOFTWARE_FACTORY_GATES,
+            };
+            preset
+                .iter()
+                .map(|(st, name, req_human)| ((*st).to_string(), (*name).to_string(), *req_human))
+                .collect()
         };
-        preset
-            .iter()
-            .map(|(st, name, req_human)| ((*st).to_string(), (*name).to_string(), *req_human))
-            .collect()
-    };
+
+    let mut seen = std::collections::HashSet::new();
+    for (stage, name, _) in &specs {
+        if stage.is_empty() || name.is_empty() || !seen.insert(stage.as_str()) {
+            return Err(CoreError::InvalidArgument(
+                "Factory stages need unique nonempty keys and nonempty names".into(),
+            ));
+        }
+    }
 
     db.write(|tx| {
+        let existing = {
+            let mut stmt = tx.prepare("SELECT * FROM stage_gates WHERE swarm_id = ?1 ORDER BY rowid ASC")?;
+            stmt.query_map(params![swarm_id], map_stage_gate)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if !existing.is_empty() {
+            return Ok(existing);
+        }
         tx.execute(
             "UPDATE swarms SET pipeline_template = ?2, updated_at = ?3 WHERE swarm_id = ?1",
             params![swarm_id, tpl, now],
@@ -1685,6 +1705,64 @@ mod tests {
     use super::*;
     use crate::db::repo::{self, AddMemberRequest, InitSwarmRequest};
     use crate::domain::{MemberRole, WorkspaceMode};
+
+    #[test]
+    fn factory_init_rejects_duplicate_keys_and_is_atomic_under_concurrency() {
+        let db = SwarmDb::open_in_memory().unwrap();
+        let sid = repo::init_swarm(
+            &db,
+            &InitSwarmRequest {
+                title: "Concurrent factory".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .data
+        .swarm_id;
+        let stages = vec![
+            CustomStageSpec {
+                stage: "spec".into(),
+                name: "Spec".into(),
+                requires_human_approval: false,
+            },
+            CustomStageSpec {
+                stage: " spec ".into(),
+                name: "Other spec".into(),
+                requires_human_approval: true,
+            },
+        ];
+        assert!(init_factory_pipeline(&db, &sid, None, Some(&stages)).is_err());
+        assert!(list_stage_gates(&db, &sid).unwrap().is_empty());
+        let blank = vec![CustomStageSpec {
+            stage: " ".into(),
+            name: "Blank".into(),
+            requires_human_approval: false,
+        }];
+        assert!(init_factory_pipeline(&db, &sid, None, Some(&blank)).is_err());
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let db = db.clone();
+                let sid = sid.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    init_factory_pipeline(&db, &sid, None, None).unwrap()
+                })
+            })
+            .collect();
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(
+            list_stage_gates(&db, &sid).unwrap().len(),
+            SOFTWARE_FACTORY_GATES.len()
+        );
+        for result in &results {
+            assert_eq!(
+                result.iter().map(|g| &g.gate_id).collect::<Vec<_>>(),
+                results[0].iter().map(|g| &g.gate_id).collect::<Vec<_>>()
+            );
+        }
+    }
 
     #[test]
     fn v2_artifacts_telemetry_critique_checkpoint_memory_skills_quota_and_gates() {

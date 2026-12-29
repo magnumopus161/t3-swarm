@@ -32,7 +32,7 @@ body {
   font-family: var(--font-sans);
   font-size: 14px;
   font-optical-sizing: auto;
-  letter-spacing: -0.012em;
+  letter-spacing: normal;
   font-variant-numeric: tabular-nums;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;

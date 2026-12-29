@@ -72,7 +72,7 @@ class MockMcpHost {
         payload = { checkpoints: [{ checkpoint_id: 'chk_1' }] };
       } else if (params.name === 'swarm_factory_gate' && params.arguments.action === 'list') {
         omitStructured = true;
-        payload = { stage_gates: [{ gate_id: 'gat_1', stage: 'spec' }] };
+        payload = { stage_gates: [{ gate_id: 'gat_1', stage: 'spec', status: 'pending' }] };
       } else if (params.name === 'swarm_quota_route' && params.arguments.action === 'list') {
         omitStructured = true;
         payload = { quotas: [{ provider: 'openai', model: 'gpt-5', status: 'available' }] };

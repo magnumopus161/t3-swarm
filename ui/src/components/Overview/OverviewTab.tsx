@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
-import { Lock, ShieldCheck, X, ZoomIn } from 'lucide-preact';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Lock, RefreshCw, ShieldCheck, X, ZoomIn } from 'lucide-preact';
 import type { ControlAction } from '../../types/api';
 import {
   TASK_STATUSES,
@@ -40,10 +40,12 @@ export interface OverviewTabProps {
   isReplayMode?: boolean;
   busy?: boolean;
   v2Bundle?: SwarmV2Bundle | null;
+  v2Loading?: boolean;
   v2Error?: string | null;
   approvingGateId?: string | null;
   artifactUrlBuilder?: (artifactId: string) => string;
   onApproveStageGate?: (gateId: string) => Promise<void>;
+  onRefreshV2Bundle?: () => void;
   onChangeViewMode(mode: TaskViewMode): void;
   onSelectTask(taskId: TaskId | null): void;
   onOpenBoardForTask(taskId: TaskId): void;
@@ -110,11 +112,13 @@ export function OverviewTab({
   selectedTaskId,
   isReplayMode = false,
   busy = false,
-  v2Bundle = null,
+  v2Bundle: liveV2Bundle = null,
+  v2Loading = false,
   v2Error = null,
   approvingGateId = null,
   artifactUrlBuilder = defaultArtifactUrl,
   onApproveStageGate,
+  onRefreshV2Bundle,
   onChangeViewMode,
   onSelectTask,
   onOpenBoardForTask,
@@ -123,8 +127,63 @@ export function OverviewTab({
 }: OverviewTabProps) {
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
   const [zoomedArtifact, setZoomedArtifact] = useState<Artifact | null>(null);
+  const zoomDialogRef = useRef<HTMLDivElement>(null);
+  // Factory bundles describe current state and are not part of deterministic replay.
+  const v2Bundle = isReplayMode ? null : liveV2Bundle;
+  const zoomOpen = zoomedArtifact !== null;
+
+  useLayoutEffect(() => {
+    if (!zoomOpen) return;
+    const dialog = zoomDialogRef.current;
+    if (!dialog) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const controls = () => Array.from(dialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]',
+    ));
+    const focusFirst = () => (controls()[0] ?? dialog).focus();
+    focusFirst();
+    const containFocus = (event: FocusEvent) => {
+      if (event.target instanceof Node && !dialog.contains(event.target)) focusFirst();
+    };
+    const trapTab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const targets = controls();
+      const first = targets[0] ?? dialog;
+      const last = targets[targets.length - 1] ?? dialog;
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', trapTab, true);
+    document.addEventListener('focusin', containFocus);
+    return () => {
+      document.removeEventListener('keydown', trapTab, true);
+      document.removeEventListener('focusin', containFocus);
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [zoomOpen]);
+
+  useEffect(() => {
+    if (isReplayMode) setZoomedArtifact(null);
+  }, [isReplayMode]);
 
   const stageGates = v2Bundle?.stage_gates ?? [];
+  const readinessGate = stageGates.find((gate) => gate.stage === 'implementation_readiness');
+  const readinessState = v2Loading
+    ? 'loading'
+    : v2Error
+      ? 'unavailable'
+      : !v2Bundle
+        ? 'unknown'
+        : !readinessGate
+      ? 'unconfigured'
+      : readinessGate.status === 'passed'
+        ? 'passed'
+        : 'waiting';
   const artifacts = v2Bundle?.artifacts ?? [];
   const screenshots = useMemo(
     () => artifacts.filter((a) => a.kind === 'screenshot'),
@@ -361,8 +420,59 @@ export function OverviewTab({
       )}
 
       {/* Stage-Gate Strip */}
-      {stageGates.length > 0 && (
-        <section class={styles.v2Section} aria-label="Stage gates">
+      <section
+        class={styles.readinessSection}
+        aria-label="Implementation readiness"
+        aria-live="polite"
+        data-readiness-status={readinessState}
+      >
+        <div class={styles.readinessCopy}>
+          <div class={styles.readinessTitle}>Implementation readiness</div>
+          {isReplayMode ? (
+            <p>Readiness and Factory data are not part of event replay. Return to Live to view current gate status.</p>
+          ) : v2Loading ? (
+            <p>
+              {v2Bundle
+                ? 'Refreshing readiness status. The previous result is not confirmed yet.'
+                : 'Checking the latest readiness status…'}
+            </p>
+          ) : v2Error ? (
+            <p>Readiness status is unavailable. {v2Error}</p>
+          ) : !v2Bundle ? (
+            <p>Readiness status is unknown until gate data loads.</p>
+          ) : !readinessGate ? (
+            <p>No implementation readiness gate is configured. The dashboard cannot confirm that new tasks are protected by this gate.</p>
+          ) : readinessGate.status === 'passed' ? (
+            <p>Implementation readiness passed. New tasks can start when their other dependencies are ready.</p>
+          ) : (
+            <p>
+              <strong>Waiting for implementation readiness.</strong>{' '}
+              New tasks stay pending until the gate passes. Current gate status: {readinessGate.status}.
+            </p>
+          )}
+          {!v2Loading && !v2Error && readinessGate?.notes && (
+            <p class={styles.readinessNotes}>{readinessGate.notes}</p>
+          )}
+          {!isReplayMode && <p class={styles.readinessFreshness}>Status uses the latest gate data loaded in this dashboard.</p>}
+          {!v2Loading && !v2Error && readinessGate && (
+            <a class={styles.readinessLink} href="#stage-gates">View Stage Gates</a>
+          )}
+        </div>
+        {!isReplayMode && onRefreshV2Bundle && (
+          <button
+            type="button"
+            class={`${shared.btn} ${shared.btnSm}`}
+            disabled={isReplayMode || busy || v2Loading}
+            onClick={onRefreshV2Bundle}
+          >
+            <RefreshCw size={13} aria-hidden="true" />
+            {v2Loading ? 'Refreshing…' : 'Refresh gate status'}
+          </button>
+        )}
+      </section>
+
+      {!v2Loading && !v2Error && stageGates.length > 0 && (
+        <section id="stage-gates" class={styles.v2Section} aria-label="Stage gates">
           <div class={styles.v2SectionHead}>
             <div class={styles.v2SectionTitle}>
               <span>Stage Gates</span>
@@ -376,11 +486,6 @@ export function OverviewTab({
               {stageGates.filter((g) => g.status === 'passed').length}/{stageGates.length} passed
             </span>
           </div>
-          {v2Error && (
-            <div class={`${shared.banner} ${shared.bannerError} ${styles.gateErrorBanner}`} role="alert">
-              <span>{v2Error}</span>
-            </div>
-          )}
           <div class={styles.gateStrip}>
             {stageGates.map((gate, idx) => {
               const statusColor = stageGateStatusColorVar(gate.status);
@@ -941,6 +1046,8 @@ export function OverviewTab({
       {zoomedArtifact && (
         <div
           class={shared.modalBackdrop}
+          ref={zoomDialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label={zoomedArtifact.title}

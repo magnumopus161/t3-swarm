@@ -269,6 +269,65 @@
   margin: 10px 14px 0;
 }
 
+.readinessSection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px;
+  border: 1px solid color-mix(in srgb, var(--warning) 34%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 6%, var(--card));
+  box-shadow: inset 3px 0 var(--warning);
+}
+.readinessCopy {
+  display: grid;
+  gap: 3px;
+  min-width: min(100%, 260px);
+  flex: 1 1 320px;
+}
+.readinessTitle {
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+}
+.readinessCopy p {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.readinessCopy .readinessNotes,
+.readinessCopy .readinessFreshness {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+.readinessSection[data-readiness-status='passed'] {
+  border-color: color-mix(in srgb, var(--success) 34%, var(--border));
+  background: color-mix(in srgb, var(--success) 6%, var(--card));
+  box-shadow: inset 3px 0 var(--success);
+}
+.readinessSection[data-readiness-status='unknown'],
+.readinessSection[data-readiness-status='unavailable'],
+.readinessSection[data-readiness-status='loading'],
+.readinessSection[data-readiness-status='unconfigured'] {
+  border-color: var(--border);
+  background: var(--card);
+  box-shadow: inset 3px 0 var(--muted-foreground);
+}
+.readinessSection > button {
+  flex: 0 0 auto;
+}
+.readinessLink {
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  width: fit-content;
+}
+
 .gateStrip {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));

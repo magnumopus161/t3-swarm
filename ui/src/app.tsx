@@ -286,10 +286,12 @@ export function App() {
             isReplayMode={isReplay}
             busy={controlBusy.value}
             v2Bundle={bundle}
+            v2Loading={v2Loading.value}
             v2Error={v2Error.value}
             approvingGateId={approvingGateId.value}
             artifactUrlBuilder={getArtifactFileUrl}
             onApproveStageGate={approveStageGate}
+            onRefreshV2Bundle={() => void refreshV2Bundle(swarm.swarm_id)}
             onChangeViewMode={(m) => {
               taskViewMode.value = m;
             }}
@@ -373,6 +375,12 @@ export function App() {
             onOpenThreadLink={openExternalLink}
           />
         ) : (
+          <>
+          {isReplay && (
+            <div class={styles.banner} role="status">
+              Factory shows current data, not the selected replay event. Return to Live to monitor gate changes.
+            </div>
+          )}
           <FactoryTab
             swarm={swarm}
             bundle={bundle}
@@ -384,6 +392,7 @@ export function App() {
             onListQuotas={listQuotas}
             onGetSystemResources={getSystemResources}
           />
+          </>
         )}
       </main>
     </div>

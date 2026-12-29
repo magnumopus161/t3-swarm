@@ -382,7 +382,8 @@ async fn websocket_catchup_and_live_stream_ordered_and_deduplicated() {
     )
     .unwrap();
 
-    for i in 1..=2 {
+    // Exceed both the SQLite page size and broadcast capacity.
+    for i in 1..=5001 {
         repo::post_board(
             &db,
             &PostBoardRequest {
@@ -417,6 +418,19 @@ async fn websocket_catchup_and_live_stream_ordered_and_deduplicated() {
 
     let port = port_rx.await.unwrap();
     let ws_url = format!("ws://127.0.0.1:{port}/api/v1/swarms/{sid}/ws?since_seq=0");
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut rejected = ws_url.clone().into_client_request().unwrap();
+    rejected.headers_mut().insert("Origin", "https://untrusted.example".parse().unwrap());
+    let rejected = tokio_tungstenite::connect_async(rejected).await.unwrap_err();
+    match rejected {
+        tokio_tungstenite::tungstenite::Error::Http(response) => assert_eq!(response.status(), 403),
+        error => panic!("expected origin rejection, got {error}"),
+    }
+    let mut allowed = ws_url.clone().into_client_request().unwrap();
+    allowed.headers_mut().insert("Origin", format!("http://127.0.0.1:{port}").parse().unwrap());
+    let (mut browser_stream, _) = tokio_tungstenite::connect_async(allowed).await.unwrap();
+    browser_stream.close(None).await.unwrap();
+    // Native loopback clients without Origin remain supported.
     let (mut ws_stream, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
 
     // Receive all catch-up events in strict event_seq order

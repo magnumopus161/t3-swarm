@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::domain::now_rfc3339;
 use crate::error::CoreError;
@@ -7,8 +7,12 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (1, include_str!("../../migrations/0001_init.sql")),
     (2, include_str!("../../migrations/0002_v2_factory.sql")),
     (3, include_str!("../../migrations/0003_reliability.sql")),
+    (
+        4,
+        include_str!("../../migrations/0004_stage_gate_uniqueness.sql"),
+    ),
 ];
-const MAX_SUPPORTED_VERSION: u32 = 3;
+const MAX_SUPPORTED_VERSION: u32 = 4;
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), CoreError> {
     conn.execute_batch(
@@ -83,14 +87,14 @@ mod tests {
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
 
         run_migrations(&mut conn).unwrap();
-        assert_eq!(schema_version(&conn), "3");
+        assert_eq!(schema_version(&conn), "4");
         assert!(table_exists(&conn, "agent_calibration"));
         assert!(table_exists(&conn, "blind_votes"));
         assert!(table_exists(&conn, "reliability_evals"));
 
         // Re-running migrations must be a no-op.
         run_migrations(&mut conn).unwrap();
-        assert_eq!(schema_version(&conn), "3");
+        assert_eq!(schema_version(&conn), "4");
     }
 
     #[test]
@@ -115,10 +119,54 @@ mod tests {
         .unwrap();
 
         run_migrations(&mut conn).unwrap();
-        assert_eq!(schema_version(&conn), "3");
+        assert_eq!(schema_version(&conn), "4");
         assert!(table_exists(&conn, "agent_calibration"));
         assert!(table_exists(&conn, "blind_votes"));
         assert!(table_exists(&conn, "reliability_evals"));
+    }
+
+    #[test]
+    fn duplicate_gate_upgrade_archives_originals_and_requires_reapproval() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute_batch("CREATE TABLE kv_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT;").unwrap();
+        for (_, sql) in &MIGRATIONS[..3] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch("INSERT OR REPLACE INTO kv_meta VALUES ('schema_version','3','old');
+            INSERT INTO swarms (swarm_id,title,created_at,updated_at) VALUES ('swm_000000000001','Legacy','old','old');
+            INSERT INTO stage_gates (gate_id,swarm_id,stage,name,status,requires_human_approval,approved_by_human,updated_at)
+            VALUES ('gat_a','swm_000000000001','implementation_readiness','Readiness','passed',0,0,'old'),
+                   ('gat_b','swm_000000000001',' implementation_readiness ','Human readiness','passed',1,1,'old'),
+                   ('gat_c','swm_000000000001',' ','Unnamed','passed',1,1,'old'),
+                   ('gat_d','swm_000000000001','legacy_unnamed_gat_c','Existing custom key','passed',1,1,'old'),
+                   ('gat_e','swm_000000000001','legacy_unnamed_6761745F63_0','Another existing key','passed',0,0,'old'),
+                   ('gat_f','swm_000000000001',' legacy_unnamed_6761745F63_1 ','Trimmed existing key','passed',0,0,'old');").unwrap();
+        run_migrations(&mut conn).unwrap();
+        let row: (String, i64, i64) = conn.query_row(
+            "SELECT status, requires_human_approval, approved_by_human FROM stage_gates WHERE stage='implementation_readiness'", [],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(row, ("pending".into(), 1, 0));
+        let archived: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM stage_gate_reconciliation_archive",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(archived, 3);
+        let remaining: i64 = conn
+            .query_row("SELECT count(*) FROM stage_gates", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 5);
+        let repaired: (String, String, i64) = conn.query_row(
+            "SELECT stage, status, approved_by_human FROM stage_gates WHERE gate_id='gat_c'", [],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(repaired, ("legacy_unnamed_6761745F63_2".into(), "pending".into(), 0));
+        assert!(conn.execute("INSERT INTO stage_gates (gate_id,swarm_id,stage,name,updated_at) VALUES ('gat_x','swm_000000000001','implementation_readiness','Duplicate','new')",[]).is_err());
+        assert!(conn.execute("INSERT INTO stage_gates (gate_id,swarm_id,stage,name,updated_at) VALUES ('gat_y','swm_000000000001',' ','Blank','new')",[]).is_err());
+        run_migrations(&mut conn).unwrap();
+        assert_eq!(schema_version(&conn), "4");
     }
 
     #[test]
@@ -133,7 +181,7 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO kv_meta (key, value, updated_at) VALUES ('schema_version', '4', '2026-01-01T00:00:00Z')",
+            "INSERT INTO kv_meta (key, value, updated_at) VALUES ('schema_version', '5', '2026-01-01T00:00:00Z')",
             [],
         )
         .unwrap();
@@ -142,8 +190,8 @@ mod tests {
         assert!(matches!(
             err,
             CoreError::SchemaVersionTooNew {
-                found: 4,
-                supported: 3
+                found: 5,
+                supported: 4
             }
         ));
     }
@@ -210,13 +258,14 @@ mod tests {
         )
         .unwrap();
         // Reject invalid method enum.
-        assert!(conn
-            .execute(
+        assert!(
+            conn.execute(
                 "INSERT INTO reliability_evals (eval_id, swarm_id, target_id, method, created_at)
                  VALUES ('evl_2', 'swm_000000000001', 'tsk_1', 'unknown', '2026-01-01T00:00:00Z')",
                 [],
             )
-            .is_err());
+            .is_err()
+        );
         // Reject out-of-range posterior_prob.
         assert!(conn
             .execute(

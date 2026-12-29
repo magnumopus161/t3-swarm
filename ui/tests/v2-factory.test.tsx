@@ -19,6 +19,7 @@ import {
   type SwarmStats,
   type SwarmV2Bundle,
   type SystemResources,
+  type Task,
 } from '../src/types/domain';
 
 const SWARM_ID = 'swm_v2factory01';
@@ -362,6 +363,33 @@ function makeBundle(overrides: Partial<SwarmV2Bundle> = {}): SwarmV2Bundle {
   };
 }
 
+function makeTask(overrides: Partial<Task> = {}): Task {
+  return {
+    swarm_id: SWARM_ID,
+    task_id: 'tsk_running',
+    parent_task_id: null,
+    title: 'Existing running task',
+    description: null,
+    status: 'in_progress',
+    priority: 1,
+    owner_member_id: null,
+    reviewer_member_id: null,
+    owned_paths: [],
+    verification_cmd: null,
+    attempt_count: 1,
+    max_attempts: 3,
+    blocked_reason: null,
+    auto_blocked_by_dep: false,
+    result_summary: null,
+    metadata: {},
+    created_at: '2026-12-28T15:00:00Z',
+    updated_at: '2026-12-28T15:00:00Z',
+    started_at: '2026-12-28T15:01:00Z',
+    completed_at: null,
+    ...overrides,
+  };
+}
+
 const SAMPLE_RESOURCES: SystemResources = {
   logical_cpus: 12,
   physical_cpus: 6,
@@ -433,6 +461,11 @@ describe('v2.0 Factory UI', () => {
     expect(within(specCard as HTMLElement).queryByRole('button', { name: 'Approve Gate' })).toBeNull();
     expect(within(approvedCard as HTMLElement).queryByRole('button', { name: 'Approve Gate' })).toBeNull();
     expect(within(approvedCard as HTMLElement).getByText('Human approved')).toBeTruthy();
+    expect(
+      within(screen.getByRole('region', { name: 'Implementation readiness' })).getByText(
+        /No implementation readiness gate is configured/,
+      ),
+    ).toBeTruthy();
 
     const approveBtn = within(humanCard as HTMLElement).getByRole('button', { name: 'Approve Gate' });
     fireEvent.click(approveBtn);
@@ -445,15 +478,224 @@ describe('v2.0 Factory UI', () => {
     expect(thumbImg.getAttribute('src')).toBe('/api/v1/artifacts/art_shot_1/file');
 
     // Clicking opens zoom modal; Escape closes it
-    fireEvent.click(screen.getByRole('button', { name: 'Inspect screenshot: Overview dark theme' }));
+    const opener = screen.getByRole('button', { name: 'Inspect screenshot: Overview dark theme' });
+    opener.focus();
+    fireEvent.click(opener);
     expect(screen.getByRole('dialog', { name: 'Overview dark theme' })).toBeTruthy();
+    const closePreview = screen.getByRole('button', { name: 'Close preview' });
+    expect(document.activeElement).toBe(closePreview);
+    fireEvent.keyDown(closePreview, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(document.activeElement).toBe(closePreview);
+    opener.focus();
+    expect(document.activeElement).toBe(closePreview);
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Overview dark theme' })).toBeNull();
+    expect(document.activeElement).toBe(opener);
 
     // Reopen and close via Close preview button
     fireEvent.click(screen.getByRole('button', { name: 'Inspect screenshot: Overview dark theme' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
     expect(screen.queryByRole('dialog', { name: 'Overview dark theme' })).toBeNull();
+  });
+
+  it('does not combine current Factory gates with historical task replay', () => {
+    render(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId={null}
+        isReplayMode
+        v2Bundle={makeBundle()}
+        onRefreshV2Bundle={vi.fn()}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={vi.fn()}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/not part of event replay/)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Stage gates' })).toBeNull();
+    expect(screen.queryByText('Human approved')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Refresh gate status' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'PDD Proof Report summary' })).toBeNull();
+  });
+
+  it('shows shared readiness waiting state, refresh, and leaves running task status intact', () => {
+    const refresh = vi.fn();
+    const readinessGate: StageGate = {
+      ...SAMPLE_GATES[0],
+      gate_id: 'gat_readiness',
+      stage: 'implementation_readiness',
+      name: 'Implementation readiness',
+      status: 'pending',
+      notes: 'Acceptance criteria need test evidence',
+    };
+    const runningTask = makeTask();
+    render(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[runningTask]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId={null}
+        v2Bundle={makeBundle({ stage_gates: [readinessGate] })}
+        onRefreshV2Bundle={refresh}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={vi.fn()}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+
+    const readiness = screen.getByRole('region', { name: 'Implementation readiness' });
+    expect(within(readiness).getByText(/Waiting for implementation readiness/)).toBeTruthy();
+    expect(within(readiness).getByText(/New tasks stay pending/)).toBeTruthy();
+    expect(within(readiness).getByRole('link', { name: 'View Stage Gates' }).getAttribute('href')).toBe('#stage-gates');
+    expect(screen.getByText('in progress')).toBeTruthy();
+    fireEvent.click(within(readiness).getByRole('button', { name: 'Refresh gate status' }));
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it('clears the wait only when the loaded readiness gate passes', () => {
+    const readinessGate: StageGate = {
+      ...SAMPLE_GATES[0],
+      gate_id: 'gat_readiness',
+      stage: 'implementation_readiness',
+      name: 'Implementation readiness',
+      status: 'passed',
+    };
+    render(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId={null}
+        v2Bundle={makeBundle({ stage_gates: [readinessGate] })}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={vi.fn()}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+
+    const readiness = screen.getByRole('region', { name: 'Implementation readiness' });
+    expect(within(readiness).getByText(/Implementation readiness passed/)).toBeTruthy();
+    expect(within(readiness).queryByText(/Waiting for implementation readiness/)).toBeNull();
+  });
+
+  it('keeps unavailable and unconfigured readiness states distinct, refreshes stale data, and offers retry', () => {
+    const refresh = vi.fn();
+    const { rerender } = render(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId={null}
+        v2Bundle={null}
+        v2Error="Network down"
+        onRefreshV2Bundle={refresh}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={vi.fn()}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+
+    let readiness = screen.getByRole('region', { name: 'Implementation readiness' });
+    expect(within(readiness).getByText(/Readiness status is unavailable/)).toBeTruthy();
+    expect(within(readiness).getByText(/Network down/)).toBeTruthy();
+
+    const passedButStale: StageGate = {
+      ...SAMPLE_GATES[0],
+      gate_id: 'gat_readiness',
+      stage: 'implementation_readiness',
+      name: 'Implementation readiness',
+      status: 'passed',
+    };
+    rerender(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId={null}
+        v2Bundle={makeBundle({ stage_gates: [passedButStale] })}
+        v2Error="Refresh timed out"
+        onRefreshV2Bundle={refresh}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={vi.fn()}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+
+    readiness = screen.getByRole('region', { name: 'Implementation readiness' });
+    expect(within(readiness).getByText(/Readiness status is unavailable/)).toBeTruthy();
+    expect(within(readiness).queryByText(/Implementation readiness passed/)).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Stage gates' })).toBeNull();
+
+    rerender(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId={null}
+        v2Bundle={makeBundle({ stage_gates: [passedButStale] })}
+        v2Loading
+        onRefreshV2Bundle={refresh}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={vi.fn()}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+
+    readiness = screen.getByRole('region', { name: 'Implementation readiness' });
+    expect(within(readiness).getByText(/previous result is not confirmed/)).toBeTruthy();
+    expect(within(readiness).queryByText(/Implementation readiness passed/)).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Stage gates' })).toBeNull();
+
+    rerender(
+      <OverviewTab
+        swarm={makeSwarm()}
+        stats={makeStats()}
+        tasks={[]}
+        dependencies={[]}
+        members={[]}
+        viewMode="checklist"
+        selectedTaskId={null}
+        v2Bundle={makeBundle({ stage_gates: [] })}
+        onRefreshV2Bundle={refresh}
+        onChangeViewMode={vi.fn()}
+        onSelectTask={vi.fn()}
+        onOpenBoardForTask={vi.fn()}
+        onFocusMemberOnGraph={vi.fn()}
+      />,
+    );
+
+    readiness = screen.getByRole('region', { name: 'Implementation readiness' });
+    expect(within(readiness).getByText(/No implementation readiness gate is configured/)).toBeTruthy();
+    fireEvent.click(within(readiness).getByRole('button', { name: 'Refresh gate status' }));
+    expect(refresh).toHaveBeenCalledOnce();
   });
 
   it('renders profile_id, spawn_depth, and cache hit warning styling in MembersTab', () => {

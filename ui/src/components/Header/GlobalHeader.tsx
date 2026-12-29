@@ -146,14 +146,12 @@ export function GlobalHeader({
                 swarms.map((item) => {
                   const selected = item.swarm.swarm_id === activeSwarm?.swarm_id;
                   return (
-                    <Button
-                      variant="plain"
-                      size="plain"
+                    <button
                       key={item.swarm.swarm_id}
                       type="button"
                       role="option"
                       aria-selected={selected}
-                      className={`${styles.switcherOption} ${selected ? styles.switcherOptionActive : ''}`}
+                      class={`${styles.switcherOption} ${selected ? styles.switcherOptionActive : ''}`}
                       onClick={() => {
                         setSwitcherOpen(false);
                         onSelectSwarm(item.swarm.swarm_id);
@@ -174,7 +172,7 @@ export function GlobalHeader({
                           </span>
                         )}
                       </div>
-                    </Button>
+                    </button>
                   );
                 })
               )}

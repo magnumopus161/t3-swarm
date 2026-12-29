@@ -97,6 +97,25 @@ export const themePreference = signal<ThemePreference>(getInitialThemePreference
 const checkpointCache = new Map<EventSeq, ReplayState>();
 let currentTransport: SwarmTransport | null = null;
 let unsubscribeStream: Unsubscribe | null = null;
+let selectionGeneration = 0;
+let bundleGeneration = 0;
+let bundleRefreshTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopBundleRefresh(): void {
+  if (bundleRefreshTimer !== null) clearInterval(bundleRefreshTimer);
+  bundleRefreshTimer = null;
+}
+
+function startBundleRefresh(transport: SwarmTransport): void {
+  stopBundleRefresh();
+  if (transport.surface !== 'web') return;
+  bundleRefreshTimer = setInterval(() => {
+    if (currentTransport !== transport || !activeSwarmId.value || loading.value || v2Loading.value) return;
+    if (mode.value !== 'live' || !['overview', 'factory'].includes(activeTab.value)) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    void refreshV2Bundle();
+  }, 15_000);
+}
 
 export const latestEventSeq = computed<EventSeq>(() => {
   const evs = events.value;
@@ -213,14 +232,19 @@ export function markBoardReadUpTo(seq: PostSeq): void {
 }
 
 export async function refreshSwarmList(): Promise<SwarmSummary[]> {
-  if (!currentTransport) return [];
-  const list = await currentTransport.listSwarms();
-  swarms.value = list;
+  const transport = currentTransport;
+  if (!transport) return [];
+  const list = await transport.listSwarms();
+  if (currentTransport === transport) swarms.value = list;
   return list;
 }
 
 export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<void> {
-  if (!currentTransport) return;
+  const transport = currentTransport;
+  if (!transport) return;
+  const generation = ++selectionGeneration;
+  ++bundleGeneration;
+  const isCurrent = () => currentTransport === transport && selectionGeneration === generation && activeSwarmId.value === swarmId;
   if (unsubscribeStream) {
     unsubscribeStream();
     unsubscribeStream = null;
@@ -237,11 +261,16 @@ export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<v
   highlightedPostSeq.value = null;
   boardFilter.value = { ...DEFAULT_FILTER };
   errorMessage.value = null;
+  controlBusy.value = false;
+  approvingGateId.value = null;
   v2Bundle.value = null;
   v2Error.value = null;
+  v2Loading.value = false;
+  latestSnapshot.value = null;
+  events.value = [];
   loading.value = true;
 
-  if (updateUrl && currentTransport.surface === 'web' && typeof window !== 'undefined') {
+  if (updateUrl && transport.surface === 'web' && typeof window !== 'undefined') {
     const desired = `/swarm/${encodeURIComponent(swarmId)}`;
     if (window.location.pathname !== desired) {
       window.history.pushState({ swarmId }, '', desired + window.location.search);
@@ -249,7 +278,8 @@ export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<v
   }
 
   try {
-    const snap = await currentTransport.getSnapshot(swarmId);
+    const snap = await transport.getSnapshot(swarmId);
+    if (!isCurrent()) return;
     latestSnapshot.value = snap;
     const normalized = normalizeEvents(snap.events ?? []);
     events.value = normalized;
@@ -266,14 +296,14 @@ export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<v
     }
 
     loading.value = false;
-    if (currentTransport.surface === 'web') void refreshV2Bundle(swarmId);
+    if (transport.surface === 'web') void refreshV2Bundle(swarmId);
 
     // Fetch full historical events in background if snapshot only included a slice
-    if (currentTransport.surface === 'web' && (normalized.length === 0 || normalized[0].event_seq > 1)) {
-      void currentTransport
+    if (transport.surface === 'web' && (normalized.length === 0 || normalized[0].event_seq > 1)) {
+      void transport
         .getEvents(swarmId, 0)
         .then((evRes) => {
-          if (activeSwarmId.value === swarmId && evRes.events.length > 0) {
+          if (isCurrent() && evRes.events.length > 0) {
             checkpointCache.clear();
             mergeIncomingEvents(evRes.events);
           }
@@ -281,46 +311,59 @@ export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<v
         .catch(() => {});
     }
 
-    unsubscribeStream = currentTransport.subscribe(swarmId, maxSeq, {
+    unsubscribeStream = transport.subscribe(swarmId, maxSeq, {
       onStateChange: (state, detail) => {
+        if (!isCurrent()) return;
         connectionState.value = state;
         connectionDetail.value = detail ?? null;
       },
       onEvents: (batch) => {
+        if (!isCurrent()) return;
         mergeIncomingEvents(batch);
       },
       onSnapshot: (updatedSnap) => {
+        if (!isCurrent() || updatedSnap.swarm.swarm_id !== swarmId) return;
         latestSnapshot.value = updatedSnap;
         if (updatedSnap.events.length > 0) {
           mergeIncomingEvents(updatedSnap.events);
         }
       },
       onSnapshotRefreshRequired: () => {
+        if (!isCurrent()) return;
         void selectSwarm(swarmId, false);
       },
       onSwarmHint: (hintId) => {
+        if (!isCurrent()) return;
         if (hintId && hintId !== activeSwarmId.value) {
           void selectSwarm(hintId, false);
         }
       },
       onError: (err) => {
+        if (!isCurrent()) return;
         errorMessage.value = err.message;
       },
     });
   } catch (err) {
+    if (!isCurrent()) return;
     loading.value = false;
     errorMessage.value = err instanceof Error ? err.message : String(err);
   }
 }
 
 export async function bootstrapTransport(transport: SwarmTransport): Promise<void> {
+  ++selectionGeneration;
+  ++bundleGeneration;
+  unsubscribeStream?.();
+  unsubscribeStream = null;
   currentTransport = transport;
+  startBundleRefresh(transport);
   applyThemePreference(themePreference.value, false);
   loading.value = true;
   errorMessage.value = null;
 
   try {
     const list = await transport.listSwarms();
+    if (currentTransport !== transport) return;
     swarms.value = list;
 
     const urlSwarmId = transport.surface === 'web' ? parseSwarmIdFromPathname() : null;
@@ -339,6 +382,7 @@ export async function bootstrapTransport(transport: SwarmTransport): Promise<voi
       connectionState.value = 'connected';
     }
   } catch (err) {
+    if (currentTransport !== transport) return;
     loading.value = false;
     connectionState.value = 'disconnected';
     errorMessage.value = err instanceof Error ? err.message : String(err);
@@ -350,62 +394,71 @@ export async function refreshSwarmSnapshot(): Promise<void> {
   const transport = currentTransport;
   if (!sid || !transport || loading.value) return;
 
+  const generation = selectionGeneration;
+  const isCurrent = () => activeSwarmId.value === sid && currentTransport === transport && selectionGeneration === generation;
   loading.value = true;
   errorMessage.value = null;
   try {
     const snap = await transport.getSnapshot(sid);
-    if (activeSwarmId.value === sid && currentTransport === transport) {
+    if (isCurrent()) {
       latestSnapshot.value = snap;
       mergeIncomingEvents(snap.events);
     }
   } catch (err) {
-    if (activeSwarmId.value === sid) {
+    if (isCurrent()) {
       errorMessage.value = err instanceof Error ? err.message : String(err);
     }
   } finally {
-    if (activeSwarmId.value === sid) loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 }
 
 export async function sendControlAction(action: ControlAction): Promise<void> {
   const sid = activeSwarmId.value;
-  if (!sid || !currentTransport) return;
+  const transport = currentTransport;
+  if (!sid || !transport) return;
+  const generation = selectionGeneration;
+  const isCurrent = () => currentTransport === transport && activeSwarmId.value === sid && selectionGeneration === generation;
   controlBusy.value = true;
   errorMessage.value = null;
   try {
-    await currentTransport.sendControl(sid, action);
+    await transport.sendControl(sid, action);
     // Refresh snapshot on MCP App or as immediate reconciliation
-    if (currentTransport.surface === 'mcp-app') {
-      const snap = await currentTransport.getSnapshot(sid);
-      latestSnapshot.value = snap;
+    if (isCurrent() && transport.surface === 'mcp-app') {
+      const snap = await transport.getSnapshot(sid);
+      if (isCurrent()) latestSnapshot.value = snap;
     }
     void refreshSwarmList().catch(() => {});
   } catch (err) {
-    errorMessage.value = err instanceof Error ? err.message : String(err);
+    if (isCurrent()) errorMessage.value = err instanceof Error ? err.message : String(err);
     throw err;
   } finally {
-    controlBusy.value = false;
+    if (isCurrent()) controlBusy.value = false;
   }
 }
 
 export async function refreshV2Bundle(swarmId?: SwarmId): Promise<SwarmV2Bundle | null> {
   const sid = swarmId ?? activeSwarmId.value;
-  if (!sid || !currentTransport) return null;
+  const transport = currentTransport;
+  if (!sid || !transport || sid !== activeSwarmId.value) return null;
+  const selection = selectionGeneration;
+  const generation = ++bundleGeneration;
+  const isCurrent = () => currentTransport === transport && activeSwarmId.value === sid && selectionGeneration === selection && bundleGeneration === generation;
   v2Loading.value = true;
   v2Error.value = null;
   try {
-    const bundle = await currentTransport.getV2Bundle(sid);
-    if (activeSwarmId.value === sid) {
+    const bundle = await transport.getV2Bundle(sid);
+    if (isCurrent()) {
       v2Bundle.value = bundle;
     }
     return bundle;
   } catch (err) {
-    if (activeSwarmId.value === sid) {
+    if (isCurrent()) {
       v2Error.value = err instanceof Error ? err.message : String(err);
     }
     return null;
   } finally {
-    if (activeSwarmId.value === sid) {
+    if (isCurrent()) {
       v2Loading.value = false;
     }
   }
@@ -413,17 +466,20 @@ export async function refreshV2Bundle(swarmId?: SwarmId): Promise<SwarmV2Bundle 
 
 export async function approveStageGate(gateId: string, notes?: string): Promise<void> {
   const sid = activeSwarmId.value;
-  if (!sid || !currentTransport) return;
+  const transport = currentTransport;
+  if (!sid || !transport) return;
+  const generation = selectionGeneration;
+  const isCurrent = () => currentTransport === transport && activeSwarmId.value === sid && selectionGeneration === generation;
   approvingGateId.value = gateId;
   v2Error.value = null;
   try {
-    await currentTransport.approveStageGate(sid, gateId, notes);
-    await refreshV2Bundle(sid);
+    await transport.approveStageGate(sid, gateId, notes);
+    if (isCurrent()) await refreshV2Bundle(sid);
   } catch (err) {
-    v2Error.value = err instanceof Error ? err.message : String(err);
+    if (isCurrent()) v2Error.value = err instanceof Error ? err.message : String(err);
     throw err;
   } finally {
-    if (approvingGateId.value === gateId) {
+    if (isCurrent() && approvingGateId.value === gateId) {
       approvingGateId.value = null;
     }
   }
@@ -469,6 +525,9 @@ export function notifyHostSize(heightPx: number): void {
 }
 
 export function disposeStore(): void {
+  ++selectionGeneration;
+  ++bundleGeneration;
+  stopBundleRefresh();
   replayController.dispose();
   v2Bundle.value = null;
   v2Loading.value = false;

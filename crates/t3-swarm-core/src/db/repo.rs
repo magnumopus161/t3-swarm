@@ -2264,25 +2264,25 @@ pub fn update_task(db: &SwarmDb, req: &UpdateTaskRequest) -> Result<MutationOutc
                     expected.as_str(),
                 )));
             }
-            if expected == TaskStatus::Pending && req.status == Some(TaskStatus::InProgress) {
-                let waiting: bool = tx.query_row(
-                    "SELECT EXISTS(
-                        SELECT 1 FROM task_dependencies d
-                        LEFT JOIN tasks upstream
-                          ON upstream.swarm_id = d.swarm_id
-                         AND upstream.task_id = d.depends_on_task_id
-                        WHERE d.swarm_id = ?1 AND d.task_id = ?2
-                          AND (upstream.status IS NULL OR upstream.status NOT IN ('done', 'cancelled'))
-                    )",
-                    params![req.swarm_id, req.task_id],
-                    |row| row.get(0),
-                )?;
-                if waiting {
-                    return Err(CoreError::Conflict(format!(
-                        "Task '{}' has unfinished dependencies",
-                        task.task_id,
-                    )));
-                }
+        }
+        if req.status == Some(TaskStatus::InProgress) && task.status != TaskStatus::InProgress {
+            let waiting: bool = tx.query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM task_dependencies d
+                    LEFT JOIN tasks upstream
+                      ON upstream.swarm_id = d.swarm_id
+                     AND upstream.task_id = d.depends_on_task_id
+                    WHERE d.swarm_id = ?1 AND d.task_id = ?2
+                      AND (upstream.status IS NULL OR upstream.status NOT IN ('done', 'cancelled'))
+                )",
+                params![req.swarm_id, req.task_id],
+                |row| row.get(0),
+            )?;
+            if waiting {
+                return Err(CoreError::Conflict(format!(
+                    "Task '{}' has unfinished dependencies",
+                    task.task_id,
+                )));
             }
         }
         let now = now_rfc3339();
@@ -3136,6 +3136,35 @@ mod tests {
             Err(CoreError::CycleDetected { .. })
         ));
         assert_eq!(get_ready_tasks(&db, &sid).unwrap().len(), 1);
+
+        // Ordinary updates and control actions must obey the same DAG invariant as claims.
+        let start: UpdateTaskRequest = serde_json::from_value(json!({
+            "swarm_id": sid, "task_id": t2.data.task_id, "status": "in_progress"
+        }))
+        .unwrap();
+        assert!(matches!(
+            update_task(&db, &start),
+            Err(CoreError::Conflict(_))
+        ));
+        let control: ControlRequest = serde_json::from_value(json!({
+            "swarm_id": sid,
+            "action": {"type": "update_task", "task_id": t2.data.task_id, "status": "in_progress"}
+        }))
+        .unwrap();
+        assert!(matches!(
+            apply_control(&db, &control),
+            Err(CoreError::Conflict(_))
+        ));
+        assert_eq!(
+            list_tasks(&db, &sid, None, None)
+                .unwrap()
+                .0
+                .into_iter()
+                .find(|t| t.task_id == t2.data.task_id)
+                .unwrap()
+                .status,
+            TaskStatus::Pending
+        );
 
         // Anti-ping-pong budget escalates to coordinator at 6th reversal
         let mut last_post_res = None;

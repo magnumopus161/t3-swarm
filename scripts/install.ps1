@@ -197,7 +197,27 @@ try {
 if ($Backup) {
     Remove-Item -LiteralPath $Backup -Force -ErrorAction SilentlyContinue
 }
+Get-ChildItem -LiteralPath $InstallDir -Filter "t3-swarm.exe.old-*" -File -ErrorAction SilentlyContinue | ForEach-Object {
+    Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+}
 Write-Host "Installed: $TargetExe" -ForegroundColor Green
+
+# Ensure InstallDir is on the user's persistent PATH so `t3-swarm` works in new terminals.
+$NormInstallDir = $InstallDir.TrimEnd('\')
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+$PathEntries = @()
+if ($UserPath) {
+    $PathEntries = $UserPath -split ';' | Where-Object { $_ -and $_.Trim() -ne '' }
+}
+$AlreadyOnPath = $PathEntries | Where-Object { $_.Trim().TrimEnd('\') -ieq $NormInstallDir }
+if (-not $AlreadyOnPath) {
+    $NewUserPath = (@($PathEntries) + $InstallDir) -join ';'
+    [Environment]::SetEnvironmentVariable("Path", $NewUserPath, "User")
+    $env:Path = "$env:Path;$InstallDir"
+    Write-Host "Added to User PATH: $InstallDir (open a new terminal to pick it up)" -ForegroundColor Green
+} else {
+    Write-Host "Already in User PATH: $InstallDir" -ForegroundColor DarkGray
+}
 
 # Sync SKILL.md using the embedded command (fallback to copying file from repo)
 $SkillFallback = Join-Path $SourceRoot "skill\SKILL.md"

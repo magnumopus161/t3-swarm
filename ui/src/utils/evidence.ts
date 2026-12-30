@@ -134,8 +134,14 @@ export function parseSummarySections(summary: string | null | undefined): {
     buf.length = 0;
   };
 
+  let inFence = false;
   for (const line of summary.split(/\r?\n/)) {
-    const match = HEADING_RE.exec(line);
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      if (active) buf.push(line);
+      continue;
+    }
+    const match = !inFence ? HEADING_RE.exec(line) : null;
     if (match) {
       flush();
       const heading = match[1].toLowerCase().replace(/\s+/g, ' ').replace(/:$/, '');

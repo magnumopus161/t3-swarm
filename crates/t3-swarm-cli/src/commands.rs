@@ -1005,9 +1005,15 @@ pub fn cmd_set_human_passphrase(paths: &RuntimePaths, clear: bool) -> Result<(),
     std::io::stdin()
         .read_line(&mut line)
         .map_err(|e| format!("failed to read passphrase: {e}"))?;
-    let pass = line.trim_end_matches(&['\r', '\n'][..]);
-    if pass.trim().is_empty() {
+    let pass = line.trim_end_matches(&['\r', '\n'][..]).trim();
+    if pass.is_empty() {
         return Err("passphrase must not be empty (use --clear to remove)".into());
+    }
+    if pass.chars().count() < 8 {
+        return Err("passphrase must be at least 8 characters long".into());
+    }
+    if !pass.is_ascii() {
+        return Err("passphrase must contain only ASCII characters for HTTP header compatibility".into());
     }
     let hashed = t3_swarm_core::config::hash_human_passphrase(pass);
     v2_repo::set_meta(&db, t3_swarm_core::config::HUMAN_PASSPHRASE_META_KEY, &hashed)

@@ -116,6 +116,7 @@ The daemon validates and persists the DAG through `swarm_apply_plan`. The T3 Cod
 | `t3-swarm status` | Print JSON status of the running daemon |
 | `t3-swarm open [swarm_id] [--print-only]` | Ensure daemon is running and open/print dashboard URL |
 | `t3-swarm stop` | Gracefully shut down the running daemon |
+| `t3-swarm set-human-passphrase [--clear]` | Set or clear a salted iterated SHA-256 human gate approval passphrase (min 8 ASCII chars) |
 | `t3-swarm install-skill [--dir <path>] [--force]` | Write embedded `SKILL.md` to Claude, Codex, and Agents skill directories |
 | `t3-swarm harvest-skills [path] [--dry-run]` | Scan repo manifests, recent git-fix lessons, and local `SKILL.md` files into `skills_catalog` and memory |
 | `t3-swarm sync-usage [--swarm <id>] [--member <name>] [--path <path>] [--dry-run]` | Parse local Claude/Codex/Antigravity JSONL transcripts and record token/cache usage idempotently |
@@ -132,6 +133,7 @@ The daemon validates and persists the DAG through `swarm_apply_plan`. The T3 Cod
 | `T3_SWARM_WAKE_MODE` | `auto` | `auto` enables Mode B when `T3_SWARM_WAKE_RPC_URL`, `T3_ACP_MCP_CALL`, or `T3_ACP_MCP_NODE` is present; set `coordinator` to force Mode A |
 | `T3_SWARM_WAKE_RPC_URL` | *(unset)* | Loopback JSON-RPC endpoint for Mode B (`127.0.0.1`, `localhost`, or `::1` only) |
 | `T3_SWARM_WAKE_RPC_TOKEN` | *(unset)* | Optional bearer token for `T3_SWARM_WAKE_RPC_URL` |
+| `T3_SWARM_HUMAN_PASSPHRASE` | *(unset)* | Optional passphrase overriding the DB hash for human gate approvals; hides `<meta name="t3-swarm-human-token">` from `GET /` |
 
 ## Development & Testing
 
@@ -162,7 +164,7 @@ cargo build --release
 - v2.0 Software Factory & PDD Kit spec: [docs/spec/05-v2-software-factory-and-pdd.md](./docs/spec/05-v2-software-factory-and-pdd.md)
 - Mathematical Reliability Engine spec: [docs/spec/06-mathematical-reliability-engine.md](./docs/spec/06-mathematical-reliability-engine.md)
 - v2.1 Autonomous Optimizer & Universal Domain Packs spec: [docs/spec/07-v2.1-autonomous-optimizer-and-universal-domains.md](./docs/spec/07-v2.1-autonomous-optimizer-and-universal-domains.md)
-- Agent protocol skill (v2.0): [skill/SKILL.md](./skill/SKILL.md)
+- Agent protocol skill (v2.2): [skill/SKILL.md](./skill/SKILL.md)
 - Source repository: [github.com/magnumopus161/t3-swarm](https://github.com/magnumopus161/t3-swarm)
 
 ## License

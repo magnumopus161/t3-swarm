@@ -315,7 +315,7 @@ In v2.1, `t3-swarm-core` ships a declarative 5-block **`DomainPack`** schema (`a
   - **Tier 1 (Reversible Write):** the Coordinator follows the pack's verifier and evidence requirements for changes such as branch commits and staging docs.
   - **Tier 2 (Irreversible / External Side-Effect):** the daemon enforces human approval on marked gates. The pack's SPRT, Conformal and artifact requirements belong to the Coordinator's verification rubric and must be reviewed before requesting approval.
 
-`swarm_domain_pack` (lookup or selection) and `swarm_factory_init` return `gate_enforcement` to identify which checks run in the daemon. Factory does not ingest trusted statistical evaluations or automatically check the pack's required artifacts. A passed gate alone does not supply evidence of these checks.
+`swarm_domain_pack` (lookup or selection) and `swarm_factory_init` return `gate_enforcement` to identify which checks run in the daemon. For Tier 2 gates requiring human approval, `statistical_checks` is `daemon_enforced_when_eval_present`: when a `reliability_evals` snapshot exists for the gate/stage, Conformal abstention, SPRT `reject`/`continue`, or partial-only blind-vote evaluations block `passed` with `409 Conflict` (unless a human explicitly chooses `waived`). Pack-level required artifact lists remain Coordinator review steps.
 
 When selecting the cloud pack from a task brief, an unambiguous AWS, Azure, GCP or Cloudflare match selects that vendor's architect. Generic and multi-cloud briefs, and direct pack lookups without a brief, use the general architect.
 
@@ -382,6 +382,7 @@ Use `swarm_apply_plan` with a `swarm_id` and a `plan` of tasks. Each task suppli
 | `t3-swarm status` | Print daemon running status, PID, port, and data directory |
 | `t3-swarm open [swarm_id] [--print-only]` | Ensure daemon is running and open or print dashboard URL |
 | `t3-swarm stop` | Gracefully shut down the running daemon |
+| `t3-swarm set-human-passphrase [--clear]` | Set or clear a salted iterated SHA-256 human gate approval passphrase (min 8 ASCII chars; restart daemon to apply) |
 | `t3-swarm install-skill [--dir <path>] [--force]` | Install embedded `SKILL.md` to Claude, Codex, and Agents directories |
 | `t3-swarm harvest-skills [path] [--dry-run]` | Index repo manifests, recent git-fix lessons, and local `SKILL.md` files |
 | `t3-swarm sync-usage [--swarm <id>] [--member <name>] [--path <p>] [--dry-run]` | Import Claude/Codex/Antigravity JSONL transcript usage idempotently |
@@ -398,6 +399,7 @@ Use `swarm_apply_plan` with a `swarm_id` and a `plan` of tasks. Each task suppli
 | `T3_SWARM_WAKE_MODE` | `auto` | `auto` activates Mode B when RPC/ACP env vars exist; `coordinator` forces Mode A |
 | `T3_SWARM_WAKE_RPC_URL` | *(unset)* | Optional loopback JSON-RPC wake endpoint (`127.0.0.1`, `localhost`, `::1` only) |
 | `T3_SWARM_WAKE_RPC_TOKEN` | *(unset)* | Optional bearer token for `T3_SWARM_WAKE_RPC_URL` |
+| `T3_SWARM_HUMAN_PASSPHRASE` | *(unset)* | Optional passphrase enabling passphrase mode for human gate approval (omits HTML meta token from `GET /`, rate-limits failures) |
 
 ### Troubleshooting
 

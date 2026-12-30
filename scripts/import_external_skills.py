@@ -395,6 +395,7 @@ def collect_candidates(repo: RepoSpec, tarball_bytes: bytes) -> tuple[list[dict[
     accepted: list[dict[str, Any]] = []
     rejected_counts: dict[str, int] = {}
     used_ids: set[str] = set()
+    total_uncompressed = 0
 
     def reject(reason: str) -> None:
         rejected_counts[reason] = rejected_counts.get(reason, 0) + 1
@@ -454,6 +455,10 @@ def collect_candidates(repo: RepoSpec, tarball_bytes: bytes) -> tuple[list[dict[
             if member.size > 512_000:
                 reject("file_too_large")
                 continue
+            total_uncompressed += member.size
+            if total_uncompressed > 100_000_000:
+                reject("archive_uncompressed_limit_exceeded")
+                break
 
             fobj = tf.extractfile(member)
             if fobj is None:
@@ -598,9 +603,13 @@ class McpClient:
 
 
 def load_daemon_config() -> tuple[int, str]:
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
+    custom_home = os.environ.get("T3_SWARM_HOME")
+    if custom_home:
+        cfg_path = Path(custom_home) / "daemon.json"
+    elif (local_app_data := os.environ.get("LOCALAPPDATA")):
         cfg_path = Path(local_app_data) / "t3-swarm" / "daemon.json"
+    elif sys.platform == "darwin":
+        cfg_path = Path.home() / "Library" / "Application Support" / "t3-swarm" / "daemon.json"
     else:
         xdg = os.environ.get("XDG_STATE_HOME") or os.environ.get("XDG_DATA_HOME")
         if xdg:
@@ -620,19 +629,23 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0, help="Optional cap on total upserted skills (0 = all).")
     args = parser.parse_args()
 
+    if args.limit < 0:
+        parser.error("--limit must be >= 0")
+
     selected = [r for r in REPOS if not args.repo or r.key in args.repo]
     all_entries: list[dict[str, Any]] = []
 
     for repo in selected:
         print(f"Downloading {repo.owner}/{repo.repo}@{repo.sha[:10]} ({repo.license})...")
-        tarball = download_tarball(repo)
-        print(f"  Fetched {len(tarball):,} bytes into memory.")
-        accepted, rejected = collect_candidates(repo, tarball)
-        print(f"  Accepted: {len(accepted)} | Rejected: {sum(rejected.values())} {rejected}")
-        all_entries.extend(accepted)
+        try:
+            tarball = download_tarball(repo)
+            print(f"  Fetched {len(tarball):,} bytes into memory.")
+            accepted, rejected = collect_candidates(repo, tarball)
+            print(f"  Accepted: {len(accepted)} | Rejected: {sum(rejected.values())} {rejected}")
+            all_entries.extend(accepted)
+        except Exception as exc:
+            print(f"  ERROR processing {repo.owner}/{repo.repo}: {exc}", file=sys.stderr)
 
-    if args.limit < 0:
-        parser.error("--limit must be >= 0")
     if args.limit > 0:
         all_entries = all_entries[: args.limit]
 

@@ -54,6 +54,7 @@ export interface OverviewTabProps {
   v2Loading?: boolean;
   v2Error?: string | null;
   approvingGateId?: string | null;
+  approveGateError?: string | null;
   artifactUrlBuilder?: (artifactId: string) => string;
   onApproveStageGate?: (gateId: string) => Promise<void>;
   onRefreshV2Bundle?: () => void;
@@ -129,6 +130,7 @@ export function OverviewTab({
   v2Loading = false,
   v2Error = null,
   approvingGateId = null,
+  approveGateError = null,
   artifactUrlBuilder = defaultArtifactUrl,
   onApproveStageGate,
   onRefreshV2Bundle,
@@ -678,6 +680,11 @@ export function OverviewTab({
               {gateStatusUnknown ? 'Status unknown' : `${stageGates.filter((g) => g.status === 'passed').length}/${stageGates.length} passed`}
             </span>
           </div>
+          {approveGateError && (
+            <div role="alert" style={{ color: 'var(--danger, #e5484d)', fontSize: '12px', marginBottom: '8px' }}>
+              {approveGateError}
+            </div>
+          )}
           <div class={styles.gateStrip}>
             {stageGates.map((gate, idx) => {
               const statusColor = gateStatusUnknown ? 'var(--muted-foreground)' : stageGateStatusColorVar(gate.status);
@@ -916,7 +923,7 @@ export function OverviewTab({
                         flexShrink: 0,
                       }}
                     >
-                      {task.status === 'done' ? <CheckIcon size={14} /> : <span style={{ fontFamily: 'var(--font-mono)' }}>●</span>}
+                      {task.status === 'done' ? <CheckIcon size={14} /> : <span aria-hidden="true" style={{ fontFamily: 'var(--font-mono)' }}>●</span>}
                     </span>
                     <span class={styles.taskId}>{task.task_id}</span>
                     <TaskStatusBadge status={task.status} />

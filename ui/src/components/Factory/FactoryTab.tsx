@@ -265,7 +265,6 @@ export function FactoryTab({
   const runSkillsSearch = async (q: string, appendOffset?: number) => {
     const reqId = ++skillReqRef.current;
     setSkillsBusy(true);
-    if (appendOffset === undefined) setSubmittedSkillQuery(q);
     try {
       if (onSearchSkillsPage) {
         const page = await onSearchSkillsPage(q, {
@@ -273,16 +272,32 @@ export function FactoryTab({
           ...(appendOffset !== undefined ? { offset: appendOffset } : {}),
         });
         if (skillReqRef.current !== reqId) return;
-        setSkills((prev) => (appendOffset !== undefined ? [...prev, ...page.skills] : page.skills));
+        if (appendOffset === undefined) {
+          setSubmittedSkillQuery(q);
+          setSkills(page.skills);
+        } else {
+          setSkills((prev) => {
+            const seen = new Set(prev.map((s) => s.skill_id));
+            const next = [...prev];
+            for (const item of page.skills) {
+              if (!seen.has(item.skill_id)) {
+                seen.add(item.skill_id);
+                next.push(item);
+              }
+            }
+            return next;
+          });
+        }
         setSkillsNextOffset(page.next_offset);
       } else {
         const results = await onSearchSkills(q);
         if (skillReqRef.current !== reqId) return;
+        setSubmittedSkillQuery(q);
         setSkills(results);
         setSkillsNextOffset(null);
       }
     } catch {
-      // Keep prior results if endpoint fails or is unavailable
+      // Keep prior results and submittedSkillQuery consistent if endpoint fails
     } finally {
       if (skillReqRef.current === reqId) setSkillsBusy(false);
     }
@@ -389,6 +404,13 @@ export function FactoryTab({
         ? Math.min(100, Math.round((telemetry.total_tokens / telemetry.token_budget) * 100))
         : null;
 
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const copyRecommendedEnv = () => {
     if (!resources) return;
     const { recommended_env: env } = resources;
@@ -399,7 +421,11 @@ export function FactoryTab({
     ].join('\n');
     void navigator.clipboard?.writeText(text).then(() => {
       setEnvCopied(true);
-      setTimeout(() => setEnvCopied(false), 1200);
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setEnvCopied(false);
+        copyTimerRef.current = null;
+      }, 1200);
     });
   };
 
@@ -418,7 +444,7 @@ export function FactoryTab({
           <button
             type="button"
             class={`${shared.btn} ${shared.btnSm}`}
-            disabled={loading || quotasBusy || resourcesBusy}
+            disabled={loading || quotasBusy || resourcesBusy || leaderboardBusy}
             onClick={() => {
               onRefresh();
               void runQuotaRefresh();
@@ -975,6 +1001,7 @@ export function FactoryTab({
                 class={styles.searchForm}
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (skillsBusy) return;
                   void runSkillsSearch(skillQuery);
                 }}
               >

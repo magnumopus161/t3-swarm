@@ -7,6 +7,7 @@ import {
   activeSwarmId,
   activeTab,
   approveStageGate,
+  approveGateError,
   approvingGateId,
   boardFilter,
   boardFollow,
@@ -304,6 +305,7 @@ export function App() {
             v2Loading={v2Loading.value}
             v2Error={v2Error.value}
             approvingGateId={approvingGateId.value}
+            approveGateError={approveGateError.value}
             artifactUrlBuilder={getArtifactFileUrl}
             onApproveStageGate={approveStageGate}
             onRefreshV2Bundle={() => void refreshV2Bundle(swarm.swarm_id)}

@@ -55,13 +55,29 @@ pub fn verify_human_approval_token(
     headers: &HeaderMap,
 ) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
     if let Some(ref stored_hash) = state.human_passphrase_hash {
+        if let Some(retry_after) = state.passphrase_retry_after_secs() {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({
+                    "error": {
+                        "code": "RATE_LIMITED",
+                        "message": format!("Too many failed human passphrase attempts; retry in {retry_after}s."),
+                        "retryable": true,
+                        "details": { "retry_after_secs": retry_after }
+                    }
+                })),
+            ));
+        }
         let ok = headers
             .get(HUMAN_APPROVAL_PASSPHRASE_HEADER)
             .and_then(|v| v.to_str().ok())
+            .map(str::trim)
             .is_some_and(|raw| !raw.is_empty() && t3_swarm_core::config::verify_human_passphrase(stored_hash, raw));
         return if ok {
+            state.clear_passphrase_failures();
             Ok(())
         } else {
+            state.record_passphrase_failure();
             Err((
                 StatusCode::FORBIDDEN,
                 Json(json!({
@@ -116,9 +132,21 @@ fn token_matches(expected: &str, supplied: &str) -> bool {
 
 /// Anti-DNS-rebinding guard applied across all daemon endpoints.
 pub async fn loopback_host_guard(req: Request, next: Next) -> Response {
-    if let Some(host) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok())
-        && !is_loopback_host(host)
-    {
+    let Some(host) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Missing or invalid Host header rejected (DNS rebinding guard).",
+                    "retryable": false,
+                    "details": {}
+                }
+            })),
+        )
+            .into_response();
+    };
+    if !is_loopback_host(host) {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({

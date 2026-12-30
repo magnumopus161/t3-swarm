@@ -1,7 +1,8 @@
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "t3-swarm\bin"),
     [string]$Repo = "magnumopus161/t3-swarm",
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$AllowUnverified
 )
 
 $ErrorActionPreference = "Stop"
@@ -58,8 +59,46 @@ if ((Test-Path -LiteralPath $CargoToml) -and (-not $SkipBuild)) {
     $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("t3-swarm-install-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
     try {
+        if (-not $Asset.browser_download_url -or -not $Asset.browser_download_url.StartsWith("https://")) {
+            throw "Refusing to download release asset from non-HTTPS URL: $($Asset.browser_download_url)"
+        }
         $ZipPath = Join-Path $TmpDir $Asset.name
         Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $ZipPath
+
+        # Verify SHA-256 digest from GitHub release metadata or companion checksum asset.
+        $ActualHash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $ExpectedHash = $null
+        if ($Asset.digest -and $Asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
+            $ExpectedHash = $Matches[1].ToLowerInvariant()
+        } else {
+            $ChecksumAsset = $Release.assets | Where-Object {
+                $_.name -eq "$($Asset.name).sha256" -or $_.name -eq "SHA256SUMS" -or $_.name -eq "checksums.txt"
+            } | Select-Object -First 1
+            if ($ChecksumAsset -and $ChecksumAsset.browser_download_url.StartsWith("https://")) {
+                $SumText = (Invoke-WebRequest -Uri $ChecksumAsset.browser_download_url -UseBasicParsing).Content
+                foreach ($Line in ($SumText -split "`r?`n")) {
+                    if ($Line -match '([0-9a-fA-F]{64})\s+\*?(.+)$') {
+                        $CandHash = $Matches[1].ToLowerInvariant()
+                        $CandName = $Matches[2].Trim()
+                        if ($CandName -eq $Asset.name -or $ChecksumAsset.name -eq "$($Asset.name).sha256") {
+                            $ExpectedHash = $CandHash
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        if ($ExpectedHash) {
+            if ($ActualHash -ne $ExpectedHash) {
+                throw "Release archive SHA-256 mismatch! Expected $ExpectedHash, got $ActualHash"
+            }
+            Write-Host "Verified SHA-256: $ActualHash" -ForegroundColor Green
+        } elseif (-not $AllowUnverified) {
+            throw "Release does not provide a SHA-256 digest or checksum file. Re-run with -AllowUnverified to bypass."
+        } else {
+            Write-Warning "Skipping SHA-256 verification because -AllowUnverified was supplied (SHA256=$ActualHash)."
+        }
+
         Expand-Archive -LiteralPath $ZipPath -DestinationPath $TmpDir -Force
         $Found = Get-ChildItem -LiteralPath $TmpDir -Recurse -Filter "t3-swarm.exe" | Select-Object -First 1
         if (-not $Found) { throw "t3-swarm.exe not found inside release archive" }
@@ -80,7 +119,8 @@ try {
 
     if (Test-Path -LiteralPath $TargetExe) {
         $OldPid = $null
-        $DaemonJson = Join-Path $env:LOCALAPPDATA "t3-swarm\daemon.json"
+        $SwarmHome = if ($env:T3_SWARM_HOME) { $env:T3_SWARM_HOME } else { Join-Path $env:LOCALAPPDATA "t3-swarm" }
+        $DaemonJson = Join-Path $SwarmHome "daemon.json"
         if (Test-Path -LiteralPath $DaemonJson) {
             try {
                 $OldPid = (Get-Content -LiteralPath $DaemonJson -Raw | ConvertFrom-Json).pid
@@ -91,9 +131,16 @@ try {
         & $TargetExe stop | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not stop the existing daemon (exit $LASTEXITCODE)." }
         if ($OldPid) {
+            $Stopped = $false
             for ($i = 0; $i -lt 25; $i++) {
-                if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { break }
+                if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) {
+                    $Stopped = $true
+                    break
+                }
                 Start-Sleep -Milliseconds 200
+            }
+            if (-not $Stopped) {
+                throw "Existing daemon PID $OldPid did not exit within 5s."
             }
         }
         $Backup = "$TargetExe.old-" + (Get-Date -Format "yyyyMMddHHmmssfff") + "-" + [Guid]::NewGuid().ToString("N")
@@ -113,9 +160,16 @@ try {
 
     try {
         Rename-Item -LiteralPath $StagedExe -NewName (Split-Path -Leaf $TargetExe)
-        $VerOut = & $TargetExe --version 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            throw "Installed binary smoke check failed (exit $LASTEXITCODE): $VerOut"
+        $PrevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $VerOut = & $TargetExe --version 2>&1
+            $VerExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $PrevEap
+        }
+        if ($VerExit -ne 0) {
+            throw "Installed binary smoke check failed (exit $VerExit): $VerOut"
         }
     } catch {
         $InstallErr = $_
@@ -140,7 +194,9 @@ try {
     }
 }
 
-if ($Backup) { Write-Host "Backed up previous binary to $Backup" }
+if ($Backup) {
+    Remove-Item -LiteralPath $Backup -Force -ErrorAction SilentlyContinue
+}
 Write-Host "Installed: $TargetExe" -ForegroundColor Green
 
 # Sync SKILL.md using the embedded command (fallback to copying file from repo)

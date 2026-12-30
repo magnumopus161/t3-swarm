@@ -92,6 +92,7 @@ export const v2Bundle = signal<SwarmV2Bundle | null>(null);
 export const v2Loading = signal<boolean>(false);
 export const v2Error = signal<string | null>(null);
 export const approvingGateId = signal<string | null>(null);
+export const approveGateError = signal<string | null>(null);
 
 export const mode = signal<'live' | 'replay'>('live');
 export const replaySeq = signal<EventSeq>(0);
@@ -103,6 +104,7 @@ const checkpointCache = new Map<EventSeq, ReplayState>();
 let currentTransport: SwarmTransport | null = null;
 let unsubscribeStream: Unsubscribe | null = null;
 let selectionGeneration = 0;
+let v2InFlight = false;
 let bundleGeneration = 0;
 let bundleRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -270,6 +272,8 @@ export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<v
   errorMessage.value = null;
   controlBusy.value = false;
   approvingGateId.value = null;
+  approveGateError.value = null;
+  v2InFlight = false;
   v2Bundle.value = null;
   v2Error.value = null;
   v2Loading.value = false;
@@ -452,10 +456,11 @@ export async function refreshV2Bundle(
   const transport = currentTransport;
   if (!sid || !transport || sid !== activeSwarmId.value) return null;
   const silent = Boolean(opts?.silent) && v2Bundle.value !== null;
-  if (silent && v2Loading.value) return null;
+  if (silent && (v2Loading.value || v2InFlight)) return null;
   const selection = selectionGeneration;
   const generation = ++bundleGeneration;
   const isCurrent = () => currentTransport === transport && activeSwarmId.value === sid && selectionGeneration === selection && bundleGeneration === generation;
+  v2InFlight = true;
   if (!silent) {
     v2Loading.value = true;
     v2Error.value = null;
@@ -468,13 +473,18 @@ export async function refreshV2Bundle(
     }
     return bundle;
   } catch (err) {
-    if (isCurrent()) {
+    // Only mark v2Error (which blanks gate/pipeline status) on explicit loads or when no bundle is loaded yet;
+    // transient silent-poll failures keep the last loaded bundle usable.
+    if (isCurrent() && !silent) {
       v2Error.value = err instanceof Error ? err.message : String(err);
     }
     return null;
   } finally {
-    if (isCurrent() && !silent) {
-      v2Loading.value = false;
+    if (isCurrent()) {
+      v2InFlight = false;
+      if (!silent) {
+        v2Loading.value = false;
+      }
     }
   }
 }
@@ -486,12 +496,12 @@ export async function approveStageGate(gateId: string, notes?: string): Promise<
   const generation = selectionGeneration;
   const isCurrent = () => currentTransport === transport && activeSwarmId.value === sid && selectionGeneration === generation;
   approvingGateId.value = gateId;
-  v2Error.value = null;
+  approveGateError.value = null;
   try {
     await transport.approveStageGate(sid, gateId, notes);
     if (isCurrent()) await refreshV2Bundle(sid);
   } catch (err) {
-    if (isCurrent()) v2Error.value = err instanceof Error ? err.message : String(err);
+    if (isCurrent()) approveGateError.value = err instanceof Error ? err.message : String(err);
     throw err;
   } finally {
     if (isCurrent() && approvingGateId.value === gateId) {
@@ -564,7 +574,9 @@ export function disposeStore(): void {
   v2Bundle.value = null;
   v2Loading.value = false;
   v2Error.value = null;
+  v2InFlight = false;
   approvingGateId.value = null;
+  approveGateError.value = null;
   if (unsubscribeStream) {
     unsubscribeStream();
     unsubscribeStream = null;

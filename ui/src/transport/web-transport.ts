@@ -179,9 +179,14 @@ export class WebTransport implements SwarmTransport {
         typeof window !== 'undefined' && typeof window.prompt === 'function'
           ? window.prompt('Enter human approval passphrase to unlock this gate:')
           : null;
-      if (!passphrase) {
+      if (!passphrase || !passphrase.trim()) {
         throw new Error('Human gate approval cancelled: passphrase is required.');
       }
+      const trimmedPassphrase = passphrase.trim();
+      if (!/^[\x20-\x7e]+$/.test(trimmedPassphrase)) {
+        throw new Error('Human approval passphrase must contain only printable ASCII characters.');
+      }
+      passphrase = trimmedPassphrase;
     }
     const humanToken = passphraseRequired ? null : readHumanApprovalToken();
     try {
@@ -512,7 +517,14 @@ export class WebTransport implements SwarmTransport {
 
   async openExternalLink(url: string): Promise<void> {
     if (typeof window !== 'undefined') {
-      window.open(url, '_blank', 'noopener,noreferrer');
+      try {
+        const parsed = new URL(url, window.location.href);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+        }
+      } catch {
+        // Ignore malformed or disallowed URL schemes
+      }
     }
   }
 

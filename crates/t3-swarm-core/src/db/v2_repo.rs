@@ -1830,20 +1830,24 @@ pub fn update_stage_gate(
         }
 
         // Enforce live Conformal / SPRT reliability snapshots targeting this Tier 2 gate.
+        // Ignore partial blind-vote snapshots so allow_partial=true cannot shadow a full eval,
+        // and match target_id case-insensitively against both stage and gate_id.
         // Humans may still explicitly choose 'waived' to override after reviewing the abstention.
         if existing.requires_human_approval && status == StageGateStatus::Passed {
-            let latest_eval: Option<(i64, Option<String>, String)> = tx
+            let latest_full_eval: Option<(i64, Option<String>, String)> = tx
                 .query_row(
                     "SELECT conformal_abstain, sprt_decision, eval_id
                      FROM reliability_evals
-                     WHERE swarm_id = ?1 AND (target_id = ?2 OR target_id = ?3)
+                     WHERE swarm_id = ?1
+                       AND (LOWER(target_id) = LOWER(?2) OR LOWER(target_id) = LOWER(?3))
+                       AND COALESCE(json_extract(metadata_json, '$.partial'), 0) = 0
                      ORDER BY created_at DESC, eval_id DESC
                      LIMIT 1",
                     params![swarm_id, existing.stage, existing.gate_id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
-            if let Some((abstain, sprt_dec, eval_id)) = latest_eval {
+            if let Some((abstain, sprt_dec, eval_id)) = latest_full_eval {
                 if abstain != 0 {
                     return Err(CoreError::Conflict(format!(
                         "Tier 2 gate '{}' blocked by Conformal abstention in eval '{eval_id}'; record additional calibration evidence or waive explicitly",
@@ -1853,6 +1857,32 @@ pub fn update_stage_gate(
                 if sprt_dec.as_deref() == Some("reject") {
                     return Err(CoreError::Conflict(format!(
                         "Tier 2 gate '{}' blocked by SPRT rejection in eval '{eval_id}'; resolve defects or waive explicitly",
+                        existing.stage
+                    )));
+                }
+                if sprt_dec.as_deref() == Some("continue") {
+                    return Err(CoreError::Conflict(format!(
+                        "Tier 2 gate '{}' blocked by inconclusive SPRT decision ('continue') in eval '{eval_id}'; collect more evidence or waive explicitly",
+                        existing.stage
+                    )));
+                }
+            } else {
+                let partial_eval_id: Option<String> = tx
+                    .query_row(
+                        "SELECT eval_id
+                         FROM reliability_evals
+                         WHERE swarm_id = ?1
+                           AND (LOWER(target_id) = LOWER(?2) OR LOWER(target_id) = LOWER(?3))
+                           AND COALESCE(json_extract(metadata_json, '$.partial'), 0) != 0
+                         ORDER BY created_at DESC, eval_id DESC
+                         LIMIT 1",
+                        params![swarm_id, existing.stage, existing.gate_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if let Some(eval_id) = partial_eval_id {
+                    return Err(CoreError::Conflict(format!(
+                        "Tier 2 gate '{}' has only partial blind-vote eval '{eval_id}'; complete all reveals and re-evaluate or waive explicitly",
                         existing.stage
                     )));
                 }

@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 pub const DEFAULT_PORT: u16 = 4731;
 pub const HUMAN_PASSPHRASE_META_KEY: &str = "human_passphrase_sha256";
-const PASSPHRASE_ROUNDS: u32 = 20_000;
+const PASSPHRASE_ROUNDS: u32 = 100_000;
 
 #[derive(Debug, Clone)]
 pub struct RuntimePaths {
@@ -105,7 +105,12 @@ pub fn verify_human_passphrase(stored: &str, candidate: &str) -> bool {
     else {
         return false;
     };
-    if salt_hex.is_empty() || expected_hex.is_empty() {
+    if candidate.is_empty()
+        || salt_hex.len() != 32
+        || !salt_hex.bytes().all(|b| b.is_ascii_hexdigit())
+        || expected_hex.len() != 64
+        || !expected_hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return false;
     }
     let actual_hex = stretch_sha256(salt_hex, candidate);

@@ -681,10 +681,12 @@ pub fn record_score_event(
         let (mu_delta, sigma_after) = if req.kind == ScoreEventKind::PredictionOutcome {
             // Reward calibration quality (1 - Brier) against the coin-flip baseline (0.75) so a
             // miscalibrated lucky prediction (e.g. confidence=0.0, outcome=true) lowers rating.
+            // Use strict `< 0.25` so constant coin-flipping (confidence=0.5, brier=0.25) cannot
+            // shrink sigma and artificially inflate conservative_score (mu - 2*sigma).
             let b = brier.unwrap_or(0.25);
             let actual = (1.0 - b).clamp(0.0, 1.0);
             let delta = k * (actual - 0.75);
-            let next_sigma = if b <= 0.25 {
+            let next_sigma = if b < 0.25 {
                 (sigma * 0.94_f64.powf(w.min(1.5))).clamp(MIN_SIGMA, MAX_SIGMA)
             } else {
                 sigma
@@ -703,6 +705,7 @@ pub fn record_score_event(
             (delta, next_sigma)
         };
         let mu_after = (mu + mu_delta).clamp(MIN_MU, MAX_MU);
+        let applied_mu_delta = mu_after - mu;
 
         if let (Some(b), Some(ls)) = (brier, lscore) {
             brier_sum += b;
@@ -824,7 +827,7 @@ pub fn record_score_event(
                 evidence_ref,
                 req.tokens_used,
                 req.cost_usd,
-                mu_delta,
+                applied_mu_delta,
                 sigma_after,
                 brier,
                 lscore,
@@ -848,7 +851,7 @@ pub fn record_score_event(
             evidence_ref: evidence_ref.clone(),
             tokens_used: req.tokens_used,
             cost_usd: req.cost_usd,
-            mu_delta: round2(mu_delta),
+            mu_delta: round2(applied_mu_delta),
             sigma_after: round2(sigma_after),
             brier_score: brier.map(round4),
             log_score: lscore.map(round4),
@@ -980,6 +983,22 @@ pub fn blind_vote_commit(
             )));
         }
 
+        // Reject mirrored commitments (same voter hash copied by another peer or replayed in another round/target).
+        let duplicate_commitment: bool = tx.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM blind_votes
+                WHERE swarm_id = ?1 AND commitment_hash = ?2
+                  AND NOT (target_id = ?3 AND round = ?4 AND voter_id = ?5)
+            )",
+            params![swarm_id, commitment_hash, target_id, round, voter_id],
+            |r| r.get(0),
+        )?;
+        if duplicate_commitment {
+            return Err(CoreError::Conflict(
+                "duplicate blind vote commitment_hash detected in this swarm; use a fresh unique nonce/salt per ballot".into(),
+            ));
+        }
+
         // Prevent late commits after any peer in this round has already revealed.
         let any_revealed: bool = tx.query_row(
             "SELECT EXISTS(
@@ -1038,6 +1057,7 @@ pub fn blind_vote_reveal(
     let now = now_rfc3339();
 
     db.write(|tx| {
+        ensure_swarm_exists(tx, &swarm_id)?;
         let existing = tx
             .query_row(
                 "SELECT * FROM blind_votes
@@ -1197,8 +1217,9 @@ pub fn blind_vote_evaluate(
             peer_prediction_bonus(&peer_reports, PROB_EPS)?
         };
 
-        // Run live Split-Conformal abstention check from historical Brier nonconformity scores.
-        let mut cal_scores: Vec<f64> = {
+        // Run live Split-Conformal abstention check from historical Brier nonconformity scores
+        // scoped strictly to this domain to prevent cross-domain calibration poisoning/reset.
+        let cal_scores: Vec<f64> = {
             let mut cs = tx.prepare(
                 "SELECT brier_score FROM agent_score_events
                  WHERE domain = ?1 AND brier_score IS NOT NULL
@@ -1207,21 +1228,7 @@ pub fn blind_vote_evaluate(
             cs.query_map(params![domain], |r| r.get::<_, f64>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
-        let mut cal_scope = "domain";
-        if cal_scores.len() < 5 {
-            let mut cs = tx.prepare(
-                "SELECT brier_score FROM agent_score_events
-                 WHERE brier_score IS NOT NULL
-                 ORDER BY created_at DESC LIMIT 200",
-            )?;
-            let global_scores = cs
-                .query_map([], |r| r.get::<_, f64>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            if global_scores.len() > cal_scores.len() {
-                cal_scores = global_scores;
-                cal_scope = "global";
-            }
-        }
+        let cal_scope = "domain";
         let (conformal_checked, conformal_abstain, conformal_quantile) = if cal_scores.is_empty() {
             // Fail closed when no empirical calibration scores exist yet.
             (false, true, None)
@@ -1306,36 +1313,37 @@ pub fn list_blind_votes(
     };
     let target = target_id.map(str::trim).filter(|s| !s.is_empty());
     db.read(|conn| {
+        ensure_swarm_exists(conn, swarm_id)?;
+        // Single SQL statement prevents TOCTOU races between checking incomplete rounds
+        // and returning ballots while a peer commits reveal concurrently.
         let mut stmt = conn.prepare(
-            "SELECT * FROM blind_votes
-             WHERE swarm_id = ?1
-               AND (?2 IS NULL OR target_id = ?2)
-               AND (?3 IS NULL OR round = ?3)
-             ORDER BY round DESC, target_id ASC, voter_id ASC
+            "SELECT bv.vote_id, bv.swarm_id, bv.target_id, bv.round, bv.voter_id, bv.model_family,
+                    bv.commitment_hash,
+                    CASE WHEN EXISTS (
+                        SELECT 1 FROM blind_votes inc
+                        WHERE inc.swarm_id = bv.swarm_id
+                          AND inc.target_id = bv.target_id
+                          AND inc.round = bv.round
+                          AND inc.revealed_at IS NULL
+                    ) THEN NULL ELSE bv.revealed_vote END AS revealed_vote,
+                    CASE WHEN EXISTS (
+                        SELECT 1 FROM blind_votes inc
+                        WHERE inc.swarm_id = bv.swarm_id
+                          AND inc.target_id = bv.target_id
+                          AND inc.round = bv.round
+                          AND inc.revealed_at IS NULL
+                    ) THEN NULL ELSE bv.revealed_confidence END AS revealed_confidence,
+                    bv.revealed_at, bv.created_at
+             FROM blind_votes bv
+             WHERE bv.swarm_id = ?1
+               AND (?2 IS NULL OR bv.target_id = ?2)
+               AND (?3 IS NULL OR bv.round = ?3)
+             ORDER BY bv.round DESC, bv.target_id ASC, bv.voter_id ASC
              LIMIT 200",
         )?;
-        let mut rows = stmt
+        let rows = stmt
             .query_map(params![swarm_id, target, round_i64], map_blind_vote)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-
-        let mut incomplete_stmt = conn.prepare(
-            "SELECT DISTINCT target_id, round FROM blind_votes
-             WHERE swarm_id = ?1
-               AND (?2 IS NULL OR target_id = ?2)
-               AND (?3 IS NULL OR round = ?3)
-               AND revealed_at IS NULL",
-        )?;
-        let incomplete_rounds: std::collections::HashSet<(String, i64)> = incomplete_stmt
-            .query_map(params![swarm_id, target, round_i64], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        for row in &mut rows {
-            if incomplete_rounds.contains(&(row.target_id.clone(), row.round)) {
-                row.revealed_vote = None;
-                row.revealed_confidence = None;
-            }
-        }
         Ok(rows)
     })
 }
@@ -1870,5 +1878,81 @@ mod tests {
         assert!(eval.peer_scores.is_empty());
         assert!(eval.aggregation.per_vote_weights.iter().any(|&w| (w - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6));
         assert!(list_reliability_evals(&db, &sid, 10).unwrap().len() >= 2);
+
+        // Regression: coin-flip PredictionOutcome (confidence=0.5, brier=0.25) must NOT shrink sigma.
+        let coin = record_score_event(
+            &db,
+            &RecordScoreRequest {
+                swarm_id: Some(sid.clone()),
+                task_id: None,
+                event_ref: "pred-coin-1".into(),
+                agent_key: "coinflipper".into(),
+                scorer_key: "verifier-1".into(),
+                domain: "backend".into(),
+                model_family: "openai".into(),
+                kind: ScoreEventKind::PredictionOutcome,
+                outcome: true,
+                confidence: Some(0.5),
+                severity: None,
+                evidence_ref: "eval:coin".into(),
+                tokens_used: 0,
+                cost_usd: 0.0,
+                difficulty_mu: None,
+            },
+        )
+        .unwrap();
+        assert!((coin.event.mu_delta).abs() < 1e-9);
+        assert!(
+            (coin.rating.sigma - DEFAULT_SIGMA).abs() < 1e-6,
+            "coin-flip brier=0.25 must not tighten sigma"
+        );
+
+        // Regression: duplicate commitment_hash across voters/rounds in same swarm must fail.
+        let dup_hash = crate::reliability::compute_commitment_hash(true, 0.8, "uniq-n", "uniq-s").unwrap();
+        blind_vote_commit(
+            &db,
+            &BlindVoteCommitRequest {
+                swarm_id: sid.clone(),
+                target_id: "tsk_dup".into(),
+                round: 1,
+                voter_id: "v-a".into(),
+                model_family: "openai".into(),
+                commitment_hash: dup_hash.clone(),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            blind_vote_commit(
+                &db,
+                &BlindVoteCommitRequest {
+                    swarm_id: sid.clone(),
+                    target_id: "tsk_dup".into(),
+                    round: 1,
+                    voter_id: "v-b".into(),
+                    model_family: "anthropic".into(),
+                    commitment_hash: dup_hash.clone(),
+                },
+            ),
+            Err(CoreError::Conflict(_))
+        ));
+        assert!(matches!(
+            blind_vote_commit(
+                &db,
+                &BlindVoteCommitRequest {
+                    swarm_id: sid.clone(),
+                    target_id: "tsk_dup".into(),
+                    round: 2,
+                    voter_id: "v-a".into(),
+                    model_family: "openai".into(),
+                    commitment_hash: dup_hash,
+                },
+            ),
+            Err(CoreError::Conflict(_))
+        ));
+
+        // Regression: single-query list_blind_votes masks incomplete round ballots.
+        let masked = list_blind_votes(&db, &sid, Some("tsk_partial"), Some(1)).unwrap();
+        assert_eq!(masked.len(), 2);
+        assert!(masked.iter().all(|v| v.revealed_vote.is_none() && v.revealed_confidence.is_none()));
     }
 }

@@ -1170,7 +1170,7 @@ impl SwarmMcpServer {
         )
     }
 
-    // --- v2 Factory, Telemetry, Memory, Skills, Quotas, Scoring & Stage Gates (19) ---
+    // --- v2 Factory, Telemetry, Memory, Skills, Quotas, Scoring & Stage Gates (15) ---
 
     #[tool(name = "swarm_artifact_add", description = "Register a swarm artifact (screenshot, diff, spec, test_report, proof_report, benchmark, pr, log, or other) with optional Evidence Dossier fields (slot, viewport, comparison_group, how_to_test, scope_summary, implementation_notes).")]
     async fn swarm_artifact_add(&self, Parameters(p): Parameters<SwarmArtifactAddParams>) -> Result<CallToolResult, McpError> {

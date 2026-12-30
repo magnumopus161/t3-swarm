@@ -73,6 +73,7 @@ async fn v2_http_endpoints_end_to_end() {
         &InitSwarmRequest {
             title: "v2 HTTP Main Swarm".into(),
             goal: "Exercise all v2 REST endpoints".into(),
+            repo_root: Some(temp.path().to_string_lossy().to_string()),
             ..Default::default()
         },
     )

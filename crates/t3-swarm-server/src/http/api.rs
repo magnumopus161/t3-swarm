@@ -224,6 +224,43 @@ fn is_url_like(raw: &str) -> bool {
         || lower.starts_with("file://")
 }
 
+fn is_unc_or_device_path(raw: &str) -> bool {
+    raw.starts_with(r"\\") || raw.starts_with("//")
+}
+
+fn collect_allowed_artifact_roots(state: &AppState, swarm_id: &str) -> Vec<std::path::PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(snap) = repo::get_snapshot(&state.db, swarm_id) {
+        if let Some(repo_root) = snap.swarm.repo_root.as_deref()
+            && !repo_root.trim().is_empty()
+            && let Ok(canon) = std::fs::canonicalize(repo_root.trim())
+        {
+            roots.push(canon);
+        }
+        for member in snap.members {
+            if let Some(wt) = member.worktree_path.as_deref()
+                && !wt.trim().is_empty()
+                && let Ok(canon) = std::fs::canonicalize(wt.trim())
+            {
+                roots.push(canon);
+            }
+        }
+    }
+    if let Ok(canon) = std::fs::canonicalize(t3_swarm_core::config::RuntimePaths::resolve().home) {
+        roots.push(canon);
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)
+    {
+        let t3_dir = home.join(".t3");
+        if let Ok(canon) = std::fs::canonicalize(t3_dir) {
+            roots.push(canon);
+        }
+    }
+    roots
+}
+
 /// Guard human-only stage gate approvals.
 ///
 /// `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` requires ALL THREE:
@@ -231,12 +268,10 @@ fn is_url_like(raw: &str) -> bool {
 ///    cross-site/same-site `Sec-Fetch-Site`, or invalid bearer tokens),
 /// 2. the explicit non-simple header `X-T3-Swarm-Human: 1` (or `true`,
 ///    case-insensitive), AND
-/// 3. the per-daemon `X-T3-Swarm-Human-Token` injected into served dashboard HTML
-///    (`<meta name="t3-swarm-human-token">`, `Cache-Control: no-store`).
-///
-/// Note: this blocks blind CSRF and casual self-approval using static headers; an
-/// agent with unrestricted loopback HTTP access to `GET /` could still read the
-/// same-origin HTML meta tag.
+/// 3. in passphrase mode (`T3_SWARM_HUMAN_PASSPHRASE` or `t3-swarm set-human-passphrase`),
+///    a matching `X-T3-Swarm-Human-Passphrase` (with rate limiting on failures);
+///    otherwise (zero-config mode), the per-daemon `X-T3-Swarm-Human-Token` injected
+///    into served dashboard HTML (`<meta name="t3-swarm-human-token">`, `Cache-Control: no-store`).
 fn verify_human_approval_header(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
     let accepted = headers
         .get(HUMAN_APPROVAL_HEADER)
@@ -304,6 +339,11 @@ pub async fn get_artifact_file(
             "Screenshot artifact path must be a local file path, not a URL".into(),
         ));
     }
+    if is_unc_or_device_path(raw_path) {
+        return err_response(CoreError::Forbidden(
+            "UNC and device paths are not permitted for screenshot artifacts".into(),
+        ));
+    }
 
     if allowed_screenshot_mime(std::path::Path::new(raw_path)).is_none() {
         return err_response(CoreError::Forbidden(
@@ -311,6 +351,7 @@ pub async fn get_artifact_file(
         ));
     }
 
+    let allowed_roots = collect_allowed_artifact_roots(&state, &artifact.swarm_id);
     let path_owned = raw_path.to_string();
     let read_result = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, &'static str), (StatusCode, &'static str, String)> {
         let canonical = std::fs::canonicalize(&path_owned).map_err(|e| match e.kind() {
@@ -330,6 +371,14 @@ pub async fn get_artifact_file(
                 format!("Invalid screenshot path: {e}"),
             ),
         })?;
+
+        if !allowed_roots.iter().any(|root| canonical.starts_with(root)) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "Screenshot path is outside allowed swarm workspace and T3 directories".to_string(),
+            ));
+        }
 
         let Some(mime) = allowed_screenshot_mime(&canonical) else {
             return Err((

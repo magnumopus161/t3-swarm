@@ -982,6 +982,47 @@ pub fn cmd_skill_import(
     Ok(())
 }
 
+pub fn cmd_set_human_passphrase(paths: &RuntimePaths, clear: bool) -> Result<(), String> {
+    paths.ensure_dir().map_err(|e| e.to_string())?;
+    let db = SwarmDb::open(&paths.db_path).map_err(|e| e.to_string())?;
+    if clear {
+        v2_repo::delete_meta(&db, t3_swarm_core::config::HUMAN_PASSPHRASE_META_KEY)
+            .map_err(|e| e.to_string())?;
+        println!(
+            "{}",
+            serde_json::json!({
+                "ok": true,
+                "human_passphrase_required": false,
+                "note": "Restart the daemon for the change to take effect."
+            })
+        );
+        return Ok(());
+    }
+    eprint!("Enter human approval passphrase (read from stdin): ");
+    use std::io::Write;
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| format!("failed to read passphrase: {e}"))?;
+    let pass = line.trim_end_matches(&['\r', '\n'][..]);
+    if pass.trim().is_empty() {
+        return Err("passphrase must not be empty (use --clear to remove)".into());
+    }
+    let hashed = t3_swarm_core::config::hash_human_passphrase(pass);
+    v2_repo::set_meta(&db, t3_swarm_core::config::HUMAN_PASSPHRASE_META_KEY, &hashed)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "ok": true,
+            "human_passphrase_required": true,
+            "note": "Restart the daemon for the change to take effect."
+        })
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

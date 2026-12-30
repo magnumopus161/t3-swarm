@@ -88,6 +88,12 @@ enum Commands {
         #[arg(long, value_delimiter = ',')]
         tags: Vec<String>,
     },
+    /// Configure or clear the optional passphrase required to approve human stage gates
+    SetHumanPassphrase {
+        /// Remove the stored passphrase hash and revert to zero-config dashboard token mode
+        #[arg(long)]
+        clear: bool,
+    },
 }
 
 #[tokio::main]
@@ -129,6 +135,9 @@ async fn main() {
         } => commands::cmd_sync_usage(&paths, swarm, member, path, dry_run),
         Commands::SkillImport { path, domain, tags } => {
             commands::cmd_skill_import(&paths, path, domain, tags)
+        }
+        Commands::SetHumanPassphrase { clear } => {
+            commands::cmd_set_human_passphrase(&paths, clear)
         }
     };
 

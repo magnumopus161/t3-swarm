@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   BookOpen,
   Check,
@@ -11,8 +11,9 @@ import {
   Search,
   Sparkles,
 } from 'lucide-preact';
-import type { MemorySearchOptions } from '../../types/api';
+import type { MemorySearchOptions, SkillCatalogPage, SkillSearchOptions } from '../../types/api';
 import type {
+  AgentLeaderboardEntry,
   Critique,
   MemoryEntry,
   MemoryTier,
@@ -40,8 +41,10 @@ export interface FactoryTabProps {
   onRefresh?: () => void;
   onSearchMemory: (query: string, opts?: MemorySearchOptions) => Promise<MemoryEntry[]>;
   onSearchSkills: (query: string) => Promise<SkillCatalogEntry[]>;
+  onSearchSkillsPage?: (query: string, opts?: SkillSearchOptions) => Promise<SkillCatalogPage>;
   onListQuotas: () => Promise<ProviderQuota[]>;
   onGetSystemResources?: () => Promise<SystemResources | null>;
+  onGetLeaderboard?: (domain?: string) => Promise<AgentLeaderboardEntry[]>;
 }
 
 const MEMORY_TIERS: readonly MemoryTier[] = ['semantic', 'episodic', 'lesson', 'decision'];
@@ -214,8 +217,10 @@ export function FactoryTab({
   onRefresh,
   onSearchMemory,
   onSearchSkills,
+  onSearchSkillsPage,
   onListQuotas,
   onGetSystemResources,
+  onGetLeaderboard,
 }: FactoryTabProps) {
   const [memoryQuery, setMemoryQuery] = useState('');
   const [memoryTier, setMemoryTier] = useState<MemoryTier | ''>('');
@@ -223,7 +228,9 @@ export function FactoryTab({
   const [memoryBusy, setMemoryBusy] = useState(false);
 
   const [skillQuery, setSkillQuery] = useState('');
+  const [submittedSkillQuery, setSubmittedSkillQuery] = useState('');
   const [skills, setSkills] = useState<SkillCatalogEntry[]>([]);
+  const [skillsNextOffset, setSkillsNextOffset] = useState<number | null>(null);
   const [skillsBusy, setSkillsBusy] = useState(false);
 
   const [liveQuotas, setLiveQuotas] = useState<ProviderQuota[]>(bundle?.quotas ?? []);
@@ -232,66 +239,122 @@ export function FactoryTab({
   const [resources, setResources] = useState<SystemResources | null>(null);
   const [resourcesBusy, setResourcesBusy] = useState(false);
   const [envCopied, setEnvCopied] = useState(false);
+  const [leaderboard, setLeaderboard] = useState<AgentLeaderboardEntry[]>([]);
+  const [leaderboardBusy, setLeaderboardBusy] = useState(false);
+  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
+
+  const memReqRef = useRef(0);
+  const skillReqRef = useRef(0);
+  const quotaReqRef = useRef(0);
+  const resReqRef = useRef(0);
+  const lbReqRef = useRef(0);
 
   const runMemorySearch = async (q: string, tier: MemoryTier | '') => {
+    const reqId = ++memReqRef.current;
     setMemoryBusy(true);
     try {
       const results = await onSearchMemory(q, tier ? { tier } : undefined);
-      setMemories(results);
+      if (memReqRef.current === reqId) setMemories(results);
     } catch {
       // Keep prior results if endpoint fails or is unavailable
     } finally {
-      setMemoryBusy(false);
+      if (memReqRef.current === reqId) setMemoryBusy(false);
     }
   };
 
-  const runSkillsSearch = async (q: string) => {
+  const runSkillsSearch = async (q: string, appendOffset?: number) => {
+    const reqId = ++skillReqRef.current;
     setSkillsBusy(true);
+    if (appendOffset === undefined) setSubmittedSkillQuery(q);
     try {
-      const results = await onSearchSkills(q);
-      setSkills(results);
+      if (onSearchSkillsPage) {
+        const page = await onSearchSkillsPage(q, {
+          limit: 50,
+          ...(appendOffset !== undefined ? { offset: appendOffset } : {}),
+        });
+        if (skillReqRef.current !== reqId) return;
+        setSkills((prev) => (appendOffset !== undefined ? [...prev, ...page.skills] : page.skills));
+        setSkillsNextOffset(page.next_offset);
+      } else {
+        const results = await onSearchSkills(q);
+        if (skillReqRef.current !== reqId) return;
+        setSkills(results);
+        setSkillsNextOffset(null);
+      }
     } catch {
       // Keep prior results if endpoint fails or is unavailable
     } finally {
-      setSkillsBusy(false);
+      if (skillReqRef.current === reqId) setSkillsBusy(false);
     }
   };
 
   const runQuotaRefresh = async () => {
+    const reqId = ++quotaReqRef.current;
     setQuotasBusy(true);
     try {
       const results = await onListQuotas();
-      setLiveQuotas(results);
+      if (quotaReqRef.current === reqId) setLiveQuotas(results);
     } catch {
       // Fall back to bundle quotas
     } finally {
-      setQuotasBusy(false);
+      if (quotaReqRef.current === reqId) setQuotasBusy(false);
     }
   };
 
   const runResourcesRefresh = async () => {
+    const reqId = ++resReqRef.current;
     if (!onGetSystemResources) {
       setResources(null);
+      setResourcesBusy(false);
       return;
     }
     setResourcesBusy(true);
     try {
       const next = await onGetSystemResources();
-      setResources(next);
+      if (resReqRef.current === reqId) setResources(next);
     } catch {
       // Show calm unavailable fallback when older daemon or offline
-      setResources(null);
+      if (resReqRef.current === reqId) setResources(null);
     } finally {
-      setResourcesBusy(false);
+      if (resReqRef.current === reqId) setResourcesBusy(false);
+    }
+  };
+
+  const runLeaderboardRefresh = async () => {
+    if (!onGetLeaderboard) return;
+    const reqId = ++lbReqRef.current;
+    setLeaderboardBusy(true);
+    setLeaderboardError(null);
+    try {
+      const rows = await onGetLeaderboard();
+      if (lbReqRef.current === reqId) setLeaderboard(rows);
+    } catch (err) {
+      if (lbReqRef.current === reqId) {
+        setLeaderboardError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (lbReqRef.current === reqId) setLeaderboardBusy(false);
     }
   };
 
   useEffect(() => {
+    setMemoryQuery('');
+    setMemoryTier('');
+    setMemories(bundle?.memories ?? []);
+    setSkillQuery('');
+    setSubmittedSkillQuery('');
+    setSkills([]);
+    setSkillsNextOffset(null);
+    setLiveQuotas(bundle?.quotas ?? []);
+    setResources(null);
+    setLeaderboard([]);
+    setLeaderboardError(null);
     void runMemorySearch('', '');
     void runSkillsSearch('');
     void runQuotaRefresh();
     void runResourcesRefresh();
-  }, [swarm.swarm_id, onGetSystemResources]);
+    void runLeaderboardRefresh();
+  }, [swarm.swarm_id, onGetSystemResources, onGetLeaderboard]);
 
   useEffect(() => {
     if (bundle?.memories && memories.length === 0) {
@@ -360,6 +423,7 @@ export function FactoryTab({
               onRefresh();
               void runQuotaRefresh();
               void runResourcesRefresh();
+              void runLeaderboardRefresh();
             }}
           >
             <RefreshCw size={12} aria-hidden="true" />
@@ -465,6 +529,8 @@ export function FactoryTab({
                         class={styles.progressTrack}
                         role="progressbar"
                         aria-label="Cost budget"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
                         aria-valuenow={costPct}
                       >
                         <div
@@ -494,6 +560,8 @@ export function FactoryTab({
                         class={styles.progressTrack}
                         role="progressbar"
                         aria-label="Token budget"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
                         aria-valuenow={tokenPct}
                       >
                         <div
@@ -633,6 +701,8 @@ export function FactoryTab({
                     class={styles.progressTrack}
                     role="progressbar"
                     aria-label="Host memory usage"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
                     aria-valuenow={ramPct}
                   >
                     <div
@@ -896,7 +966,10 @@ export function FactoryTab({
                   <BookOpen size={13} aria-hidden="true" />
                   Skills Catalog
                 </span>
-                <span class={styles.kpiSub}>{skills.length}</span>
+                <span class={styles.kpiSub}>
+                  {skills.length}
+                  {skillsNextOffset !== null && ' shown · more available'}
+                </span>
               </div>
               <form
                 class={styles.searchForm}
@@ -955,13 +1028,68 @@ export function FactoryTab({
                     </div>
                   ))
                 )}
+                {skillsNextOffset !== null && (
+                  <button
+                    type="button"
+                    class={`${shared.btn} ${shared.btnSm}`}
+                    disabled={skillsBusy}
+                    onClick={() => void runSkillsSearch(submittedSkillQuery, skillsNextOffset)}
+                  >
+                    {skillsBusy ? 'Loading…' : 'Load more'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 5. Quotas & Failover */}
+      {/* 5. Agent Scoring & Calibration */}
+      {onGetLeaderboard && (
+        <section class={styles.section} aria-label="Agent scoring leaderboard">
+          <div class={styles.sectionHead}>
+            <h3 class={styles.sectionTitle}>
+              <Sparkles size={14} aria-hidden="true" />
+              <span>Agent Leaderboard</span>
+            </h3>
+            <span class={styles.kpiSub}>
+              Global across swarms · {leaderboard.length} rated · μ - 2σ
+            </span>
+          </div>
+          <div class={styles.sectionBody}>
+            {leaderboardError ? (
+              <div class={styles.mutedNote} role="alert">
+                Leaderboard unavailable: {leaderboardError}
+              </div>
+            ) : leaderboardBusy && leaderboard.length === 0 ? (
+              <div class={styles.mutedNote}>Loading agent leaderboard…</div>
+            ) : leaderboard.length === 0 ? (
+              <div class={styles.mutedNote}>No verified score events recorded yet.</div>
+            ) : (
+              <div class={styles.quotaGrid}>
+                {leaderboard.map((row) => (
+                  <article key={`${row.agent_key}:${row.domain}:${row.model_family}`} class={styles.itemCard}>
+                    <div class={styles.itemTitle}>
+                      {row.agent_key} · {row.conservative_score.toFixed(0)}
+                    </div>
+                    <div class={styles.itemMeta}>
+                      <span class={shared.badge} style={badgeTone('var(--info)')}>{row.domain}</span>
+                      <span class={`${shared.badge} ${shared.monoBadge}`}>{row.model_family}</span>
+                      <span>μ {row.mu.toFixed(0)} ± {row.sigma.toFixed(0)}</span>
+                      <span>n={row.sample_count}</span>
+                      {row.mean_brier !== null && <span>Brier {row.mean_brier.toFixed(3)}</span>}
+                      {row.expected_sensitivity !== null && <span>Sens {(row.expected_sensitivity * 100).toFixed(0)}%</span>}
+                      {row.expected_specificity !== null && <span>Spec {(row.expected_specificity * 100).toFixed(0)}%</span>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* 6. Quotas & Failover */}
       <section class={styles.section} aria-label="Quotas and failover">
         <div class={styles.sectionHead}>
           <h3 class={styles.sectionTitle}>

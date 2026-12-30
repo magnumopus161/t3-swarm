@@ -1,6 +1,7 @@
 pub mod migrations;
 pub mod pragmas;
 pub mod repo;
+pub mod scoring_repo;
 pub mod v2_repo;
 
 use std::path::{Path, PathBuf};

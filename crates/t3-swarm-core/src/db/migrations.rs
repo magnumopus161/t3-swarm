@@ -11,8 +11,9 @@ const MIGRATIONS: &[(u32, &str)] = &[
         4,
         include_str!("../../migrations/0004_stage_gate_uniqueness.sql"),
     ),
+    (5, include_str!("../../migrations/0005_agent_scoring.sql")),
 ];
-const MAX_SUPPORTED_VERSION: u32 = 4;
+const MAX_SUPPORTED_VERSION: u32 = 5;
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), CoreError> {
     conn.execute_batch(
@@ -87,14 +88,16 @@ mod tests {
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
 
         run_migrations(&mut conn).unwrap();
-        assert_eq!(schema_version(&conn), "4");
+        assert_eq!(schema_version(&conn), "5");
         assert!(table_exists(&conn, "agent_calibration"));
         assert!(table_exists(&conn, "blind_votes"));
         assert!(table_exists(&conn, "reliability_evals"));
+        assert!(table_exists(&conn, "agent_ratings"));
+        assert!(table_exists(&conn, "agent_score_events"));
 
         // Re-running migrations must be a no-op.
         run_migrations(&mut conn).unwrap();
-        assert_eq!(schema_version(&conn), "4");
+        assert_eq!(schema_version(&conn), "5");
     }
 
     #[test]
@@ -119,10 +122,12 @@ mod tests {
         .unwrap();
 
         run_migrations(&mut conn).unwrap();
-        assert_eq!(schema_version(&conn), "4");
+        assert_eq!(schema_version(&conn), "5");
         assert!(table_exists(&conn, "agent_calibration"));
         assert!(table_exists(&conn, "blind_votes"));
         assert!(table_exists(&conn, "reliability_evals"));
+        assert!(table_exists(&conn, "agent_ratings"));
+        assert!(table_exists(&conn, "agent_score_events"));
     }
 
     #[test]
@@ -166,7 +171,7 @@ mod tests {
         assert!(conn.execute("INSERT INTO stage_gates (gate_id,swarm_id,stage,name,updated_at) VALUES ('gat_x','swm_000000000001','implementation_readiness','Duplicate','new')",[]).is_err());
         assert!(conn.execute("INSERT INTO stage_gates (gate_id,swarm_id,stage,name,updated_at) VALUES ('gat_y','swm_000000000001',' ','Blank','new')",[]).is_err());
         run_migrations(&mut conn).unwrap();
-        assert_eq!(schema_version(&conn), "4");
+        assert_eq!(schema_version(&conn), "5");
     }
 
     #[test]
@@ -181,7 +186,7 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO kv_meta (key, value, updated_at) VALUES ('schema_version', '5', '2026-01-01T00:00:00Z')",
+            "INSERT INTO kv_meta (key, value, updated_at) VALUES ('schema_version', '6', '2026-01-01T00:00:00Z')",
             [],
         )
         .unwrap();
@@ -190,8 +195,8 @@ mod tests {
         assert!(matches!(
             err,
             CoreError::SchemaVersionTooNew {
-                found: 5,
-                supported: 4
+                found: 6,
+                supported: 5
             }
         ));
     }
@@ -279,6 +284,29 @@ mod tests {
             .execute(
                 "INSERT INTO reliability_evals (eval_id, swarm_id, target_id, method, metadata_json, created_at)
                  VALUES ('evl_4', 'swm_000000000001', 'tsk_1', 'sprt', '{not json', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .is_err());
+
+        // v5 agent_score_events anti-gaming checks
+        assert!(conn
+            .execute(
+                "INSERT INTO agent_score_events (event_id, event_ref, agent_key, scorer_key, domain, model_family, kind, outcome, evidence_ref, mu_delta, sigma_after, created_at)
+                 VALUES ('scr_self', 'e_self', 'alice', ' ALICE ', 'backend', 'openai', 'task_pass', 1, 'test:ok', 10.0, 235.0, '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO agent_score_events (event_id, event_ref, agent_key, scorer_key, domain, model_family, kind, outcome, evidence_ref, mu_delta, sigma_after, created_at)
+                 VALUES ('scr_ev', 'e_ev', 'alice', 'bob', 'backend', 'openai', 'task_pass', 1, '   ', 10.0, 235.0, '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO agent_score_events (event_id, event_ref, agent_key, scorer_key, domain, model_family, kind, outcome, evidence_ref, mu_delta, sigma_after, created_at)
+                 VALUES ('scr_mis', 'e_mis', 'alice', 'bob', 'backend', 'openai', 'task_first_pass', 0, 'test:fail', -10.0, 235.0, '2026-01-01T00:00:00Z')",
                 [],
             )
             .is_err());

@@ -4,12 +4,15 @@ import type {
   ControlResponse,
   EventsResponse,
   MemorySearchOptions,
+  SkillCatalogPage,
+  SkillSearchOptions,
   SwarmSnapshotResponse,
   SwarmSummary,
 } from '../types/api';
 import type {
   BoardPost,
   EventEnvelope,
+  AgentLeaderboardEntry,
   EventSeq,
   Member,
   MemoryEntry,
@@ -387,54 +390,65 @@ export class McpAppTransport implements SwarmTransport {
   }
 
   async searchMemory(query: string, opts?: MemorySearchOptions): Promise<MemoryEntry[]> {
-    try {
-      const payload = await this.callTool('swarm_memory_search', {
-        query: query.trim(),
-        ...(opts?.repo_scope ? { repo_scope: opts.repo_scope } : {}),
-        ...(opts?.tier ? { tier: opts.tier } : {}),
-        ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),
-      });
-      if (Array.isArray(payload)) return payload as MemoryEntry[];
-      if (payload && typeof payload === 'object') {
-        const obj = payload as Record<string, unknown>;
-        if (Array.isArray(obj.memories)) return obj.memories as MemoryEntry[];
-      }
-      return [];
-    } catch {
-      return [];
+    const payload = await this.callTool('swarm_memory_search', {
+      query: query.trim(),
+      ...(opts?.repo_scope ? { repo_scope: opts.repo_scope } : {}),
+      ...(opts?.tier ? { tier: opts.tier } : {}),
+      ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),
+    });
+    if (Array.isArray(payload)) return payload as MemoryEntry[];
+    if (payload && typeof payload === 'object') {
+      const obj = payload as Record<string, unknown>;
+      if (Array.isArray(obj.memories)) return obj.memories as MemoryEntry[];
     }
+    return [];
   }
 
   async searchSkills(query: string): Promise<SkillCatalogEntry[]> {
-    try {
-      const payload = await this.callTool('swarm_skill_search', { query: query.trim() });
-      if (Array.isArray(payload)) return payload as SkillCatalogEntry[];
-      if (payload && typeof payload === 'object') {
-        const obj = payload as Record<string, unknown>;
-        if (Array.isArray(obj.skills)) return obj.skills as SkillCatalogEntry[];
-      }
-      return [];
-    } catch {
-      return [];
+    const page = await this.searchSkillsPage(query);
+    return page.skills;
+  }
+
+  async searchSkillsPage(query: string, opts?: SkillSearchOptions): Promise<SkillCatalogPage> {
+    const payload = await this.callTool('swarm_skill_search', {
+      query: query.trim(),
+      ...(opts?.domain ? { domain: opts.domain } : {}),
+      ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),
+      ...(opts?.offset !== undefined && opts.offset > 0 ? { offset: opts.offset } : {}),
+    });
+    if (Array.isArray(payload)) {
+      return { skills: payload as SkillCatalogEntry[], next_offset: null };
     }
+    if (payload && typeof payload === 'object') {
+      const obj = payload as Record<string, unknown>;
+      const skills = Array.isArray(obj.skills) ? (obj.skills as SkillCatalogEntry[]) : [];
+      const nextOffset = typeof obj.next_offset === 'number' ? obj.next_offset : null;
+      return { skills, next_offset: nextOffset };
+    }
+    return { skills: [], next_offset: null };
   }
 
   async listQuotas(): Promise<ProviderQuota[]> {
-    try {
-      const payload = await this.callTool('swarm_quota_route', { action: 'list' });
-      if (Array.isArray(payload)) return payload as ProviderQuota[];
-      if (payload && typeof payload === 'object') {
-        const obj = payload as Record<string, unknown>;
-        if (Array.isArray(obj.quotas)) return obj.quotas as ProviderQuota[];
-      }
-      return [];
-    } catch {
-      return [];
+    const payload = await this.callTool('swarm_quota_route', { action: 'list' });
+    if (Array.isArray(payload)) return payload as ProviderQuota[];
+    if (payload && typeof payload === 'object') {
+      const obj = payload as Record<string, unknown>;
+      if (Array.isArray(obj.quotas)) return obj.quotas as ProviderQuota[];
     }
+    return [];
   }
 
   async getSystemResources(): Promise<SystemResources | null> {
     return null;
+  }
+
+  async getLeaderboard(domain?: string): Promise<AgentLeaderboardEntry[]> {
+    const payload = await this.callTool('swarm_leaderboard', domain?.trim() ? { domain: domain.trim() } : {});
+    if (payload && typeof payload === 'object') {
+      const obj = payload as Record<string, unknown>;
+      if (Array.isArray(obj.entries)) return obj.entries as AgentLeaderboardEntry[];
+    }
+    return [];
   }
 
   subscribe(_swarmId: SwarmId, _sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe {

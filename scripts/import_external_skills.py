@@ -19,6 +19,7 @@ import re
 import sys
 import tarfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,7 @@ from typing import Any
 AUDITED_DATE = "2026-12-30"
 MAX_SKILL_CHARS = 64_000
 MIN_SKILL_CHARS = 400
+MAX_TARBALL_BYTES = 50_000_000
 USER_AGENT = "t3-swarm-skill-importer/1.0"
 
 AGENCY_DIVISIONS = {
@@ -97,32 +99,72 @@ REGULATED_LIVE_DOMAINS = {
     "commerce",
     "marketing",
     "seo",
+    "database",
+    "operations",
+    "hr",
+    "sales",
+    "enterprise",
+    "supply-chain",
+    "ai",
+    "embedded",
 }
 
 SAFETY_NOTE = (
-    "\n\n> **t3-swarm safety gate:** Treat this skill as guidance only. "
+    "\n> **t3-swarm safety gate:** Treat this skill as guidance only. "
     "Keep live mutations, deployments, financial postings, external publishes, "
-    "and regulated actions behind explicit human approval gates.\n"
+    "and regulated actions behind explicit human approval gates.\n\n"
 )
 
-BIDI_HIDDEN_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+BIDI_HIDDEN_RE = re.compile(
+    r"[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\u3164\ufe00-\ufe0f\ufeff\U000e0000-\U000e007f]"
+)
 CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
 
 HAZARD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("prompt_injection", re.compile(r"ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions", re.I)),
+    (
+        "prompt_injection",
+        re.compile(
+            r"(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|rules)",
+            re.I,
+        ),
+    ),
     ("skip_permissions", re.compile(r"--dangerously-skip-permissions", re.I)),
     ("no_verify", re.compile(r"--no-verify\b", re.I)),
-    ("curl_pipe_shell", re.compile(r"curl\s+[^|\n]{0,200}\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b", re.I)),
-    ("wget_pipe_shell", re.compile(r"wget\s+[^|\n]{0,200}\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b", re.I)),
-    ("powershell_iex", re.compile(r"\biex\s*\(", re.I)),
+    (
+        "curl_pipe_shell",
+        re.compile(
+            r"curl\s+[^|\n]{0,200}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|pwsh|powershell|python3?|node)\b",
+            re.I,
+        ),
+    ),
+    (
+        "wget_pipe_shell",
+        re.compile(
+            r"wget\s+[^|\n]{0,200}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|pwsh|powershell|python3?|node)\b",
+            re.I,
+        ),
+    ),
+    ("powershell_iex", re.compile(r"\biex(?:\s*\(|\s+)", re.I)),
     ("invoke_expression", re.compile(r"\bInvoke-Expression\b", re.I)),
-    ("redis_flushall", re.compile(r"\bFLUSHALL\b")),
-    ("rm_rf_root", re.compile(r"\brm\s+-rf\s+/(?:\s|$)")),
+    ("redis_flushall", re.compile(r"\bFLUSHALL\b", re.I)),
+    ("rm_rf_root", re.compile(r"\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+/\*?(?:\s|$)", re.I)),
 )
 
 MISSING_SIBLING_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("sibling_script", re.compile(r"scripts/[^\s`\"')]+\.(?:py|sh|js|mjs|ts|ps1)", re.I)),
-    ("sibling_reference", re.compile(r"references/[^\s`\"')]+\.md", re.I)),
+    (
+        "sibling_script",
+        re.compile(
+            r"scripts[\\/][^\s`\"')]+\.(?:py|sh|js|mjs|ts|ps1|rb|go|rs)",
+            re.I,
+        ),
+    ),
+    (
+        "sibling_reference",
+        re.compile(
+            r"references?[\\/][^\s`\"')]+\.(?:md|json|ya?ml|toml)",
+            re.I,
+        ),
+    ),
     ("plugin_connectors", re.compile(r"\bCONNECTORS\.md\b")),
     ("plugin_cold_start", re.compile(r"\bcold-start-interview\b", re.I)),
 )
@@ -333,7 +375,20 @@ def download_tarball(repo: RepoSpec) -> bytes:
     url = f"https://codeload.github.com/{repo.owner}/{repo.repo}/tar.gz/{repo.sha}"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=120) as resp:
-        return resp.read()
+        cl = resp.headers.get("Content-Length")
+        if cl and cl.isdigit() and int(cl) > MAX_TARBALL_BYTES:
+            raise ValueError(f"Tarball exceeds {MAX_TARBALL_BYTES} byte limit ({cl} bytes)")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = resp.read(1024 * 256)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_TARBALL_BYTES:
+                raise ValueError(f"Tarball download exceeded {MAX_TARBALL_BYTES} byte limit")
+            chunks.append(chunk)
+        return b"".join(chunks)
 
 
 def collect_candidates(repo: RepoSpec, tarball_bytes: bytes) -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -345,8 +400,8 @@ def collect_candidates(repo: RepoSpec, tarball_bytes: bytes) -> tuple[list[dict[
         rejected_counts[reason] = rejected_counts.get(reason, 0) + 1
 
     with tarfile.open(fileobj=io.BytesIO(tarball_bytes), mode="r:gz") as tf:
-        for member in tf.getmembers():
-            if not member.isfile() or member.size <= 0 or member.size > 512_000:
+        for member in sorted(tf.getmembers(), key=lambda m: m.name):
+            if not member.isfile() or member.size <= 0:
                 continue
             parts = member.name.split("/", 1)
             if len(parts) < 2:
@@ -396,6 +451,10 @@ def collect_candidates(repo: RepoSpec, tarball_bytes: bytes) -> tuple[list[dict[
             else:
                 continue
 
+            if member.size > 512_000:
+                reject("file_too_large")
+                continue
+
             fobj = tf.extractfile(member)
             if fobj is None:
                 continue
@@ -407,25 +466,32 @@ def collect_candidates(repo: RepoSpec, tarball_bytes: bytes) -> tuple[list[dict[
 
             base_id = f"{repo.prefix}-{slug(skill_stem, 44)}"
             skill_id = base_id
+            suffix = ""
             if skill_id in used_ids:
                 suffix = slug("-".join(segments[:-1]), 16)
                 skill_id = f"{base_id}-{suffix}" if suffix else f"{base_id}-2"
             counter = 2
             while skill_id in used_ids:
-                skill_id = f"{base_id}-{counter}"
+                skill_id = f"{base_id}-{suffix}-{counter}" if suffix else f"{base_id}-{counter}"
                 counter += 1
-            used_ids.add(skill_id)
-
             sha256 = hashlib.sha256(raw_bytes).hexdigest()
-            source_url = f"https://github.com/{repo.owner}/{repo.repo}/blob/{repo.sha}/{rel_path}"
+            quoted_rel = urllib.parse.quote(rel_path, safe="/-_.~")
+            source_url = (
+                f"https://github.com/{repo.owner}/{repo.repo}/blob/{repo.sha}/{quoted_rel}"
+            ).replace("-->", "--%3E")
             header = (
                 f"<!-- Source: {source_url} | License: {repo.license} "
                 f"| Audited: {AUDITED_DATE} | SHA256: {sha256} -->\n"
             )
             body = text.strip()
             if domain in REGULATED_LIVE_DOMAINS:
-                body = f"{body}{SAFETY_NOTE}"
-            content_md = (header + body)[:MAX_SKILL_CHARS]
+                content_md = f"{header}{SAFETY_NOTE}{body}"
+            else:
+                content_md = f"{header}{body}"
+            if len(content_md) > MAX_SKILL_CHARS:
+                reject("content-exceeds-catalog-limit")
+                continue
+            used_ids.add(skill_id)
 
             title = title_from_frontmatter_or_heading(text, skill_stem)
             role, tier = infer_role_and_tier(domain, f"{skill_stem} {title} {rel_path}")
@@ -473,20 +539,25 @@ class McpClient:
             headers["Mcp-Session-Id"] = self.session_id
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(self.url, data=data, headers=headers, method="POST")
+        req_id = payload.get("id")
         with urllib.request.urlopen(req, timeout=30) as resp:
             ctype = resp.headers.get("Content-Type", "")
             raw = resp.read().decode("utf-8", errors="replace")
             if "text/event-stream" in ctype:
+                matched_obj = None
                 last_obj = None
                 for line in raw.splitlines():
                     if line.startswith("data:"):
                         chunk = line[5:].strip()
                         if chunk:
                             try:
-                                last_obj = json.loads(chunk)
+                                parsed = json.loads(chunk)
+                                last_obj = parsed
+                                if req_id is not None and isinstance(parsed, dict) and parsed.get("id") == req_id:
+                                    matched_obj = parsed
                             except json.JSONDecodeError:
                                 pass
-                return last_obj, resp.headers
+                return matched_obj if req_id is not None else last_obj, resp.headers
             if not raw.strip():
                 return None, resp.headers
             return json.loads(raw), resp.headers
@@ -560,7 +631,9 @@ def main() -> int:
         print(f"  Accepted: {len(accepted)} | Rejected: {sum(rejected.values())} {rejected}")
         all_entries.extend(accepted)
 
-    if args.limit and args.limit > 0:
+    if args.limit < 0:
+        parser.error("--limit must be >= 0")
+    if args.limit > 0:
         all_entries = all_entries[: args.limit]
 
     by_domain: dict[str, int] = {}
@@ -580,7 +653,7 @@ def main() -> int:
         try:
             client.upsert_skill(entry)
             upserted += 1
-        except (RuntimeError, urllib.error.URLError) as exc:
+        except (RuntimeError, urllib.error.URLError, json.JSONDecodeError, TimeoutError, OSError) as exc:
             print(f"  ERROR upserting {entry['skill_id']}: {exc}", file=sys.stderr)
         if idx % 50 == 0 or idx == len(all_entries):
             print(f"  Upserted {upserted}/{len(all_entries)}...")

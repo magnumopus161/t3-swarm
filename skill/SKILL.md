@@ -1,6 +1,6 @@
 ---
 name: t3-swarm
-description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 34 MCP tools, 80 specialist profiles, evidence-backed planning and automatic dispatch, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
+description: Multi-agent orchestrator and universal Software Factory plugin for T3 Code with 37 MCP tools, 80 specialist profiles, anti-gaming agent scoring (TrueSkill mu/sigma, Brier/Log proper scores, Dawid-Skene blind voting), evidence-backed planning and automatic dispatch, durable SQLite WAL + FTS5 memory, Shared Board, Task DAG, resource-aware wave scheduling, stage-gate pipelines, human-approval locks, GitHub Next pdd-kit proof-driven workflows, token telemetry, adversarial critiques, quota failover, and recursive spawning guardrails.
 ---
 
 # `t3-swarm` v2.0 Agent Protocol (`/swarm` for T3 Code)
@@ -9,7 +9,7 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
 
 ---
 
-## 1. MCP Tool Contract (34 Tools Total)
+## 1. MCP Tool Contract (37 Tools Total)
 
 ### 1.1 Core v1 Tools (17)
 - **Lifecycle (5):** `swarm_init`, `swarm_update`, `swarm_get`, `swarm_list`, `swarm_control`
@@ -29,13 +29,14 @@ description: Multi-agent orchestrator and universal Software Factory plugin for 
   - `swarm_memory_put` - persist cross-swarm knowledge (`semantic`, `episodic`, `lesson`, or `decision`) scoped by `repo_scope` (or `_global_`).
   - `swarm_memory_search` - query SQLite FTS5 (`bm25`) with automatic safe `LIKE` fallback.
 - **Skills & Specialist Profiles Catalog (2):**
-  - `swarm_skill_search` - look up the 80 built-in specialist profiles, local `SKILL.md` entries, and harvested repo skills (optional `limit`, up to 1000).
+  - `swarm_skill_search` - browse up to 100 catalog summaries by default (optional `limit`, up to 1000). Pass `next_offset` as `offset` for another page. Search by exact `skill_id` to load that entry's full instructions.
   - `swarm_skill_upsert` - insert or update reusable domain skills or post-mortem playbooks.
 - **Quota-Aware Failover (1):** `swarm_quota_route` - report provider/model quota status (`available`, `exhausted`, `degraded`), inspect quotas, or resolve the next healthy route (or emit a `schedule_task_payload` when all candidates are exhausted).
 - **Domain Packs (1):** `swarm_domain_pack` - list built-in packs, fetch one by `pack_id`, or select the best pack for a `task` (synthesizing one for unseen domains), with roles, stages, risk tier and verification rubric.
 - **Stage-Gate Pipelines (2):**
   - `swarm_factory_init` - initialize a built-in preset (`software_factory`, `trading_quant`, `content_automation`, `math_research`), a built-in domain `pack_id`, or custom stages (use the `custom_stages` returned for a synthesized pack).
   - `swarm_factory_gate` - update a stage gate status with optional evidence artifact and notes. **Server-enforced:** MCP calls always pass `human_approved: false`; agents can never self-approve or waive gates where `requires_human_approval: true`.
+  - Pack lookup/selection and Factory initialization return `gate_enforcement`. Treat SPRT, Conformal and pack artifact requirements as Coordinator review steps. Record actual evidence before requesting human approval. The daemon checks the human-approval flag and configured implementation readiness; it does not ingest trusted statistical evaluations or run the pack's evidence checks.
 
 ### 1.3 Resource-Aware Scheduling Tool (1)
 - **`swarm_resource_plan`** - probe live host CPU/RAM telemetry, classify system pressure (`low` | `normal` | `high` | `critical`), compute safe concurrency slots (`light_io`, `medium_dev`, `heavy_build`, `heavy_lto_release`, `max_total_agents`) and env caps (`CARGO_BUILD_JOBS`, `NODE_OPTIONS`, `RAYON_NUM_THREADS`), and pack DAG tasks (explicit `tasks` or auto-loaded open tasks from `swarm_id`) into CPU+RAM-bounded dispatch `waves` ordered by CPM criticality.
@@ -65,10 +66,13 @@ declare function swarm_apply_plan(input: {
 
 ---
 
-### Delivery routing and evaluation (2)
+### Delivery routing, evaluation, and scoring (5)
 
 - `swarm_delivery_route` selects Quick Flow or Full Factory from scope and risk flags.
 - `swarm_skill_evaluate` scores observed baseline and candidate cases and returns a verdict.
+- `swarm_score_record` records an evidence-backed, idempotent (`event_ref`), non-self-scored evaluation updating TrueSkill/Elo `(mu, sigma)`, `Brier`/`Log` proper scores, and `agent_calibration`.
+- `swarm_blind_vote` manages SHA-256 `commit` / `reveal` / `evaluate` (family-discounted Dawid-Skene `1/sqrt(m)` + SPRT + leave-one-out peer prediction) / `list` in `blind_votes` and `reliability_evals`.
+- `swarm_leaderboard` returns the anti-gaming agent leaderboard ranked by conservative score `mu - 2 * sigma`.
 
 ## 2. IDs, Naming & Canonical Enums (`snake_case`)
 
@@ -185,7 +189,7 @@ Dynamic helper spawning is allowed only within explicit database-enforced limits
   2. Attach evidence artifacts via `swarm_artifact_add` (for example, backtest metrics and risk audit for `trading_quant`, or draft copy and fact-check report for `content_automation`).
   3. Post a concise approval request on the Shared Board summarizing the proposed action, key risks, and exact artifact IDs.
   4. Call `swarm_update_member(state: "waiting")` and end the turn.
-  5. Resume execution only after the human clicks **Approve Gate** in the dashboard (`POST /api/v1/swarms/{id}/gates/{gate_id}/approve` guarded by loopback CSRF checks and `X-T3-Swarm-Human: 1`).
+  5. Resume execution only after the human clicks **Approve Gate** in the dashboard (`POST /api/v1/swarms/{id}/gates/{gate_id}/approve` guarded by exact-origin CSRF checks, `X-T3-Swarm-Human: 1`, and either `X-T3-Swarm-Human-Passphrase` when configured or the per-daemon `X-T3-Swarm-Human-Token` meta token in zero-config mode). If a `reliability_evals` snapshot exists for that Tier 2 gate with `conformal_abstain = true` or `sprt_decision = "reject"`, `passed` is blocked with `409 Conflict` until resolved or explicitly `waived` by a human.
 - **Default safety posture:** `trading_quant` runs strictly in paper-trade / simulation mode until approved; `content_automation` drafts and schedules without public publishing until approved.
 
 ---
@@ -352,7 +356,7 @@ First step: Call `swarm_board_read(swarm_id: "<swarm_id>", since_seq: <anchor_se
 
 ### 12.1 Activation
 
-- **Delivery** begins when the user explicitly activates `t3-swarm` and gives an objective to deliver. For example, “Use the `t3-swarm` skill to add CSV export to the reports screen and verify it.” Route through ?13 before starting planning or dispatch. Apply the validated plan and dispatch ready work within the authorized scope. Applying a plan grants no additional permissions and leaves human gates subject to §6.
+- **Delivery** begins when the user explicitly activates `t3-swarm` and gives an objective to deliver. For example, “Use the `t3-swarm` skill to add CSV export to the reports screen and verify it.” Route through §13 before starting planning or dispatch. Apply the validated plan and dispatch ready work within the authorized scope. Applying a plan grants no additional permissions and leaves human gates subject to §6.
 - **Plan-only** requests such as “Use the `t3-swarm` skill to propose a plan for CSV export. Planning only.” or a host-enforced plan mode end with the proposed plan, its evidence, and open decisions. Use planning agents only if permitted by that mode. If the user explicitly requests saving the plan and the host permits writes, call `swarm_apply_plan` to save it without any implementation claims. A later delivery request may execute the saved task IDs.
 - A request for ordinary help or a mention of the skill leaves automatic planning and dispatch inactive. A restart or wake continues a recorded delivery within its current authorization. Activate this skill by its `t3-swarm` name in T3 Code.
 
@@ -429,7 +433,7 @@ Use `task_ids["csv-export"]` in the first resource plan if it is pending and rea
 Call `swarm_delivery_route` once after inspecting scope. Set `bounded` and `test_plan_known` only when the change fits one component and a verification command is known. Set the other flags from the evidence. Missing or materially uncertain scope goes to Full Factory. Honor explicit requests for Full Factory or planning only.
 
 - **Quick Flow, two steps.** (1) Coordinator writes a compact spec with outcome, affected paths, constraints and verification. Use the readiness check below. (2) Apply and claim ready tasks, implement, run the relevant checks, and report evidence. Skip PO, BA and Brainstormer. Escalate if scope or risk grows.
-- **Full Factory.** Run ?12.2 and consult the test architect on high-risk acceptance criteria. Prepare the readiness gate before claiming the first task. Continue through the chosen domain's verification and approval stages.
+- **Full Factory.** Run §12.2 and consult the test architect on high-risk acceptance criteria. Prepare the readiness gate before claiming the first task. Continue through the chosen domain's verification and approval stages.
 
 ### 13.2 Implementation readiness
 

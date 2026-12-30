@@ -23,6 +23,10 @@ use t3_swarm_core::{
     delivery::{DeliveryScope, SkillEvalCase, evaluate_skill},
     repo::{self, *},
     resource_governor::{self, GovernorPolicy, HostResourcesReport, ScheduledTaskSpec},
+    scoring_repo::{
+        self, BlindVoteCommitRequest, BlindVoteEvaluateRequest, BlindVoteRevealRequest,
+        RecordScoreRequest, ScoreEventKind,
+    },
     v2_repo::{self, *},
     ArtifactKind, ControlAction, CoreError, CritiqueSeverity, CritiqueStance, CritiqueStatus,
     CustomStageSpec, MemberRole, MemberState, MemoryTier, PostKind, QuotaRouteTarget,
@@ -49,6 +53,15 @@ fn err_result(err: CoreError) -> Result<CallToolResult, McpError> {
 }
 
 const PACK_MATCH_THRESHOLD: f64 = 0.35;
+
+fn factory_gate_enforcement() -> Value {
+    json!({
+        "human_approval": "daemon_enforced_when_required",
+        "implementation_readiness": "daemon_enforced_when_configured",
+        "statistical_checks": "daemon_enforced_when_eval_present",
+        "pack_artifact_requirements": "coordinator_review",
+    })
+}
 
 fn builtin_pack(pack_id: &str) -> Result<DomainPack, CoreError> {
     domain_packs::builtin_domain_packs()
@@ -77,7 +90,7 @@ fn normalize_quota_policy(raw: Option<Value>) -> Option<Value> {
 }
 
 // ============================================================================
-// Tool Input DTOs (all 30 canonical MCP tools)
+// Tool Input DTOs (all 37 canonical MCP tools)
 // ============================================================================
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -447,6 +460,7 @@ pub struct SwarmSkillSearchParams {
     pub query: Option<String>,
     pub domain: Option<String>,
     pub limit: Option<usize>,
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -519,6 +533,64 @@ pub struct SwarmResourcePlanParams {
     pub swarm_id: Option<String>,
     /// Optional explicit task specs to pack into safe CPU+RAM dispatch waves.
     pub tasks: Option<Vec<ScheduledTaskSpec>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmScoreRecordParams {
+    pub swarm_id: Option<String>,
+    pub task_id: Option<String>,
+    /// Idempotency key preventing duplicate score replay for one verified event.
+    pub event_ref: String,
+    pub agent_key: String,
+    /// Must differ from agent_key (self-scoring forbidden).
+    pub scorer_key: String,
+    pub domain: Option<String>,
+    pub model_family: String,
+    pub kind: ScoreEventKind,
+    pub outcome: bool,
+    /// Optional predicted probability `[0, 1]` used for Brier/Log proper scoring.
+    pub confidence: Option<f64>,
+    pub severity: Option<CritiqueSeverity>,
+    /// Mandatory concrete evidence reference (`file:line`, test output, artifact ID).
+    pub evidence_ref: String,
+    #[serde(default)]
+    pub tokens_used: i64,
+    #[serde(default)]
+    pub cost_usd: f64,
+    pub difficulty_mu: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmBlindVoteParams {
+    /// Action: "commit", "reveal", "evaluate", or "list".
+    pub action: String,
+    pub swarm_id: String,
+    pub target_id: Option<String>,
+    pub round: Option<u32>,
+    pub voter_id: Option<String>,
+    pub model_family: Option<String>,
+    pub commitment_hash: Option<String>,
+    pub vote: Option<bool>,
+    pub confidence: Option<f64>,
+    pub nonce: Option<String>,
+    #[serde(default)]
+    pub salt: String,
+    pub domain: Option<String>,
+    pub prior_prob: Option<f64>,
+    #[serde(default)]
+    pub predicted_peer_means: HashMap<String, f64>,
+    /// Allow evaluating an incomplete blind-vote round (defaults to false).
+    #[serde(default)]
+    pub allow_partial: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SwarmLeaderboardParams {
+    pub domain: Option<String>,
+    pub swarm_id: Option<String>,
+    pub limit: Option<usize>,
+    /// Optional agent_key to include recent audited score events for.
+    pub include_events_for: Option<String>,
 }
 
 // ============================================================================
@@ -1098,7 +1170,7 @@ impl SwarmMcpServer {
         )
     }
 
-    // --- v2 Factory, Telemetry, Memory, Skills, Quotas & Stage Gates (12) ---
+    // --- v2 Factory, Telemetry, Memory, Skills, Quotas, Scoring & Stage Gates (19) ---
 
     #[tool(name = "swarm_artifact_add", description = "Register a swarm artifact (screenshot, diff, spec, test_report, proof_report, benchmark, pr, log, or other) with optional Evidence Dossier fields (slot, viewport, comparison_group, how_to_test, scope_summary, implementation_notes).")]
     async fn swarm_artifact_add(&self, Parameters(p): Parameters<SwarmArtifactAddParams>) -> Result<CallToolResult, McpError> {
@@ -1325,16 +1397,13 @@ impl SwarmMcpServer {
         }
     }
 
-    #[tool(name = "swarm_skill_search", description = "Search built-in specialist profiles and cataloged skills by query or domain.")]
+    #[tool(name = "swarm_skill_search", description = "Search catalog summaries by query or domain (100 results by default). Use next_offset to page and the exact skill_id as query to read full instructions.")]
     async fn swarm_skill_search(&self, Parameters(p): Parameters<SwarmSkillSearchParams>) -> Result<CallToolResult, McpError> {
-        match v2_repo::skill_search(&self.state.db, p.query.as_deref(), p.domain.as_deref()) {
-            Ok(mut skills) => {
-                if let Some(lim) = p.limit {
-                    skills.truncate(lim.clamp(1, 1000));
-                }
+        match v2_repo::skill_search_page(&self.state.db, p.query.as_deref(), p.domain.as_deref(), p.limit, p.offset) {
+            Ok((skills, next_offset)) => {
                 ok_result(
                     format!("Found {} skill/profile entr{}.", skills.len(), if skills.len() == 1 { "y" } else { "ies" }),
-                    json!({ "skills": skills }),
+                    json!({ "skills": skills, "next_offset": next_offset }),
                 )
             }
             Err(e) => err_result(e),
@@ -1457,14 +1526,29 @@ impl SwarmMcpServer {
 
     #[tool(name = "swarm_domain_pack", description = "List built-in domain packs (no arguments), fetch one (pack_id), or find the best pack for a task and synthesize one for an unseen domain (task). Returns roles, stages, risk tier and verification rubric.")]
     async fn swarm_domain_pack(&self, Parameters(p): Parameters<SwarmDomainPackParams>) -> Result<CallToolResult, McpError> {
-        if let Some(pack_id) = p.pack_id.as_deref() {
+        let pack_id_opt = p.pack_id.as_deref().map(str::trim);
+        let task_opt = p.task.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if pack_id_opt.is_some() && task_opt.is_some() {
+            return err_result(CoreError::InvalidArgument(
+                "pass either 'pack_id' or 'task', not both".into(),
+            ));
+        }
+        if let Some(pack_id) = pack_id_opt {
+            if pack_id.is_empty() {
+                return err_result(CoreError::InvalidArgument(
+                    "pack_id must not be empty".into(),
+                ));
+            }
             return match builtin_pack(pack_id) {
-                Ok(pack) => ok_result(format!("Domain pack `{pack_id}`."), json!({ "pack": pack })),
+                Ok(pack) => ok_result(format!("Domain pack `{pack_id}`."), json!({
+                    "pack": pack,
+                    "gate_enforcement": factory_gate_enforcement(),
+                })),
                 Err(e) => err_result(e),
             };
         }
         let builtins = domain_packs::builtin_domain_packs();
-        let Some(task) = p.task.as_deref() else {
+        let Some(task) = task_opt else {
             let packs: Vec<Value> = builtins
                 .iter()
                 .map(|pack| {
@@ -1508,6 +1592,7 @@ impl SwarmMcpServer {
                 "score": selection.score,
                 "matched_builtin": selection.matched_builtin,
                 "candidates": candidates,
+                "gate_enforcement": factory_gate_enforcement(),
             }),
         )
     }
@@ -1553,7 +1638,7 @@ impl SwarmMcpServer {
         ) {
             Ok(gates) => ok_result(
                 format!("Initialized {} stage gate(s) for swarm `{}`.", gates.len(), p.swarm_id),
-                json!({ "stage_gates": gates }),
+                json!({ "stage_gates": gates, "gate_enforcement": factory_gate_enforcement() }),
             ),
             Err(e) => err_result(e),
         }
@@ -1722,6 +1807,175 @@ impl SwarmMcpServer {
                 "waves": plan.waves,
                 "warnings": plan.warnings,
                 "source": source,
+            }),
+        )
+    }
+
+    // --- Anti-Gaming Agent Scoring & Blind Voting (3) ---
+
+    #[tool(name = "swarm_score_record", description = "Record an evidence-backed, idempotent, non-self-scored agent evaluation event updating TrueSkill/Elo (mu/sigma), Brier/Log proper scores, and Dawid-Skene calibration.")]
+    async fn swarm_score_record(&self, Parameters(p): Parameters<SwarmScoreRecordParams>) -> Result<CallToolResult, McpError> {
+        let req = RecordScoreRequest {
+            swarm_id: p.swarm_id,
+            task_id: p.task_id,
+            event_ref: p.event_ref,
+            agent_key: p.agent_key,
+            scorer_key: p.scorer_key,
+            domain: p.domain.unwrap_or_else(|| "_general_".to_string()),
+            model_family: p.model_family,
+            kind: p.kind,
+            outcome: p.outcome,
+            confidence: p.confidence,
+            severity: p.severity,
+            evidence_ref: p.evidence_ref,
+            tokens_used: p.tokens_used,
+            cost_usd: p.cost_usd,
+            difficulty_mu: p.difficulty_mu,
+        };
+        match scoring_repo::record_score_event(&self.state.db, &req) {
+            Ok(res) => ok_result(
+                format!(
+                    "{} `{}` ({}) -> conservative={:.1} (mu={:.1}, sigma={:.1}, n={}).",
+                    if res.idempotent_replay { "Replayed score event for" } else { "Scored" },
+                    res.rating.agent_key,
+                    res.rating.domain,
+                    res.rating.conservative_score,
+                    res.rating.mu,
+                    res.rating.sigma,
+                    res.rating.sample_count,
+                ),
+                json!(res),
+            ),
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[tool(name = "swarm_blind_vote", description = "Commit, reveal, evaluate (family-discounted Dawid-Skene + SPRT + peer prediction), or list blind peer votes in `blind_votes` and `reliability_evals`.")]
+    async fn swarm_blind_vote(&self, Parameters(p): Parameters<SwarmBlindVoteParams>) -> Result<CallToolResult, McpError> {
+        match p.action.trim().to_ascii_lowercase().as_str() {
+            "commit" => {
+                let (Some(target_id), Some(voter_id), Some(model_family), Some(commitment_hash)) =
+                    (p.target_id, p.voter_id, p.model_family, p.commitment_hash)
+                else {
+                    return err_result(CoreError::InvalidArgument(
+                        "commit requires target_id, voter_id, model_family, and commitment_hash".into(),
+                    ));
+                };
+                match scoring_repo::blind_vote_commit(
+                    &self.state.db,
+                    &BlindVoteCommitRequest {
+                        swarm_id: p.swarm_id,
+                        target_id,
+                        round: p.round.unwrap_or(1),
+                        voter_id,
+                        model_family,
+                        commitment_hash,
+                    },
+                ) {
+                    Ok(vote) => ok_result(
+                        format!("Committed blind vote `{}` for `{}`.", vote.vote_id, vote.voter_id),
+                        json!({ "vote": vote }),
+                    ),
+                    Err(e) => err_result(e),
+                }
+            }
+            "reveal" => {
+                let (Some(target_id), Some(voter_id), Some(vote), Some(confidence), Some(nonce)) =
+                    (p.target_id, p.voter_id, p.vote, p.confidence, p.nonce)
+                else {
+                    return err_result(CoreError::InvalidArgument(
+                        "reveal requires target_id, voter_id, vote, confidence, and nonce".into(),
+                    ));
+                };
+                match scoring_repo::blind_vote_reveal(
+                    &self.state.db,
+                    &BlindVoteRevealRequest {
+                        swarm_id: p.swarm_id,
+                        target_id,
+                        round: p.round.unwrap_or(1),
+                        voter_id,
+                        vote,
+                        confidence,
+                        nonce,
+                        salt: p.salt,
+                    },
+                ) {
+                    Ok(entry) => ok_result(
+                        format!("Verified and revealed blind vote `{}` for `{}`.", entry.vote_id, entry.voter_id),
+                        json!({ "vote": entry }),
+                    ),
+                    Err(e) => err_result(e),
+                }
+            }
+            "evaluate" => {
+                let Some(target_id) = p.target_id else {
+                    return err_result(CoreError::InvalidArgument(
+                        "evaluate requires target_id".into(),
+                    ));
+                };
+                match scoring_repo::blind_vote_evaluate(
+                    &self.state.db,
+                    &BlindVoteEvaluateRequest {
+                        swarm_id: p.swarm_id,
+                        target_id,
+                        round: p.round.unwrap_or(1),
+                        domain: p.domain.unwrap_or_else(|| "_general_".to_string()),
+                        prior_prob: p.prior_prob.unwrap_or(0.5),
+                        predicted_peer_means: p.predicted_peer_means,
+                        allow_partial: p.allow_partial,
+                    },
+                ) {
+                    Ok(ev) => ok_result(
+                        format!(
+                            "Evaluated {} revealed vote(s): posterior={:.3}, n_eff={:.2}, sprt={}.",
+                            ev.revealed_count,
+                            ev.aggregation.posterior_prob,
+                            ev.aggregation.kish_n_eff,
+                            ev.sprt.decision.as_str(),
+                        ),
+                        json!(ev),
+                    ),
+                    Err(e) => err_result(e),
+                }
+            }
+            "list" => match scoring_repo::list_blind_votes(
+                &self.state.db,
+                &p.swarm_id,
+                p.target_id.as_deref(),
+                p.round,
+            ) {
+                Ok(votes) => ok_result(
+                    format!("Found {} blind vote(s).", votes.len()),
+                    json!({ "votes": votes }),
+                ),
+                Err(e) => err_result(e),
+            },
+            other => err_result(CoreError::InvalidArgument(format!(
+                "invalid swarm_blind_vote action '{other}'; expected 'commit', 'reveal', 'evaluate', or 'list'"
+            ))),
+        }
+    }
+
+    #[tool(name = "swarm_leaderboard", description = "Query the anti-gaming agent leaderboard ranked by conservative score (mu - 2*sigma) with Brier/Log calibration and Dawid-Skene sensitivity/specificity.")]
+    async fn swarm_leaderboard(&self, Parameters(p): Parameters<SwarmLeaderboardParams>) -> Result<CallToolResult, McpError> {
+        let limit = p.limit.unwrap_or(50);
+        let entries = match scoring_repo::agent_leaderboard(&self.state.db, p.domain.as_deref(), limit) {
+            Ok(e) => e,
+            Err(e) => return err_result(e),
+        };
+        let events = match p.include_events_for.as_deref() {
+            Some(agent_key) => match scoring_repo::list_score_events(&self.state.db, Some(agent_key), p.domain.as_deref(), p.swarm_id.as_deref(), 20) {
+                Ok(ev) => Some(ev),
+                Err(e) => return err_result(e),
+            },
+            None => None,
+        };
+        ok_result(
+            format!("Returned {} rated agent(s) ranked by conservative mu - 2*sigma.", entries.len()),
+            json!({
+                "ranking_rule": "conservative_mu_minus_2_sigma",
+                "entries": entries,
+                "events": events,
             }),
         )
     }

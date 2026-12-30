@@ -138,7 +138,7 @@ async fn server_rest_mcp_and_ui_end_to_end() {
     let list_body = list_resp.text().await.unwrap();
     let list_json = parse_sse_or_json(&list_ct, &list_body);
     let tools = list_json["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 34, "expected 34 MCP tools, got {}", tools.len());
+    assert_eq!(tools.len(), 37, "expected 37 MCP tools, got {}", tools.len());
     let tool_names: Vec<&str> = tools
         .iter()
         .filter_map(|t| t["name"].as_str())
@@ -161,6 +161,9 @@ async fn server_rest_mcp_and_ui_end_to_end() {
         "swarm_domain_pack",
         "swarm_delivery_route",
         "swarm_skill_evaluate",
+        "swarm_score_record",
+        "swarm_blind_vote",
+        "swarm_leaderboard",
     ] {
         assert!(
             tool_names.contains(&expected_name),
@@ -582,6 +585,7 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
         assert!(skill_list.iter().any(|skill| skill["skill_id"] == profile));
     }
     assert!(skill_list.len() >= t3_swarm_core::profiles::BUILTIN_PROFILES.len());
+    assert!(skill_list.iter().all(|skill| skill["content_md"] == ""));
 
     let prover_res = mcp_call_tool(
         &client,
@@ -609,11 +613,25 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
         json!({ "query": "quant-analyst" }),
     )
     .await;
-    assert!(quant_res["result"]["structuredContent"]["skills"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|s| s["skill_id"] == "profile-quant-analyst"));
+    let quant_entries = quant_res["result"]["structuredContent"]["skills"].as_array().unwrap();
+    assert!(quant_entries.iter().any(|s| s["skill_id"] == "profile-quant-analyst"));
+    assert_eq!(quant_entries[0]["skill_id"], "profile-quant-analyst");
+    // Partial query returns lightweight metadata; exact skill_id returns full content_md.
+    assert_eq!(quant_entries[0]["content_md"].as_str().unwrap(), "");
+
+    let quant_detail = mcp_call_tool(
+        &client,
+        &base,
+        &token,
+        sid_opt,
+        40,
+        "swarm_skill_search",
+        json!({ "query": "profile-quant-analyst" }),
+    )
+    .await;
+    let detail_entries = quant_detail["result"]["structuredContent"]["skills"].as_array().unwrap();
+    assert_eq!(detail_entries[0]["skill_id"], "profile-quant-analyst");
+    assert!(!detail_entries[0]["content_md"].as_str().unwrap().is_empty());
 
     // 2. swarm_init with v2 options & trading_quant pipeline
     let init_sw = mcp_call_tool(
@@ -1194,9 +1212,14 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
 
     let unknown = call(103, "swarm_domain_pack", json!({ "pack_id": "nope" })).await;
     assert_eq!(unknown["isError"], true);
+    let both_pack_args = call(1031, "swarm_domain_pack", json!({ "pack_id": "chemistry", "task": "Build an app" })).await;
+    assert_eq!(both_pack_args["isError"], true, "pack_id and task must be mutually exclusive");
 
     let sw = call(104, "swarm_init", json!({ "title": "Pack swarm" })).await;
     let pack_swarm = sw["structuredContent"]["swarm"]["swarm_id"].as_str().unwrap().to_string();
+
+    let bad_tpl = call(1041, "swarm_factory_init", json!({ "swarm_id": pack_swarm, "template": "nonexistent_tpl" })).await;
+    assert_eq!(bad_tpl["isError"], true, "unknown template must fail loudly");
 
     let bad = call(105, "swarm_factory_init", json!({ "swarm_id": pack_swarm, "pack_id": "nope" })).await;
     assert_eq!(bad["isError"], true, "unknown pack must not fall back to a preset");
@@ -1208,6 +1231,10 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
     assert_eq!(both["isError"], true, "custom stages must not override a pack's gates");
 
     let init = call(107, "swarm_factory_init", json!({ "swarm_id": pack_swarm, "pack_id": "chemistry" })).await;
+    let policy = &init["structuredContent"]["gate_enforcement"];
+    assert_eq!(policy["human_approval"], "daemon_enforced_when_required");
+    assert_eq!(policy["statistical_checks"], "daemon_enforced_when_eval_present");
+    assert_eq!(policy["pack_artifact_requirements"], "coordinator_review");
     let gates = init["structuredContent"]["stage_gates"].as_array().expect("pack gates");
     assert!(gates.iter().any(|g| g["stage"] == "human_approval_gate" && g["requires_human_approval"] == true));
 
@@ -1268,6 +1295,165 @@ async fn v2_mcp_profiles_factory_human_gate_and_tools_end_to_end() {
         "review_blockers": []
     })).await;
     assert_eq!(evaluation["structuredContent"]["passed"], false);
+
+    // --- anti-gaming agent scoring & blind commit-reveal ---
+    let self_score = call(120, "swarm_score_record", json!({
+        "event_ref": "int-self",
+        "agent_key": "worker-a",
+        "scorer_key": "worker-a",
+        "model_family": "anthropic",
+        "kind": "task_first_pass",
+        "outcome": true,
+        "evidence_ref": "test:ok"
+    })).await;
+    assert_eq!(self_score["isError"], true);
+
+    let scored = call(121, "swarm_score_record", json!({
+        "swarm_id": pack_swarm,
+        "event_ref": "int-ok-1",
+        "agent_key": "worker-a",
+        "scorer_key": "verifier-b",
+        "domain": "rust",
+        "model_family": "anthropic",
+        "kind": "task_first_pass",
+        "outcome": true,
+        "confidence": 0.9,
+        "evidence_ref": "cargo test --workspace",
+        "tokens_used": 1200,
+        "cost_usd": 0.04
+    })).await;
+    assert_ne!(scored["isError"], true);
+    assert_eq!(scored["structuredContent"]["rating"]["sample_count"], 1);
+
+    let board = call(122, "swarm_leaderboard", json!({ "domain": "rust", "include_events_for": "worker-a" })).await;
+    assert_eq!(board["structuredContent"]["entries"][0]["agent_key"], "worker-a");
+    assert_eq!(board["structuredContent"]["events"].as_array().unwrap().len(), 1);
+
+    let lb_http: Value = client
+        .get(format!("{base}/api/v1/scoring/leaderboard?domain=rust"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(lb_http["count"], 1);
+    assert_eq!(lb_http["entries"][0]["agent_key"], "worker-a");
+
+    let rel_http: Value = client
+        .get(format!("{base}/api/v1/swarms/{pack_swarm}/reliability"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(rel_http["swarm_id"], pack_swarm);
+
+    // Cross-swarm event_ref scoping: same event_ref in a second swarm succeeds independently
+    let sw2 = call(123, "swarm_init", json!({ "title": "Second scoring swarm" })).await;
+    let swarm2 = sw2["structuredContent"]["swarm"]["swarm_id"].as_str().unwrap().to_string();
+    let scored_sw2 = call(124, "swarm_score_record", json!({
+        "swarm_id": swarm2,
+        "event_ref": "int-ok-1",
+        "agent_key": "worker-a",
+        "scorer_key": "verifier-b",
+        "domain": "rust",
+        "model_family": "anthropic",
+        "kind": "task_first_pass",
+        "outcome": true,
+        "evidence_ref": "cargo test --workspace"
+    })).await;
+    assert_ne!(scored_sw2["isError"], true);
+    let board_sw1 = call(125, "swarm_leaderboard", json!({
+        "domain": "rust",
+        "swarm_id": pack_swarm,
+        "include_events_for": "worker-a"
+    })).await;
+    assert_eq!(board_sw1["structuredContent"]["events"].as_array().unwrap().len(), 1);
+
+    // Same event_ref in same swarm with mismatched payload conflicts
+    let conflict = call(126, "swarm_score_record", json!({
+        "swarm_id": pack_swarm,
+        "event_ref": "int-ok-1",
+        "agent_key": "worker-a",
+        "scorer_key": "verifier-b",
+        "domain": "rust",
+        "model_family": "anthropic",
+        "kind": "task_rework",
+        "outcome": false,
+        "evidence_ref": "different"
+    })).await;
+    assert_eq!(conflict["isError"], true);
+
+    // Blind commit-reveal-evaluate round via MCP
+    let c1 = t3_swarm_core::reliability::compute_commitment_hash(true, 0.85, "n1", "s1").unwrap();
+    let c2 = t3_swarm_core::reliability::compute_commitment_hash(true, 0.90, "n2", "s2").unwrap();
+    let commit1 = call(127, "swarm_blind_vote", json!({
+        "action": "commit",
+        "swarm_id": pack_swarm,
+        "target_id": "tsk-bv",
+        "round": 1,
+        "voter_id": "verifier-a",
+        "model_family": "anthropic",
+        "commitment_hash": c1
+    })).await;
+    assert_ne!(commit1["isError"], true, "commit1 failed: {commit1}");
+    let commit2 = call(128, "swarm_blind_vote", json!({
+        "action": "commit",
+        "swarm_id": pack_swarm,
+        "target_id": "tsk-bv",
+        "round": 1,
+        "voter_id": "verifier-b",
+        "model_family": "openai",
+        "commitment_hash": c2
+    })).await;
+    assert_ne!(commit2["isError"], true, "commit2 failed: {commit2}");
+
+    // Reveal first vote: incomplete round must redact revealed values in list
+    let rev1 = call(129, "swarm_blind_vote", json!({
+        "action": "reveal",
+        "swarm_id": pack_swarm,
+        "target_id": "tsk-bv",
+        "round": 1,
+        "voter_id": "verifier-a",
+        "vote": true,
+        "confidence": 0.85,
+        "nonce": "n1",
+        "salt": "s1"
+    })).await;
+    assert_ne!(rev1["isError"], true, "rev1 failed: {rev1}");
+    let mid_list = call(130, "swarm_blind_vote", json!({
+        "action": "list",
+        "swarm_id": pack_swarm,
+        "target_id": "tsk-bv",
+        "round": 1
+    })).await;
+    let mid_votes = mid_list["structuredContent"]["votes"].as_array().unwrap();
+    assert!(mid_votes.iter().all(|v| v["revealed_vote"].is_null()));
+
+    // Reveal second vote & evaluate round
+    let rev2 = call(131, "swarm_blind_vote", json!({
+        "action": "reveal",
+        "swarm_id": pack_swarm,
+        "target_id": "tsk-bv",
+        "round": 1,
+        "voter_id": "verifier-b",
+        "vote": true,
+        "confidence": 0.90,
+        "nonce": "n2",
+        "salt": "s2"
+    })).await;
+    assert_ne!(rev2["isError"], true, "rev2 failed: {rev2}");
+    let eval_bv = call(132, "swarm_blind_vote", json!({
+        "action": "evaluate",
+        "swarm_id": pack_swarm,
+        "target_id": "tsk-bv",
+        "round": 1,
+        "domain": "rust"
+    })).await;
+    assert_ne!(eval_bv["isError"], true, "evaluate failed: {eval_bv}");
+    assert!(eval_bv["structuredContent"]["aggregation"]["posterior_prob"].as_f64().unwrap() > 0.5);
 
     shutdown.cancel();
     handle.await.unwrap();

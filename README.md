@@ -23,13 +23,13 @@ Quick Flow, implementation readiness, Party Mode, and task-specific briefs are a
 ## What's New in v2.1
 
 - **Autonomous Token & Coordination Optimizer (`optimizer.rs`)** - pure-Rust BwK dual shadow-price router (`lambda`) + Thompson Sampling + VoI escalation, zero-LLM submodular lazy-greedy (CELF) context compactor, DAG Critical-Path Method (CPM) scheduler, AgentPrune sparse communication filter, and DyLAN agent importance pruning.
-- **Universal Domain Packs (`domain_packs.rs`)** - declarative 5-block `DomainPack` schema (zero-dep JSON/TOML), **20 starter multi-domain packs** (Software, Cloud/IaC/K8s, Technical SEO/CWV, AI/LLM/RAG, Payments/ERP/Accounting, Healthcare/BIM/Regulated, Quant/Finance, Growth/SEO/Content, Math/Science, Data/ML, Legal/Compliance, Security/Red-Team, Product/Design, Ops/Business, Research, Economics, Physics, Biology, Chemistry, Earth/Climate), On-the-Fly Domain & Verifier Synthesizer, and **Universal Risk-Tier 0/1/2** human-approval enforcement.
+- **Universal Domain Packs (`domain_packs.rs`)** - declarative 5-block `DomainPack` schema (zero-dep JSON/TOML), **20 starter multi-domain packs** (Software, Cloud/IaC/K8s, Technical SEO/CWV, AI/LLM/RAG, Payments/ERP/Accounting, Healthcare/BIM/Regulated, Quant/Finance, Growth/SEO/Content, Math/Science, Data/ML, Legal/Compliance, Security/Red-Team, Product/Design, Ops/Business, Research, Economics, Physics, Biology, Chemistry, Earth/Climate), On-the-Fly Domain & Verifier Synthesizer, and **Universal Risk-Tier 0/1/2** human-approval enforcement (`human_approval` is daemon-enforced, and live Conformal/SPRT checks from `reliability_evals` automatically block Tier 2 `passed` transitions when abstaining/rejecting; explicit `waived` by a human overrides).
 - **Self-Evolving Workflows (`workflow_evolver.rs`)** - AFlow-lite MCTS/UCB1 archive with safe mutations & 3-objective Pareto frontier, plus Brier/Log strictly proper scoring rules and collusion-guarded peer prediction feeding `agent_calibration`.
 - **Self-Hosted Audit & Reliability Hardening** - automatic MCP stdio proxy session re-initialization on `401` and `404`, Axum `.route_layer` auth scoping (clean `404` for unknown routes + SVG pixel-bee `/favicon.ico`), resolved critique threads automatically closing child rebuttals, `ok_result` structured JSON fallback, `McpAppTransport` tool alignment, header title truncation fix, and **zero-warning `cargo clippy --workspace --all-targets -- -D warnings`**.
 
 ## Highlights
 
-- **34 MCP tools** cover swarm state, the task DAG, the dashboard, Factory workflows, resource planning (`swarm_resource_plan`), and plan validation and persistence (`swarm_apply_plan`).
+- **37 MCP tools** cover swarm state, the task DAG, the dashboard, Factory workflows, resource planning (`swarm_resource_plan`), plan validation and persistence (`swarm_apply_plan`), and anti-gaming agent scoring (`swarm_score_record`, `swarm_blind_vote`, `swarm_leaderboard`).
 - **80 built-in specialist profiles** cover planning (`profile-product-owner`, `profile-business-analyst`, `profile-brainstormer`), Cloud/IaC/K8s/Grafana (`profile-cloud-aws`, `profile-cloud-azure`, `profile-iac-terraform`, `profile-k8s-platform`, `profile-observability-grafana`), security, technical SEO, AI/LLM, .NET/mobile/desktop/embedded/game/payments, and business/regulated professions. The [User Guide lists all groups](./docs/USER_GUIDE.md#52-80-built-in-specialist-profiles).
 - **Software Factory & 4 Multi-Domain Pipeline Presets** - built-in stage-gate workflows for `software_factory` (8 stages), `trading_quant` (7 stages), `content_automation` (7 stages), and `math_research` (6 stages), plus custom stages.
 - **DB-Enforced Human Approval Gates** - sensitive gates (`human_approval_gate` for live orders and public publishing) cannot be self-approved by agents (`swarm_factory_gate` hardcodes `human_approved: false`); only the CSRF-guarded dashboard endpoint `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` unlocks them.
@@ -49,7 +49,7 @@ T3 Code Agent(s)
    |  stdio (JSON-RPC)
    v
 t3-swarm mcp  --(auto-spawn & bearer token reload)-->  t3-swarm serve (127.0.0.1:4731)
-                                                          |-- Streamable HTTP MCP (/mcp, 34 tools)
+                                                          |-- Streamable HTTP MCP (/mcp, 37 tools)
                                                           |-- REST & WS API (/api/v1/*, v1 + v2)
                                                           |-- Embedded 5-Tab UI (/, /swarm/:id)
                                                           |-- Static Snapshot (/inline-html)
@@ -59,8 +59,8 @@ t3-swarm mcp  --(auto-spawn & bearer token reload)-->  t3-swarm serve (127.0.0.1
 ```
 
 - **Workspace crates:**
-  - `crates/t3-swarm-core`: SQLite WAL + FTS5 schema (`0001_init.sql`, `0002_v2_factory.sql`), 80 built-in profiles, 20 domain packs, pricing table, skill harvester, transcript sync, IDs, state machines, `@mention` parser, DAG cycle detector, bounce guard, and recursive spawn guardrails.
-  - `crates/t3-swarm-server`: `rmcp` MCP server (34 tools) & resources, `axum` REST/WS server (v1 + v2 routes, safe screenshot streaming, CSRF-guarded human gate approval), loopback security, `@monitor` watchdog, Auto-Mode-B Wake Bridge, `rust-embed` assets.
+  - `crates/t3-swarm-core`: SQLite WAL + FTS5 schema (`0001_init.sql` through `0005_agent_scoring.sql`), 80 built-in profiles, 20 domain packs, pricing table, skill harvester, transcript sync, IDs, state machines, `@mention` parser, DAG cycle detector, bounce guard, and recursive spawn guardrails.
+  - `crates/t3-swarm-server`: `rmcp` MCP server (37 tools) & resources, `axum` REST/WS server (v1 + v2 routes, safe screenshot streaming, CSRF-guarded human gate approval), loopback security, `@monitor` watchdog, Auto-Mode-B Wake Bridge, `rust-embed` assets.
   - `crates/t3-swarm-cli`: `t3-swarm` binary (`mcp`, `serve`, `status`, `open`, `stop`, `install-skill`, `harvest-skills`, `sync-usage`, `skill-import`, `doctor`).
 - **Frontend:** `ui/` (`Vite` + `Preact` + `TypeScript` + `@xyflow/react` + `lucide-preact` + embedded `Inter` Variable font).
 - **Agent protocol skill:** [skill/SKILL.md](./skill/SKILL.md) (`name: t3-swarm`).

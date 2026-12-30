@@ -9,6 +9,8 @@ import type {
   MemorySearchOptions,
   MemorySearchResponse,
   QuotasListResponse,
+  SkillCatalogPage,
+  SkillSearchOptions,
   SkillsSearchResponse,
   SwarmSnapshotResponse,
   SwarmSummary,
@@ -16,6 +18,7 @@ import type {
   WsServerMessage,
 } from '../types/api';
 import type {
+  AgentLeaderboardEntry,
   EventEnvelope,
   EventSeq,
   MemoryEntry,
@@ -55,6 +58,19 @@ function unwrapList<T>(raw: unknown, key: string): T[] {
     if (Array.isArray(val)) return val as T[];
   }
   return [];
+}
+
+function readHumanApprovalToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const meta = document.querySelector('meta[name="t3-swarm-human-token"]');
+  const val = meta?.getAttribute('content')?.trim();
+  return val ? val : null;
+}
+
+function isHumanPassphraseRequired(): boolean {
+  if (typeof document === 'undefined') return false;
+  const meta = document.querySelector('meta[name="t3-swarm-human-passphrase-required"]');
+  return meta?.getAttribute('content')?.trim() === '1';
 }
 
 export class WebTransport implements SwarmTransport {
@@ -156,6 +172,18 @@ export class WebTransport implements SwarmTransport {
       status: 'passed',
       ...(trimmedNotes ? { notes: trimmedNotes } : {}),
     };
+    const passphraseRequired = isHumanPassphraseRequired();
+    let passphrase: string | null = null;
+    if (passphraseRequired) {
+      passphrase =
+        typeof window !== 'undefined' && typeof window.prompt === 'function'
+          ? window.prompt('Enter human approval passphrase to unlock this gate:')
+          : null;
+      if (!passphrase) {
+        throw new Error('Human gate approval cancelled: passphrase is required.');
+      }
+    }
+    const humanToken = passphraseRequired ? null : readHumanApprovalToken();
     try {
       return await this.fetchJson<ApproveStageGateResponse>(
         `/api/v1/swarms/${encodeURIComponent(swarmId)}/gates/${encodeURIComponent(gateId)}/approve`,
@@ -164,6 +192,8 @@ export class WebTransport implements SwarmTransport {
           headers: {
             'Content-Type': 'application/json',
             'X-T3-Swarm-Human': '1',
+            ...(passphrase ? { 'X-T3-Swarm-Human-Passphrase': passphrase } : {}),
+            ...(humanToken ? { 'X-T3-Swarm-Human-Token': humanToken } : {}),
           },
           body: JSON.stringify(payload),
         },
@@ -194,15 +224,29 @@ export class WebTransport implements SwarmTransport {
   }
 
   async searchSkills(query: string): Promise<SkillCatalogEntry[]> {
+    const page = await this.searchSkillsPage(query);
+    return page.skills;
+  }
+
+  async searchSkillsPage(query: string, opts?: SkillSearchOptions): Promise<SkillCatalogPage> {
+    const params = new URLSearchParams();
     const trimmed = query.trim();
-    const path = trimmed
-      ? `/api/v1/skills?q=${encodeURIComponent(trimmed)}`
-      : '/api/v1/skills';
+    if (trimmed) params.set('q', trimmed);
+    if (opts?.domain) params.set('domain', opts.domain);
+    if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+    if (opts?.offset !== undefined && opts.offset > 0) params.set('offset', String(opts.offset));
+    const qs = params.toString();
+    const path = qs ? `/api/v1/skills?${qs}` : '/api/v1/skills';
     try {
       const data = await this.fetchJson<SkillsSearchResponse>(path);
-      return unwrapList<SkillCatalogEntry>(data, 'skills');
+      const skills = unwrapList<SkillCatalogEntry>(data, 'skills');
+      const nextOffset =
+        !Array.isArray(data) && typeof data?.next_offset === 'number'
+          ? data.next_offset
+          : null;
+      return { skills, next_offset: nextOffset };
     } catch (err) {
-      if (isNotSupportedStatus(err)) return [];
+      if (isNotSupportedStatus(err)) return { skills: [], next_offset: null };
       throw err;
     }
   }
@@ -222,6 +266,17 @@ export class WebTransport implements SwarmTransport {
       return await this.fetchJson<SystemResources>('/api/v1/system/resources');
     } catch (err) {
       if (isNotSupportedStatus(err)) return null;
+      throw err;
+    }
+  }
+
+  async getLeaderboard(domain?: string): Promise<AgentLeaderboardEntry[]> {
+    const q = domain?.trim() ? `?domain=${encodeURIComponent(domain.trim())}` : '';
+    try {
+      const data = await this.fetchJson<{ entries?: AgentLeaderboardEntry[] }>(`/api/v1/scoring/leaderboard${q}`);
+      return Array.isArray(data?.entries) ? data.entries : [];
+    } catch (err) {
+      if (isNotSupportedStatus(err)) return [];
       throw err;
     }
   }

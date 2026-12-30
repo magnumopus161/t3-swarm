@@ -20,7 +20,7 @@ pub mod v2_domain;
 pub mod workflow_evolver;
 
 pub use config::{DaemonDiscovery, RuntimePaths, DEFAULT_PORT, generate_auth_token};
-pub use db::{repo, v2_repo, SwarmDb};
+pub use db::{repo, scoring_repo, v2_repo, SwarmDb};
 pub use domain::*;
 pub use error::CoreError;
 pub use ids::{EventSeq, MemberId, MemberName, PostSeq, SwarmId, TaskId};

@@ -4,10 +4,13 @@ import type {
   ControlResponse,
   EventsResponse,
   MemorySearchOptions,
+  SkillCatalogPage,
+  SkillSearchOptions,
   SwarmSnapshotResponse,
   SwarmSummary,
 } from '../types/api';
 import type {
+  AgentLeaderboardEntry,
   EventEnvelope,
   EventSeq,
   MemoryEntry,
@@ -60,8 +63,10 @@ export interface SwarmTransport {
   ): Promise<ApproveStageGateResponse>;
   searchMemory(query: string, opts?: MemorySearchOptions): Promise<MemoryEntry[]>;
   searchSkills(query: string): Promise<SkillCatalogEntry[]>;
+  searchSkillsPage?(query: string, opts?: SkillSearchOptions): Promise<SkillCatalogPage>;
   listQuotas(): Promise<ProviderQuota[]>;
   getSystemResources(): Promise<SystemResources | null>;
+  getLeaderboard?(domain?: string): Promise<AgentLeaderboardEntry[]>;
   getArtifactFileUrl?(artifactId: string): string;
   subscribe(swarmId: SwarmId, sinceSeq: EventSeq, handlers: TransportHandlers): Unsubscribe;
   openExternalLink(url: string): Promise<void>;

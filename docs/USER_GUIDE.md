@@ -12,7 +12,7 @@ Welcome to **t3-swarm**, a fast, single-binary Rust orchestrator that brings ful
 4. [Visual Tour of the T3 Code Dashboard](#4-visual-tour-of-the-t3-code-dashboard)
 5. [Multi-Domain Playbooks & Universal Domain Packs (v2.1)](#5-multi-domain-playbooks--universal-domain-packs-v21)
 6. [Mathematical Reliability & Autonomous Token Optimization](#6-mathematical-reliability--autonomous-token-optimization)
-7. [Complete 34-Tool MCP Reference](#7-complete-34-tool-mcp-reference)
+7. [Complete 37-Tool MCP Reference](#7-complete-37-tool-mcp-reference)
 8. [CLI Cheat Sheet, Environment Variables & Troubleshooting](#8-cli-cheat-sheet-environment-variables--troubleshooting)
 
 ---
@@ -26,20 +26,20 @@ T3 Code Agent(s)
    |  stdio JSON-RPC (with automatic 401/404 session re-init)
    v
 t3-swarm mcp  --->  t3-swarm serve (127.0.0.1:4731)
-                       |-- Streamable HTTP MCP (/mcp, 34 tools)
+                       |-- Streamable HTTP MCP (/mcp, 37 tools)
                        |-- REST & WebSocket API (/api/v1/*, v1 + v2)
                        |-- Embedded 5-Tab Dashboard (/, /swarm/:id)
                        |-- SEP-1865 MCP App (/mcp-app.html) & Static Snapshot
                        |-- @monitor Watchdog + >=90% / >=100% Budget Alerts
                        |-- Auto-Mode-B Wake Bridge (T3_ACP_MCP_*)
-                       +-- SQLite WAL + FTS5 (swarm.db, schema v3)
+                       +-- SQLite WAL + FTS5 (swarm.db, schema v5)
 ```
 
 ### Key Runtime Guarantees
 
 - **Zero Core Coupling:** Works with any T3 Code installation via standard MCP registration and the `SKILL.md` agent protocol.
 - **Resilient Long-Lived MCP Proxy:** If the daemon restarts mid-session, `t3-swarm mcp` detects HTTP `401` (rotated bearer token), HTTP `404` (lost in-memory session ID), or transport errors, reloads `daemon.json`, replays cached `initialize` + `notifications/initialized`, and retries the caller's request seamlessly.
-- **Loopback Security:** Anti-DNS-rebinding `Host` guard across all endpoints; `.route_layer` bearer-token enforcement strictly on `/mcp` and `/_internal/shutdown` (so unknown public paths cleanly return `404 Not Found`); `Origin`/`Sec-Fetch-Site` CSRF checks on mutating dashboard endpoints; explicit `X-T3-Swarm-Human: 1` header required for human approval gates.
+- **Loopback Security:** Anti-DNS-rebinding `Host` guard across all endpoints; `.route_layer` bearer-token enforcement strictly on `/mcp` and `/_internal/shutdown` (so unknown public paths cleanly return `404 Not Found`); exact scheme/port `Origin` and `Sec-Fetch-Site` (`same-origin`/`none`) CSRF checks on mutating dashboard endpoints; explicit `X-T3-Swarm-Human: 1` header plus a per-daemon `X-T3-Swarm-Human-Token` meta token required for human approval gates in zero-config mode. For strict isolation against loopback HTTP scraping by agents, configure `T3_SWARM_HUMAN_PASSPHRASE` or run `t3-swarm set-human-passphrase` (the server then omits any approval token from `GET /` and requires `X-T3-Swarm-Human-Passphrase` verified against an iterated salted SHA-256 hash).
 - **Auto-Mode-B Wake Bridge:** Automatically activates Mode B (push wakeups) whenever `T3_SWARM_WAKE_MODE` is unset or `auto` and `T3_SWARM_WAKE_RPC_URL`, `T3_ACP_MCP_CALL`, or `T3_ACP_MCP_NODE` is present. Set `T3_SWARM_WAKE_MODE=coordinator` to force Coordinator-driven Mode A.
 - **Embedded Assets & Bee Favicon:** All dashboard assets (Preact, TypeScript, React Flow, Lucide Icons, offline Inter Variable font including Latin + Vietnamese subsets, and pixel-bee SVG `/favicon.ico`) are compiled directly into the Rust binary via `rust-embed`.
 
@@ -117,7 +117,7 @@ Example healthy `t3-swarm doctor` output:
 }
 ```
 
-> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 34-tool MCP schema.
+> **Tip:** Open a fresh T3 Code thread after installing or upgrading `t3-swarm` so the agent receives the refreshed 37-tool MCP schema.
 
 ---
 
@@ -215,7 +215,7 @@ Screenshots were refreshed on December 29, 2026 in **T3 Code's Preview panel** a
 The **Overview** tab opens with the obsidian-and-bee header (swarm switcher, `Live` WebSocket indicator, member state counters, and `Close` control), task progress bar, bounce-budget guard, **PDD Proof Report Trust Trail** (`Proven` / `Tested` / `Trusted`), **Stage Gates** strip, and switchable task views (**Checklist**, **Kanban**, **Dependency DAG**).
 
 - Whenever a swarm registers `screenshot` artifacts, a **Visual Screenshot Timeline** strip appears above the task list. Open a thumbnail to zoom. Tab and Shift+Tab cycle through the dialog controls. Escape closes the dialog and returns focus to the thumbnail. Prev/Next appears when multiple screenshots exist.
-- Pending gates with `requires_human_approval: true` render an inline **Approve Gate** button backed by `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` (requiring both CSRF validation and `X-T3-Swarm-Human: 1`).
+- Pending gates with `requires_human_approval: true` render an inline **Approve Gate** button backed by `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` (requiring exact-origin CSRF validation, `X-T3-Swarm-Human: 1`, and the per-daemon `X-T3-Swarm-Human-Token` injected into the served HTML meta tag).
 
 ![Overview tab showing task progress, PDD Proof Report Trust Trail, Stage Gates, and task checklist](./images/01-overview-factory-gates.png)
 
@@ -300,7 +300,9 @@ Seeded idempotently on daemon startup:
 - **Specialized Engineering (7):** `profile-llm-ai-engineer`, `profile-mobile-engineer`, `profile-desktop-app-engineer`, `profile-perf-load-engineer`, `profile-embedded-iot`, `profile-game-media-engineer`, `profile-payments-commerce`.
 - **Enterprise, Business & Non-IT Industries (12):** `profile-erp-crm-architect`, `profile-accounting-tax`, `profile-hr-talent`, `profile-project-delivery-pm`, `profile-customer-success-cx`, `profile-sales-revops`, `profile-supply-chain-logistics`, `profile-healthcare-clinical`, `profile-industrial-cad-bim`, `profile-education-instructional`, `profile-paid-media-sem`, `profile-pr-brand-comms`.
 - **Review, Proof, Efficiency & Skill Governance (7):** `profile-critic`, `profile-judge`, `profile-optimizer`, `profile-prover`, `profile-skill-architect`, `profile-skill-evaluator`, `profile-test-architect`.
-- **Science, Finance, Law, Content & Operations (28):** `profile-quant-analyst`, `profile-risk-officer`, `profile-content-strategist`, `profile-fact-checker`, `profile-math-researcher`, plus 23 additional specialist profiles (engineering, data, science, economics, finance, law, operations, and `profile-skill-scout`) discoverable with `swarm_skill_search` (up to `limit: 1000`).
+- **Science, Finance, Law, Content & Operations (28):** `profile-quant-analyst`, `profile-risk-officer`, `profile-content-strategist`, `profile-fact-checker`, `profile-math-researcher`, plus 23 additional specialist profiles (engineering, data, science, economics, finance, law, operations, and `profile-skill-scout`) discoverable with `swarm_skill_search`.
+
+Catalog search returns 100 summaries by default. Pass the response's `next_offset` as `offset` to read another page, or search by exact `skill_id` to retrieve its full instructions. REST clients can use the same pagination at `/api/v1/skills` with `q`, `limit`, and `offset`.
 
 ### 5.3 Universal Domain Packs (`domain_packs.rs`) & Risk-Tier 0/1/2
 
@@ -308,10 +310,14 @@ In v2.1, `t3-swarm-core` ships a declarative 5-block **`DomainPack`** schema (`a
 
 - **20 Domain Packs:** Software Engineering, Cloud/Terraform IaC/Kubernetes (`cloud-platform-iac`), Technical SEO & CWV (`technical-seo-web-perf`), LLM/RAG/Agents (`ai-llm-engineering`), Payments/ERP/Accounting (`commerce-enterprise-ops`), Healthcare/Civil/BIM/Regulated (`healthcare-industrial-regulated`), Economics, Physics, Biology/Biomedicine, Chemistry, Earth/Climate, Quant/Finance, Growth/SEO/Content, Math/Science, Data/ML, Legal/Compliance, Security/Red-Team, Product/Design, Operations/Business, and Academic Research.
 - **On-the-Fly Domain & Verifier Synthesizer:** When a task brief does not match any existing pack above threshold, the synthesizer deterministically generates a valid `DomainPack` (roles, stages, verification rubric, and verifier command template).
-- **Universal Risk-Tier Classification:**
+- **Domain Pack risk rubric:**
   - **Tier 0 (Read-Only / Sandbox):** fully autonomous (research, analysis, simulations, drafts).
-  - **Tier 1 (Reversible Write):** requires automated verifier or Wald-SPRT `Accept` (branch commits, tests, staging docs).
-  - **Tier 2 (Irreversible / External Side-Effect):** strictly enforces non-abstaining Conformal confidence **plus** `requires_human_approval: true` (live trading orders, public publishing, external emails, production deploys, legal/medical actions).
+  - **Tier 1 (Reversible Write):** the Coordinator follows the pack's verifier and evidence requirements for changes such as branch commits and staging docs.
+  - **Tier 2 (Irreversible / External Side-Effect):** the daemon enforces human approval on marked gates. The pack's SPRT, Conformal and artifact requirements belong to the Coordinator's verification rubric and must be reviewed before requesting approval.
+
+`swarm_domain_pack` (lookup or selection) and `swarm_factory_init` return `gate_enforcement` to identify which checks run in the daemon. Factory does not ingest trusted statistical evaluations or automatically check the pack's required artifacts. A passed gate alone does not supply evidence of these checks.
+
+When selecting the cloud pack from a task brief, an unambiguous AWS, Azure, GCP or Cloudflare match selects that vendor's architect. Generic and multi-cloud briefs, and direct pack lookups without a brief, use the general architect.
 
 ---
 
@@ -319,7 +325,7 @@ In v2.1, `t3-swarm-core` ships a declarative 5-block **`DomainPack`** schema (`a
 
 All statistical and optimization engines live in pure Rust inside `crates/t3-swarm-core` with zero heavy BLAS/ML dependencies (see [docs/spec/06-mathematical-reliability-engine.md](./spec/06-mathematical-reliability-engine.md) and [docs/spec/07-v2.1-autonomous-optimizer-and-universal-domains.md](./spec/07-v2.1-autonomous-optimizer-and-universal-domains.md)):
 
-- **`reliability.rs` (Schema v3: `agent_calibration`, `blind_votes`, `reliability_evals`):**
+- **`reliability.rs` (Schema v3/v5: `agent_calibration`, `blind_votes`, `reliability_evals`, `agent_ratings`, `agent_score_events`):**
   - **Blind Commit-Reveal:** SHA-256 hash commitments prevent peer conformity shift before votes are revealed.
   - **Beta-Binomial Dawid-Skene + MAP-EM:** learns each agent's sensitivity and specificity rather than trusting raw majority votes.
   - **Kish `n_eff` & Same-Family Discount (`1/sqrt(m)`):** corrects for correlated LLM judges from the same model family.
@@ -337,14 +343,14 @@ All statistical and optimization engines live in pure Rust inside `crates/t3-swa
 
 ---
 
-## 7. Complete 34-Tool MCP Reference
+## 7. Complete 37-Tool MCP Reference
 
 | Category | Tools |
 | --- | --- |
 | **Lifecycle & Discovery (5)** | `swarm_init`, `swarm_list`, `swarm_get`, `swarm_status`, `swarm_update` |
 | **Members & Recursive Spawn (3)** | `swarm_add_member`, `swarm_update_member`, `swarm_kill_member` |
 | **Domain packs (1)** | `swarm_domain_pack` |
-| **Delivery and evaluation (2)** | `swarm_delivery_route`, `swarm_skill_evaluate` |
+| **Delivery, Evaluation & Scoring (5)** | `swarm_delivery_route`, `swarm_skill_evaluate`, `swarm_score_record`, `swarm_blind_vote`, `swarm_leaderboard` |
 | **Task DAG (6)** | `swarm_apply_plan`, `swarm_task_create`, `swarm_task_list`, `swarm_task_ready`, `swarm_task_update`, `swarm_task_dep` |
 | **Board, Control & UI (4)** | `swarm_post`, `swarm_board_read`, `swarm_control`, `swarm_open_ui` |
 | **Artifacts & Proof Reports (1)** | `swarm_artifact_add` |
@@ -396,8 +402,8 @@ Use `swarm_apply_plan` with a `swarm_id` and a `plan` of tasks. Each task suppli
 ### Troubleshooting
 
 - **Browser shows stale UI after an upgrade:** Press **Ctrl+F5** (or hard-reload the Preview pane) to clear cached `/assets/index-*.js` bundles.
-- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 34-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
+- **Old thread still reports HTTP 401 or stale tools:** Open a new thread so T3 Code spawns the upgraded `t3-swarm mcp` proxy with the 37-tool schema. With v2.1+, long-lived proxies also automatically re-initialize sessions on `401` and `404`.
 - **Upgrading on Windows fails with "file in use":** Run `t3-swarm stop`, rename `t3-swarm.exe` to `t3-swarm.exe.old-<timestamp>`, copy the new binary, then run `t3-swarm doctor`. (`scripts/install.ps1` does this automatically.)
 - **Screenshot artifact returns 403:** Only artifacts registered with `kind: "screenshot"` and extensions `.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`, or `.gif` on local disk are served by `/api/v1/artifacts/{id}/file`.
-- **Human approval button fails with 403:** Ensure the request originates from loopback and carries header `X-T3-Swarm-Human: 1`. Agents calling `swarm_factory_gate` can never approve human-only gates.
+- **Human approval button fails with 403:** Ensure the request originates from the exact daemon loopback origin (same scheme and port), sends `X-T3-Swarm-Human: 1`, and includes either `X-T3-Swarm-Human-Passphrase` (when configured via `T3_SWARM_HUMAN_PASSPHRASE` / `t3-swarm set-human-passphrase`) or the `X-T3-Swarm-Human-Token` from `GET /` in zero-config mode. Agents calling `swarm_factory_gate` can never approve human-only gates.
 - **Missing proof backends (`pdd`, `verus`, `lean`, `tlc`, `ast-grep`):** These are optional external tools reported by `t3-swarm doctor`. Without them, `t3-swarm` continues to operate normally using unit/integration tests and the pure-Rust reliability engine.

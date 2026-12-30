@@ -11,14 +11,16 @@ $SourceRoot = Split-Path -Parent $PSScriptRoot
 $CargoToml = Join-Path $SourceRoot "Cargo.toml"
 $UiDir = Join-Path $SourceRoot "ui"
 $ReleaseExe = Join-Path $SourceRoot "target\release\t3-swarm.exe"
+$DownloadedExe = $null
 
 if (-not (Test-Path $InstallDir)) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 }
 
-if ((Test-Path $CargoToml) -and (-not $SkipBuild)) {
+if ((Test-Path -LiteralPath $CargoToml) -and (-not $SkipBuild)) {
     Write-Host "Building UI assets..." -ForegroundColor Cyan
-    Push-Location $UiDir
+    $PrevNodeOptions = $env:NODE_OPTIONS
+    Push-Location -LiteralPath $UiDir
     try {
         $env:NODE_OPTIONS = "--max-old-space-size=1024"
         pnpm install --frozen-lockfile
@@ -26,11 +28,16 @@ if ((Test-Path $CargoToml) -and (-not $SkipBuild)) {
         pnpm run build
         if ($LASTEXITCODE -ne 0) { throw "UI build failed" }
     } finally {
+        if ($null -eq $PrevNodeOptions) {
+            Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+        } else {
+            $env:NODE_OPTIONS = $PrevNodeOptions
+        }
         Pop-Location
     }
 
     Write-Host "Building t3-swarm release binary..." -ForegroundColor Cyan
-    Push-Location $SourceRoot
+    Push-Location -LiteralPath $SourceRoot
     try {
         cargo build --release
         if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
@@ -38,7 +45,7 @@ if ((Test-Path $CargoToml) -and (-not $SkipBuild)) {
         Pop-Location
     }
     $SourceExe = $ReleaseExe
-} elseif (Test-Path $ReleaseExe) {
+} elseif (Test-Path -LiteralPath $ReleaseExe) {
     $SourceExe = $ReleaseExe
 } else {
     Write-Host "Downloading latest Windows release from $Repo..." -ForegroundColor Cyan
@@ -53,30 +60,87 @@ if ((Test-Path $CargoToml) -and (-not $SkipBuild)) {
     try {
         $ZipPath = Join-Path $TmpDir $Asset.name
         Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $ZipPath
-        Expand-Archive -Path $ZipPath -DestinationPath $TmpDir -Force
-        $Found = Get-ChildItem -Path $TmpDir -Recurse -Filter "t3-swarm.exe" | Select-Object -First 1
+        Expand-Archive -LiteralPath $ZipPath -DestinationPath $TmpDir -Force
+        $Found = Get-ChildItem -LiteralPath $TmpDir -Recurse -Filter "t3-swarm.exe" | Select-Object -First 1
         if (-not $Found) { throw "t3-swarm.exe not found inside release archive" }
-        $SourceExe = $Found.FullName
-        Copy-Item -Path $SourceExe -Destination (Join-Path $env:TEMP "t3-swarm-dl.exe") -Force
-        $SourceExe = Join-Path $env:TEMP "t3-swarm-dl.exe"
+        $DownloadedExe = Join-Path $env:TEMP ("t3-swarm-dl-" + [Guid]::NewGuid().ToString("N") + ".exe")
+        Copy-Item -LiteralPath $Found.FullName -Destination $DownloadedExe -Force
+        $SourceExe = $DownloadedExe
     } finally {
-        Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
-# Stop existing daemon gracefully if present
-if (Test-Path $TargetExe) {
-    try {
+# Stage the full binary on the destination volume before touching the live one.
+$StagedExe = Join-Path $InstallDir ("t3-swarm.stage-" + [Guid]::NewGuid().ToString("N") + ".exe")
+$Backup = $null
+try {
+    Copy-Item -LiteralPath $SourceExe -Destination $StagedExe
+    if ((Get-Item -LiteralPath $StagedExe).Length -eq 0) { throw "Replacement binary is empty." }
+
+    if (Test-Path -LiteralPath $TargetExe) {
+        $OldPid = $null
+        $DaemonJson = Join-Path $env:LOCALAPPDATA "t3-swarm\daemon.json"
+        if (Test-Path -LiteralPath $DaemonJson) {
+            try {
+                $OldPid = (Get-Content -LiteralPath $DaemonJson -Raw | ConvertFrom-Json).pid
+            } catch {
+                $OldPid = $null
+            }
+        }
         & $TargetExe stop | Out-Null
-    } catch {
-        Write-Warning "Could not stop existing daemon cleanly: $_"
+        if ($LASTEXITCODE -ne 0) { throw "Could not stop the existing daemon (exit $LASTEXITCODE)." }
+        if ($OldPid) {
+            for ($i = 0; $i -lt 25; $i++) {
+                if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { break }
+                Start-Sleep -Milliseconds 200
+            }
+        }
+        $Backup = "$TargetExe.old-" + (Get-Date -Format "yyyyMMddHHmmssfff") + "-" + [Guid]::NewGuid().ToString("N")
+        $Renamed = $false
+        for ($i = 0; $i -lt 10; $i++) {
+            try {
+                Rename-Item -LiteralPath $TargetExe -NewName (Split-Path -Leaf $Backup)
+                $Renamed = $true
+                break
+            } catch {
+                if ($i -eq 9) { throw }
+                Start-Sleep -Milliseconds 200
+            }
+        }
+        if (-not $Renamed) { throw "Failed to move existing binary aside." }
     }
-    $Backup = "$TargetExe.old-" + (Get-Date -Format "yyyyMMddHHmmss")
-    Rename-Item -Path $TargetExe -NewName (Split-Path -Leaf $Backup) -Force
-    Write-Host "Backed up previous binary to $Backup"
+
+    try {
+        Rename-Item -LiteralPath $StagedExe -NewName (Split-Path -Leaf $TargetExe)
+        $VerOut = & $TargetExe --version 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installed binary smoke check failed (exit $LASTEXITCODE): $VerOut"
+        }
+    } catch {
+        $InstallErr = $_
+        if (Test-Path -LiteralPath $TargetExe) {
+            Remove-Item -LiteralPath $TargetExe -Force -ErrorAction SilentlyContinue
+        }
+        if ($Backup -and (Test-Path -LiteralPath $Backup)) {
+            try {
+                Rename-Item -LiteralPath $Backup -NewName (Split-Path -Leaf $TargetExe)
+            } catch {
+                throw "Could not install the replacement or restore the old binary. Backup: $Backup. Install error: $InstallErr. Restore error: $_"
+            }
+        }
+        throw $InstallErr
+    }
+} finally {
+    if (Test-Path -LiteralPath $StagedExe) {
+        Remove-Item -LiteralPath $StagedExe -ErrorAction SilentlyContinue
+    }
+    if ($DownloadedExe -and (Test-Path -LiteralPath $DownloadedExe)) {
+        Remove-Item -LiteralPath $DownloadedExe -ErrorAction SilentlyContinue
+    }
 }
 
-Copy-Item -Path $SourceExe -Destination $TargetExe -Force
+if ($Backup) { Write-Host "Backed up previous binary to $Backup" }
 Write-Host "Installed: $TargetExe" -ForegroundColor Green
 
 # Sync SKILL.md using the embedded command (fallback to copying file from repo)
@@ -89,12 +153,21 @@ try {
     $InstalledViaCli = $false
 }
 
-if (-not $InstalledViaCli -and (Test-Path $SkillFallback)) {
-    foreach ($Sub in @(".claude\skills\t3-swarm", ".codex\skills\t3-swarm", ".agents\skills\t3-swarm")) {
-        $Dir = Join-Path $env:USERPROFILE $Sub
-        New-Item -ItemType Directory -Path $Dir -Force | Out-Null
-        Copy-Item -Path $SkillFallback -Destination (Join-Path $Dir "SKILL.md") -Force
-        Write-Host "Installed skill: $(Join-Path $Dir 'SKILL.md')"
+if (-not $InstalledViaCli) {
+    if (-not (Test-Path -LiteralPath $SkillFallback)) {
+        Write-Error "Failed to install SKILL.md via CLI and fallback file was not found at $SkillFallback."
+        exit 1
+    }
+    try {
+        foreach ($Sub in @(".claude\skills\t3-swarm", ".codex\skills\t3-swarm", ".agents\skills\t3-swarm")) {
+            $Dir = Join-Path $env:USERPROFILE $Sub
+            New-Item -ItemType Directory -Path $Dir -Force | Out-Null
+            Copy-Item -LiteralPath $SkillFallback -Destination (Join-Path $Dir "SKILL.md") -Force
+            Write-Host "Installed skill: $(Join-Path $Dir 'SKILL.md')"
+        }
+    } catch {
+        Write-Error "Failed to install SKILL.md via CLI and fallback copy failed: $_"
+        exit 1
     }
 }
 

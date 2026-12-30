@@ -1192,10 +1192,10 @@ pub fn memory_search(
             return Ok(list);
         }
 
-        let like_pat = format!("%{q}%");
+        let like_pat = format!("%{}%", escape_like(q));
         let mut stmt = conn.prepare(
             "SELECT * FROM memories
-             WHERE (title LIKE ?1 OR content LIKE ?1 OR tags_json LIKE ?1)
+             WHERE (title LIKE ?1 ESCAPE '\\' OR content LIKE ?1 ESCAPE '\\' OR tags_json LIKE ?1 ESCAPE '\\')
                AND (?2 IS NULL OR repo_scope = ?2 OR repo_scope = '_global_')
                AND (?3 IS NULL OR tier = ?3)
              ORDER BY stale ASC, updated_at DESC
@@ -1370,6 +1370,17 @@ pub fn seed_builtin_profiles(db: &SwarmDb) -> Result<usize, CoreError> {
     Ok(count)
 }
 
+fn escape_like(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 pub fn skill_search(
     db: &SwarmDb,
     query: Option<&str>,
@@ -1378,13 +1389,13 @@ pub fn skill_search(
     let like_q = query
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| format!("%{s}%"));
+        .map(|s| format!("%{}%", escape_like(s)));
     let dom = domain.map(str::trim).filter(|s| !s.is_empty());
     db.read(|conn| {
         let mut stmt = conn.prepare(
             "SELECT * FROM skills_catalog
              WHERE (?1 IS NULL OR domain = ?1)
-               AND (?2 IS NULL OR skill_id LIKE ?2 OR title LIKE ?2 OR content_md LIKE ?2 OR tags_json LIKE ?2)
+               AND (?2 IS NULL OR skill_id LIKE ?2 ESCAPE '\\' OR title LIKE ?2 ESCAPE '\\' OR content_md LIKE ?2 ESCAPE '\\' OR tags_json LIKE ?2 ESCAPE '\\')
              ORDER BY source_type ASC, domain ASC, skill_id ASC
              LIMIT 1000",
         )?;
@@ -1394,6 +1405,49 @@ pub fn skill_search(
             out.push(r?);
         }
         Ok(out)
+    })
+}
+
+pub const DEFAULT_SKILL_PAGE_SIZE: usize = 100;
+
+/// List summaries in stable pages. An exact skill ID query also returns that
+/// skill's full instructions, so discovery does not send every matching prompt.
+pub fn skill_search_page(
+    db: &SwarmDb,
+    query: Option<&str>,
+    domain: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> Result<(Vec<SkillCatalogEntry>, Option<usize>), CoreError> {
+    let query = query.map(str::trim).filter(|s| !s.is_empty());
+    let pattern = query.map(|s| format!("%{}%", escape_like(s)));
+    let domain = domain.map(str::trim).filter(|s| !s.is_empty());
+    let limit = limit.unwrap_or(DEFAULT_SKILL_PAGE_SIZE).clamp(1, 1000);
+    let offset = offset.unwrap_or(0);
+    let sql_offset = i64::try_from(offset)
+        .map_err(|_| CoreError::InvalidArgument("skill search offset is too large".into()))?;
+    db.read(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT skill_id, domain, title, source_type, source_uri,
+                    CASE WHEN lower(skill_id) = lower(?3) THEN content_md ELSE '' END AS content_md,
+                    tags_json, recommended_role, recommended_model_tier, installed_path,
+                    created_at, updated_at
+             FROM skills_catalog
+             WHERE (?1 IS NULL OR domain = ?1)
+               AND (?2 IS NULL OR skill_id LIKE ?2 ESCAPE '\\' OR title LIKE ?2 ESCAPE '\\' OR content_md LIKE ?2 ESCAPE '\\' OR tags_json LIKE ?2 ESCAPE '\\')
+             ORDER BY CASE WHEN lower(skill_id) = lower(?3) THEN 0 ELSE 1 END, source_type, domain, skill_id
+             LIMIT ?4 OFFSET ?5",
+        )?;
+        let mut skills = stmt
+            .query_map(params![domain, pattern, query, (limit + 1) as i64, sql_offset], map_skill)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let next_offset = if skills.len() > limit {
+            offset.checked_add(limit)
+        } else {
+            None
+        };
+        skills.truncate(limit);
+        Ok((skills, next_offset))
     })
 }
 
@@ -1615,7 +1669,12 @@ pub fn init_factory_pipeline(
         .filter(|s| !s.is_empty())
         .unwrap_or("software_factory");
     let specs: Vec<(String, String, bool)> =
-        if let Some(custom) = custom_stages.filter(|s| !s.is_empty()) {
+        if let Some(custom) = custom_stages {
+            if custom.is_empty() {
+                return Err(CoreError::InvalidArgument(
+                    "custom_stages must not be empty when provided".into(),
+                ));
+            }
             custom
                 .iter()
                 .map(|c| {
@@ -1628,10 +1687,15 @@ pub fn init_factory_pipeline(
                 .collect()
         } else {
             let preset = match tpl {
+                "software_factory" => SOFTWARE_FACTORY_GATES,
                 "trading_quant" => TRADING_QUANT_GATES,
                 "content_automation" => CONTENT_AUTOMATION_GATES,
                 "math_research" => MATH_RESEARCH_GATES,
-                _ => SOFTWARE_FACTORY_GATES,
+                other => {
+                    return Err(CoreError::InvalidArgument(format!(
+                        "unknown factory pipeline template '{other}'; expected software_factory, trading_quant, content_automation, or math_research"
+                    )));
+                }
             };
             preset
                 .iter()
@@ -1649,6 +1713,16 @@ pub fn init_factory_pipeline(
     }
 
     db.write(|tx| {
+        let swarm_exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM swarms WHERE swarm_id = ?1",
+                params![swarm_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if swarm_exists.is_none() {
+            return Err(CoreError::SwarmNotFound(swarm_id.to_string()));
+        }
         let existing = {
             let mut stmt = tx.prepare("SELECT * FROM stage_gates WHERE swarm_id = ?1 ORDER BY rowid ASC")?;
             stmt.query_map(params![swarm_id], map_stage_gate)?
@@ -1710,24 +1784,79 @@ pub fn update_stage_gate(
             .optional()?
             .ok_or_else(|| CoreError::InvalidArgument(format!("stage gate '{stage_or_id}' not found")))?;
 
-        if existing.requires_human_approval
-            && matches!(status, StageGateStatus::Passed | StageGateStatus::Waived)
-            && !human_approved
-            && !existing.approved_by_human
-        {
-            return Err(CoreError::Conflict(
-                "stage gate requires explicit human approval and cannot be self-approved by an agent".into(),
-            ));
+        if existing.requires_human_approval && !human_approved {
+            if matches!(status, StageGateStatus::Passed | StageGateStatus::Waived)
+                && !existing.approved_by_human
+            {
+                return Err(CoreError::Conflict(
+                    "stage gate requires explicit human approval and cannot be self-approved by an agent".into(),
+                ));
+            }
+            if existing.approved_by_human
+                && (status != existing.status
+                    || evidence_artifact_id.is_some()
+                    || notes.is_some()
+                    || member.is_some())
+            {
+                return Err(CoreError::Conflict(
+                    "human-approved stage gate cannot be modified by an agent; human re-approval required".into(),
+                ));
+            }
+        }
+
+        if let Some(art_id) = evidence_artifact_id {
+            let art_ok: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM artifacts WHERE artifact_id = ?1 AND swarm_id = ?2",
+                    params![art_id, swarm_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if art_ok.is_none() {
+                return Err(CoreError::InvalidArgument(format!(
+                    "evidence artifact '{art_id}' not found in swarm '{swarm_id}'"
+                )));
+            }
         }
 
         let mid = resolve_member_opt(tx, swarm_id, member).map(|m| m.member_id);
         if existing.stage == crate::delivery::READINESS_STAGE
             && status == StageGateStatus::Passed
-            && (mid.is_none() || notes.is_none_or(|notes| notes.trim().is_empty()))
+            && ((mid.is_none() && !human_approved) || notes.is_none_or(|notes| notes.trim().is_empty()))
         {
             return Err(CoreError::InvalidArgument(
                 "Implementation readiness needs a recorded reviewer and evidence notes".into(),
             ));
+        }
+
+        // Enforce live Conformal / SPRT reliability snapshots targeting this Tier 2 gate.
+        // Humans may still explicitly choose 'waived' to override after reviewing the abstention.
+        if existing.requires_human_approval && status == StageGateStatus::Passed {
+            let latest_eval: Option<(i64, Option<String>, String)> = tx
+                .query_row(
+                    "SELECT conformal_abstain, sprt_decision, eval_id
+                     FROM reliability_evals
+                     WHERE swarm_id = ?1 AND (target_id = ?2 OR target_id = ?3)
+                     ORDER BY created_at DESC, eval_id DESC
+                     LIMIT 1",
+                    params![swarm_id, existing.stage, existing.gate_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            if let Some((abstain, sprt_dec, eval_id)) = latest_eval {
+                if abstain != 0 {
+                    return Err(CoreError::Conflict(format!(
+                        "Tier 2 gate '{}' blocked by Conformal abstention in eval '{eval_id}'; record additional calibration evidence or waive explicitly",
+                        existing.stage
+                    )));
+                }
+                if sprt_dec.as_deref() == Some("reject") {
+                    return Err(CoreError::Conflict(format!(
+                        "Tier 2 gate '{}' blocked by SPRT rejection in eval '{eval_id}'; resolve defects or waive explicitly",
+                        existing.stage
+                    )));
+                }
+            }
         }
 
         // An approval only lasts while the gate stays passed or waived.
@@ -1797,6 +1926,37 @@ pub fn get_swarm_v2_bundle(db: &SwarmDb, swarm_id: &str) -> Result<SwarmV2Bundle
         stage_gates,
         quotas,
         kv,
+    })
+}
+
+pub fn get_meta(db: &SwarmDb, key: &str) -> Result<Option<String>, CoreError> {
+    db.read(|conn| {
+        conn.query_row(
+            "SELECT value FROM kv_meta WHERE key = ?1",
+            params![key],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(CoreError::from)
+    })
+}
+
+pub fn set_meta(db: &SwarmDb, key: &str, value: &str) -> Result<(), CoreError> {
+    let now = now_rfc3339();
+    db.write(|tx| {
+        tx.execute(
+            "INSERT INTO kv_meta (key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![key, value, now],
+        )?;
+        Ok(())
+    })
+}
+
+pub fn delete_meta(db: &SwarmDb, key: &str) -> Result<(), CoreError> {
+    db.write(|tx| {
+        tx.execute("DELETE FROM kv_meta WHERE key = ?1", params![key])?;
+        Ok(())
     })
 }
 

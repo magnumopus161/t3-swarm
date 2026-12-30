@@ -544,6 +544,36 @@ async fn v2_http_endpoints_end_to_end() {
         .unwrap();
     assert_eq!(no_header.status(), reqwest::StatusCode::FORBIDDEN);
 
+    let missing_token = client
+        .post(format!(
+            "{base}/api/v1/swarms/{trade_sid}/gates/{}/approve",
+            human_gate.gate_id
+        ))
+        .header("Origin", format!("http://127.0.0.1:{port}"))
+        .header("X-T3-Swarm-Human", "1")
+        .json(&json!({ "status": "passed", "notes": "Bare header without session token" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_token.status(), reqwest::StatusCode::FORBIDDEN);
+
+    // Fetch per-daemon human approval token from dashboard HTML
+    let index_resp = client.get(format!("{base}/")).send().await.unwrap();
+    assert_eq!(index_resp.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        index_resp
+            .headers()
+            .get(reqwest::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let index_html = index_resp.text().await.unwrap();
+    let marker = r#"<meta name="t3-swarm-human-token" content=""#;
+    let start = index_html.find(marker).expect("human token meta tag present") + marker.len();
+    let end = index_html[start..].find('"').expect("closing quote") + start;
+    let human_token = &index_html[start..end];
+    assert!(!human_token.is_empty());
+
     let cross_origin = client
         .post(format!(
             "{base}/api/v1/swarms/{trade_sid}/gates/{}/approve",
@@ -551,11 +581,54 @@ async fn v2_http_endpoints_end_to_end() {
         ))
         .header("Origin", "https://evil.example")
         .header("X-T3-Swarm-Human", "1")
+        .header("X-T3-Swarm-Human-Token", human_token)
         .json(&json!({ "status": "passed" }))
         .send()
         .await
         .unwrap();
     assert_eq!(cross_origin.status(), reqwest::StatusCode::FORBIDDEN);
+
+    let wrong_port_origin = client
+        .post(format!(
+            "{base}/api/v1/swarms/{trade_sid}/gates/{}/approve",
+            human_gate.gate_id
+        ))
+        .header("Origin", format!("http://127.0.0.1:{}", port.saturating_add(1)))
+        .header("X-T3-Swarm-Human", "1")
+        .header("X-T3-Swarm-Human-Token", human_token)
+        .json(&json!({ "status": "passed" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_port_origin.status(), reqwest::StatusCode::FORBIDDEN);
+
+    let same_site = client
+        .post(format!(
+            "{base}/api/v1/swarms/{trade_sid}/gates/{}/approve",
+            human_gate.gate_id
+        ))
+        .header("Sec-Fetch-Site", "same-site")
+        .header("X-T3-Swarm-Human", "1")
+        .header("X-T3-Swarm-Human-Token", human_token)
+        .json(&json!({ "status": "passed" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(same_site.status(), reqwest::StatusCode::FORBIDDEN);
+
+    let bad_status = client
+        .post(format!(
+            "{base}/api/v1/swarms/{trade_sid}/gates/{}/approve",
+            human_gate.gate_id
+        ))
+        .header("Origin", format!("http://127.0.0.1:{port}"))
+        .header("X-T3-Swarm-Human", "1")
+        .header("X-T3-Swarm-Human-Token", human_token)
+        .json(&json!({ "status": "pending" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_status.status(), reqwest::StatusCode::BAD_REQUEST);
 
     let approved_resp = client
         .post(format!(
@@ -564,6 +637,7 @@ async fn v2_http_endpoints_end_to_end() {
         ))
         .header("Origin", format!("http://127.0.0.1:{port}"))
         .header("X-T3-Swarm-Human", "1")
+        .header("X-T3-Swarm-Human-Token", human_token)
         .json(&json!({
             "status": "passed",
             "notes": "Approved after risk check"
@@ -577,6 +651,75 @@ async fn v2_http_endpoints_end_to_end() {
     assert_eq!(approved_json["gate"]["status"], "passed");
     assert_eq!(approved_json["gate"]["approved_by_human"], true);
     assert_eq!(approved_json["gate"]["notes"], "Approved after risk check");
+
+    let missing_rel = client
+        .get(format!("{base}/api/v1/swarms/nonexistent/reliability"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_rel.status(), reqwest::StatusCode::NOT_FOUND);
+
+    // Separate daemon instance with human passphrase configured: GET / must NOT leak approval token.
+    let pass_db = SwarmDb::open_in_memory().unwrap();
+    v2_repo::set_meta(
+        &pass_db,
+        t3_swarm_core::config::HUMAN_PASSPHRASE_META_KEY,
+        &t3_swarm_core::config::hash_human_passphrase("correct-horse-battery"),
+    )
+    .unwrap();
+    let pass_sw = repo::init_swarm(
+        &pass_db,
+        &InitSwarmRequest {
+            title: "Passphrase Swarm".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .data;
+    let pass_gate = v2_repo::init_factory_pipeline(&pass_db, &pass_sw.swarm_id, Some("trading_quant"), None)
+        .unwrap()
+        .into_iter()
+        .find(|g| g.requires_human_approval)
+        .unwrap();
+    let (ptx, prx) = oneshot::channel::<u16>();
+    let p_shutdown = CancellationToken::new();
+    let p_shutdown_srv = p_shutdown.clone();
+    let p_handle = tokio::spawn(async move {
+        run_server(pass_db, 0, "ptok".into(), 0, p_shutdown_srv, move |p| {
+            let _ = ptx.send(p);
+        })
+        .await
+        .unwrap();
+    });
+    let p_port = prx.await.unwrap();
+    let p_base = format!("http://127.0.0.1:{p_port}");
+    let p_html = client.get(format!("{p_base}/")).send().await.unwrap().text().await.unwrap();
+    assert!(!p_html.contains("t3-swarm-human-token"), "passphrase mode must omit static HTML token");
+    assert!(p_html.contains(r#"<meta name="t3-swarm-human-passphrase-required" content="1">"#));
+
+    let p_wrong = client
+        .post(format!("{p_base}/api/v1/swarms/{}/gates/{}/approve", pass_sw.swarm_id, pass_gate.gate_id))
+        .header("Origin", format!("http://127.0.0.1:{p_port}"))
+        .header("X-T3-Swarm-Human", "1")
+        .header("X-T3-Swarm-Human-Passphrase", "wrong")
+        .json(&json!({ "status": "passed" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(p_wrong.status(), reqwest::StatusCode::FORBIDDEN);
+
+    let p_ok = client
+        .post(format!("{p_base}/api/v1/swarms/{}/gates/{}/approve", pass_sw.swarm_id, pass_gate.gate_id))
+        .header("Origin", format!("http://127.0.0.1:{p_port}"))
+        .header("X-T3-Swarm-Human", "1")
+        .header("X-T3-Swarm-Human-Passphrase", "correct-horse-battery")
+        .json(&json!({ "status": "passed" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(p_ok.status(), reqwest::StatusCode::OK);
+    p_shutdown.cancel();
+    p_handle.await.unwrap();
 
     let trade_bundle: Value = client
         .get(format!("{base}/api/v1/swarms/{trade_sid}/v2"))
@@ -654,6 +797,40 @@ async fn v2_http_endpoints_end_to_end() {
         .unwrap();
     assert_eq!(finance_limited["count"], 1);
     assert_eq!(finance_limited["skills"][0]["domain"], "finance");
+    assert_eq!(finance_limited["skills"][0]["content_md"], "");
+
+    let first_page: Value = client
+        .get(format!("{base}/api/v1/skills?limit=2"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first_page["next_offset"], 2);
+    let second_page: Value = client
+        .get(format!("{base}/api/v1/skills?limit=2&offset=2"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    for first_skill in first_page["skills"].as_array().unwrap() {
+        assert!(!second_page["skills"].as_array().unwrap().iter().any(|skill|
+            skill["skill_id"] == first_skill["skill_id"]));
+    }
+    let first_id = first_page["skills"][0]["skill_id"].as_str().unwrap();
+    let detail: Value = client
+        .get(format!("{base}/api/v1/skills?q={first_id}&limit=1"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["skills"][0]["skill_id"], first_id);
+    assert!(!detail["skills"][0]["content_md"].as_str().unwrap().is_empty());
 
     // 6. GET /api/v1/quotas
     let quotas_resp: Value = client

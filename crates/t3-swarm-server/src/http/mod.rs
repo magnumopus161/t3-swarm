@@ -59,6 +59,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/skills", get(api::list_skills))
         .route("/api/v1/quotas", get(api::list_quotas))
         .route("/api/v1/system/resources", get(api::get_system_resources))
+        .route("/api/v1/scoring/leaderboard", get(api::get_scoring_leaderboard))
+        .route("/api/v1/swarms/{id}/reliability", get(api::get_swarm_reliability))
         .merge(mcp_router)
         .merge(internal_router)
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))

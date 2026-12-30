@@ -145,6 +145,8 @@ pub struct DomainPack {
 }
 
 impl DomainPack {
+    /// Factory persists the stage key, name, and human approval flag. Statistical
+    /// checks and artifact requirements remain part of the coordinator's rubric.
     pub fn to_custom_stage_specs(&self) -> Vec<CustomStageSpec> {
         self.stages
             .iter()
@@ -1611,7 +1613,8 @@ fn extended_specialist_domain_packs() -> Vec<DomainPack> {
             version: "1.0.0".to_string(),
             description: "Multi-cloud architecture (AWS, Azure, GCP, Cloudflare), Terraform/OpenTofu IaC, Kubernetes/Helm platform delivery, Grafana/Prometheus observability, and IAM security gates.".to_string(),
             keywords: svec(&[
-                "aws", "azure", "gcp", "cloudflare", "terraform", "opentofu", "bicep",
+                "aws", "amazon web services", "azure", "gcp", "google cloud", "cloudflare",
+                "terraform", "opentofu", "bicep",
                 "pulumi", "iac", "kubernetes", "k8s", "eks", "aks", "gke", "helm",
                 "gitops", "grafana", "prometheus", "opentelemetry", "loki", "promql",
                 "observability", "vpc", "iam", "finops", "cdn", "waf",
@@ -1632,7 +1635,7 @@ fn extended_specialist_domain_packs() -> Vec<DomainPack> {
                 art("change_ticket", "spec", "Production rollout and rollback checklist for approval", true),
             ],
             roles: vec![
-                role("cloud_arch", "profile-cloud-aws", "worker", "Designs cloud topology, networking, and resilience", true),
+                role("cloud_arch", "profile-architect", "worker", "Designs cloud topology, networking, and resilience", true),
                 role("iac_eng", "profile-iac-terraform", "worker", "Authors composable IaC modules and verifies plans", true),
                 role("k8s_eng", "profile-k8s-platform", "worker", "Hardens containers, Helm charts, and cluster policies", false),
                 role("obs_eng", "profile-observability-grafana", "worker", "Builds Grafana dashboards, OTel traces, and SLO alerts", false),
@@ -1953,6 +1956,71 @@ fn tokenize(text: &str) -> Vec<String> {
 
 fn tokenize_set(text: &str) -> HashSet<String> {
     tokenize(text).into_iter().collect()
+}
+
+fn has_phrase_in_text(lower_text: &str, phrase: &str) -> bool {
+    let mut start = 0usize;
+    while let Some(rel) = lower_text[start..].find(phrase) {
+        let pos = start + rel;
+        let end = pos + phrase.len();
+        let before_ok = lower_text[..pos]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_ascii_alphanumeric());
+        let after_ok = lower_text[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_ascii_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+        start = pos + lower_text[pos..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+fn specialize_cloud_architect(pack: &mut DomainPack, brief: &str) {
+    if pack.pack_id != "cloud-platform-iac" {
+        return;
+    }
+    let lower = brief.to_ascii_lowercase();
+    let origin_matches = [
+        (
+            "profile-cloud-aws",
+            has_phrase_in_text(&lower, "aws")
+                || has_phrase_in_text(&lower, "eks")
+                || has_phrase_in_text(&lower, "amazon web services"),
+        ),
+        (
+            "profile-cloud-azure",
+            has_phrase_in_text(&lower, "azure")
+                || has_phrase_in_text(&lower, "aks")
+                || has_phrase_in_text(&lower, "bicep"),
+        ),
+        (
+            "profile-cloud-gcp",
+            has_phrase_in_text(&lower, "gcp")
+                || has_phrase_in_text(&lower, "gke")
+                || has_phrase_in_text(&lower, "google cloud"),
+        ),
+    ];
+    let mut matched_origins = origin_matches.iter().filter(|(_, matched)| *matched);
+    let selected = if let Some((profile, _)) = matched_origins.next() {
+        if matched_origins.next().is_none() {
+            Some(*profile)
+        } else {
+            None
+        }
+    } else if has_phrase_in_text(&lower, "cloudflare") {
+        Some("profile-edge-cloudflare")
+    } else {
+        None
+    };
+    if let Some(profile) = selected
+        && let Some(architect) = pack.roles.iter_mut().find(|role| role.role_id == "cloud_arch")
+    {
+        architect.profile_id = profile.to_string();
+    }
 }
 
 fn contains_phrase(haystack_norm: &str, phrase: &str) -> bool {
@@ -2361,9 +2429,14 @@ pub fn select_or_synthesize_pack(
     available_mcp_tools: &[String],
     threshold: f64,
 ) -> Result<PackSelection, DomainPackError> {
-    if !threshold.is_finite() {
+    if brief.trim().is_empty() {
         return Err(DomainPackError::ValidationFailed(
-            "threshold must be a finite number".to_string(),
+            "brief must not be empty".to_string(),
+        ));
+    }
+    if !threshold.is_finite() || threshold <= 0.0 || threshold > 1.0 {
+        return Err(DomainPackError::ValidationFailed(
+            "threshold must be finite and in (0.0, 1.0]".to_string(),
         ));
     }
 
@@ -2377,8 +2450,9 @@ pub fn select_or_synthesize_pack(
         }
     }
 
-    if let Some((best_pack, best_score)) = best {
+    if let Some((mut best_pack, best_score)) = best {
         if best_score >= threshold {
+            specialize_cloud_architect(&mut best_pack, brief);
             return Ok(PackSelection {
                 pack: best_pack,
                 score: best_score,
@@ -2780,6 +2854,25 @@ verifier_cmd_template = "lake build \"Main\""
                 selection.pack.roles.iter().any(|r| r.profile_id == profile),
                 "pack {pack_id} lacks role with {profile}"
             );
+        }
+    }
+
+    #[test]
+    fn cloud_pack_selects_an_architect_for_one_provider_and_uses_a_neutral_fallback() {
+        for (brief, profile) in [
+            ("AWS EKS Terraform", "profile-cloud-aws"),
+            ("Amazon Web Services", "profile-cloud-aws"),
+            ("Azure Bicep AKS", "profile-cloud-azure"),
+            ("Google Cloud", "profile-cloud-gcp"),
+            ("Cloudflare CDN Terraform", "profile-edge-cloudflare"),
+            ("AWS Azure Terraform", "profile-architect"),
+            ("Terraform Kubernetes Grafana", "profile-architect"),
+        ] {
+            let result = select_or_synthesize_pack(brief, &[], 0.35).expect("select cloud pack");
+            assert!(result.matched_builtin, "{brief}");
+            assert_eq!(result.pack.pack_id, "cloud-platform-iac", "{brief}");
+            let role = result.pack.roles.iter().find(|r| r.role_id == "cloud_arch").unwrap();
+            assert_eq!(role.profile_id, profile, "{brief}");
         }
     }
 

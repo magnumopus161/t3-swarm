@@ -45,6 +45,8 @@ export interface OverviewTabProps {
   dependencies: TaskDependency[];
   members: Member[];
   viewMode: TaskViewMode;
+  statusFilter?: TaskStatus | 'all';
+  onChangeStatusFilter?(status: TaskStatus | 'all'): void;
   selectedTaskId: TaskId | null;
   isReplayMode?: boolean;
   busy?: boolean;
@@ -118,6 +120,8 @@ export function OverviewTab({
   dependencies,
   members,
   viewMode,
+  statusFilter: controlledStatusFilter,
+  onChangeStatusFilter,
   selectedTaskId,
   isReplayMode = false,
   busy = false,
@@ -134,7 +138,12 @@ export function OverviewTab({
   onFocusMemberOnGraph,
   onControlAction,
 }: OverviewTabProps) {
-  const [statusFilter, setStatusFilter] = useState<TaskStatus | 'all'>('all');
+  const [localStatusFilter, setLocalStatusFilter] = useState<TaskStatus | 'all'>('all');
+  const statusFilter = controlledStatusFilter ?? localStatusFilter;
+  const setStatusFilter = (next: TaskStatus | 'all') => {
+    setLocalStatusFilter(next);
+    onChangeStatusFilter?.(next);
+  };
   const [zoomedArtifact, setZoomedArtifact] = useState<Artifact | null>(null);
   const zoomDialogRef = useRef<HTMLDivElement>(null);
   // Factory bundles describe current state and are not part of deterministic replay.
@@ -172,7 +181,14 @@ export function OverviewTab({
     return () => {
       document.removeEventListener('keydown', trapTab, true);
       document.removeEventListener('focusin', containFocus);
-      if (opener?.isConnected) opener.focus();
+      if (opener?.isConnected) {
+        opener.focus();
+      } else {
+        const fallback =
+          document.getElementById('stage-gates') ??
+          document.querySelector<HTMLElement>('[aria-label="Dashboard sections"] button');
+        fallback?.focus();
+      }
     };
   }, [zoomOpen]);
 
@@ -181,6 +197,7 @@ export function OverviewTab({
   }, [isReplayMode]);
 
   const stageGates = v2Bundle?.stage_gates ?? [];
+  const gateStatusUnknown = v2Loading || !!v2Error;
   const readinessGate = stageGates.find((gate) => gate.stage === 'implementation_readiness');
   const readinessState = v2Loading
     ? 'loading'
@@ -249,6 +266,8 @@ export function OverviewTab({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setZoomedArtifact(null);
+      } else if (e.altKey || e.ctrlKey || e.metaKey) {
+        return;
       } else if (e.key === 'ArrowRight' && screenshots.length > 1) {
         const idx = screenshots.findIndex((s) => s.artifact_id === zoomedArtifact.artifact_id);
         if (idx >= 0) setZoomedArtifact(screenshots[(idx + 1) % screenshots.length]);
@@ -280,6 +299,15 @@ export function OverviewTab({
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
   }, []);
+
+  useEffect(() => {
+    if (!selectedTaskId || viewMode !== 'checklist') return;
+    const esc = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(selectedTaskId)
+      : selectedTaskId.replace(/"/g, '\\"');
+    const el = document.querySelector<HTMLElement>(`[data-task-id="${esc}"]`);
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedTaskId, viewMode]);
 
   const memberById = useMemo(() => {
     const map = new Map<MemberId, Member>();
@@ -504,7 +532,7 @@ export function OverviewTab({
                 {counts.done}/{totalTasks} done ({donePct}%)
               </span>
             </div>
-            <div class={styles.progressTrack} role="progressbar" aria-label="Task progress" aria-valuenow={donePct}>
+            <div class={styles.progressTrack} role="progressbar" aria-label="Task progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={donePct}>
               <div style={{width: donePct + '%', background: 'var(--primary)'}} />
             </div>
             <div class={styles.progressLegend}>
@@ -523,7 +551,7 @@ export function OverviewTab({
                 {bounceCurrent}/{swarm.max_bounce_budget} alerts
               </span>
             </div>
-            <div class={styles.progressTrack} role="progressbar" aria-label="Bounce budget" aria-valuenow={bouncePct}>
+            <div class={styles.progressTrack} role="progressbar" aria-label="Bounce budget" aria-valuemin={0} aria-valuemax={100} aria-valuenow={bouncePct}>
               <div
                 style={{
                   width: `${bouncePct}%`,
@@ -635,7 +663,7 @@ export function OverviewTab({
         )}
       </section>
 
-      {!v2Loading && !v2Error && stageGates.length > 0 && (
+      {stageGates.length > 0 && (
         <section id="stage-gates" tabIndex={-1} class={styles.v2Section} aria-label="Stage gates">
           <div class={styles.v2SectionHead}>
             <div class={styles.v2SectionTitle}>
@@ -647,12 +675,12 @@ export function OverviewTab({
               )}
             </div>
             <span class={styles.taskId}>
-              {stageGates.filter((g) => g.status === 'passed').length}/{stageGates.length} passed
+              {gateStatusUnknown ? 'Status unknown' : `${stageGates.filter((g) => g.status === 'passed').length}/${stageGates.length} passed`}
             </span>
           </div>
           <div class={styles.gateStrip}>
             {stageGates.map((gate, idx) => {
-              const statusColor = stageGateStatusColorVar(gate.status);
+              const statusColor = gateStatusUnknown ? 'var(--muted-foreground)' : stageGateStatusColorVar(gate.status);
               const gateDossier = buildGateDossier(gate, artifacts, tasksByStage.get(gate.stage) ?? []);
               const linkedArtifact = gateDossier.linkedArtifact;
               const needsHuman =
@@ -666,11 +694,11 @@ export function OverviewTab({
                   key={gate.gate_id}
                   class={`${styles.gateCard} ${needsHuman ? styles.gateCardHuman : ''}`}
                   data-gate-stage={gate.stage}
-                  data-gate-status={gate.status}
+                  data-gate-status={gateStatusUnknown ? undefined : gate.status}
                 >
                   <div class={styles.gateTop}>
-                    <span class={`${styles.gateOrder} ${gate.status === 'passed' ? styles.gateOrderPassed : ''}`}>
-                      {gate.status === 'passed' ? <CheckIcon size={11} /> : idx + 1}
+                    <span class={`${styles.gateOrder} ${!gateStatusUnknown && gate.status === 'passed' ? styles.gateOrderPassed : ''}`}>
+                      {!gateStatusUnknown && gate.status === 'passed' ? <CheckIcon size={11} /> : idx + 1}
                     </span>
                     <span
                       class={shared.badge}
@@ -680,7 +708,7 @@ export function OverviewTab({
                         borderColor: `color-mix(in srgb, ${statusColor} 34%, transparent)`,
                       }}
                     >
-                      {gate.status}
+                      {gateStatusUnknown ? 'unknown' : gate.status}
                     </span>
                   </div>
                   <div class={styles.gateName}>{gate.name}</div>
@@ -712,7 +740,7 @@ export function OverviewTab({
                       <code>{gateDossier.howToTest}</code>
                     </div>
                   )}
-                  {gate.requires_human_approval && gate.approved_by_human && (
+                  {!gateStatusUnknown && gate.requires_human_approval && gate.approved_by_human && (
                     <span class={styles.gateHumanApproved}>
                       <ShieldCheck size={12} aria-hidden="true" />
                       Human approved
@@ -728,15 +756,18 @@ export function OverviewTab({
                         type="button"
                         class={`${shared.btn} ${shared.btnSm} ${shared.btnPrimary}`}
                         disabled={isReplayMode || busy || isApproving || !onApproveStageGate}
+                        aria-disabled={gateStatusUnknown || undefined}
                         onClick={() => {
-                          if (onApproveStageGate) void onApproveStageGate(gate.gate_id);
+                          if (!gateStatusUnknown && onApproveStageGate) {
+                            void onApproveStageGate(gate.gate_id).catch(() => {});
+                          }
                         }}
                       >
                         {isApproving ? 'Approving…' : 'Approve Gate'}
                       </button>
                     </div>
                   )}
-                  {gate.notes && (
+                  {!gateStatusUnknown && gate.notes && (
                     <div class={styles.gateNotes} title={gate.notes}>
                       {gate.notes}
                     </div>
@@ -872,6 +903,7 @@ export function OverviewTab({
             return (
               <div
                 key={task.task_id}
+                data-task-id={task.task_id}
                 class={`${styles.taskRow} ${selected ? styles.taskRowSelected : ''}`}
                 onClick={() => onSelectTask(selected ? null : task.task_id)}
               >

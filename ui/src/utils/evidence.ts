@@ -88,7 +88,10 @@ export function parseArtifactMeta(artifact: Artifact): ParsedArtifactMeta {
       : null;
   const explicitGroup = readMetaString(meta, 'comparison_group');
   const stem = stripTitleStem(artifact.title);
-  const comparisonGroup = explicitGroup ?? artifact.task_id?.trim() ?? (stem || artifact.title.trim() || artifact.artifact_id);
+  const comparisonGroup =
+    explicitGroup ??
+    (artifact.task_id?.trim() || null) ??
+    (stem || artifact.title.trim() || artifact.artifact_id);
 
   return {
     slot,
@@ -169,19 +172,18 @@ export function partitionScreenshots(screenshots: readonly Artifact[]): {
       timelineScreenshots.push(artifact);
       continue;
     }
-    const key = meta.comparisonGroup.toLowerCase();
+    const normalizedTaskId = artifact.task_id?.trim() || null;
+    const key = JSON.stringify([normalizedTaskId, meta.comparisonGroup.toLowerCase()]);
     let entry = groupMap.get(key);
     if (!entry) {
       const explicitGroup = readMetaString(artifact.metadata, 'comparison_group');
       const stem = stripTitleStem(artifact.title);
       entry = {
-        label: explicitGroup ?? (stem || artifact.task_id || artifact.title),
-        taskId: artifact.task_id ?? null,
+        label: explicitGroup ?? (stem || normalizedTaskId || artifact.title),
+        taskId: normalizedTaskId,
         rowsByViewport: new Map(),
       };
       groupMap.set(key, entry);
-    } else if (!entry.taskId && artifact.task_id) {
-      entry.taskId = artifact.task_id;
     }
 
     const viewportKey = meta.viewport ?? 'default';
@@ -195,8 +197,13 @@ export function partitionScreenshots(screenshots: readonly Artifact[]): {
       };
       entry.rowsByViewport.set(viewportKey, row);
     }
-    if (meta.slot === 'before') row.before = artifact;
-    else row.after = artifact;
+    if (meta.slot === 'before') {
+      if (row.before) timelineScreenshots.push(row.before);
+      row.before = artifact;
+    } else {
+      if (row.after) timelineScreenshots.push(row.after);
+      row.after = artifact;
+    }
   }
 
   const groups: BeforeAfterGroup[] = [];
@@ -211,7 +218,8 @@ export function partitionScreenshots(screenshots: readonly Artifact[]): {
 }
 
 export function buildTaskDossier(task: Task, artifacts: readonly Artifact[]): TaskDossier {
-  const linked = artifacts.filter((a) => a.task_id === task.task_id);
+  const targetTaskId = task.task_id.trim();
+  const linked = artifacts.filter((a) => (a.task_id?.trim() || null) === targetTaskId);
   const taskScreenshots: Artifact[] = [];
   const otherArtifacts: Artifact[] = [];
   let metaScope: string | null = null;
@@ -253,13 +261,14 @@ export function buildGateDossier(
   const linkedArtifact = gate.evidence_artifact_id
     ? (artifacts.find((a) => a.artifact_id === gate.evidence_artifact_id) ?? null)
     : null;
-  const stageTaskIds = new Set(stageTasks.map((t) => t.task_id));
+  const stageTaskIds = new Set(stageTasks.map((t) => t.task_id.trim()));
   const seen = new Set<string>();
   const candidates: Artifact[] = [];
 
   for (const art of artifacts) {
     if (art.kind !== 'screenshot') continue;
-    const matchTask = art.task_id !== null && stageTaskIds.has(art.task_id);
+    const artTaskId = art.task_id?.trim() || null;
+    const matchTask = artTaskId !== null && stageTaskIds.has(artTaskId);
     const matchLinked = linkedArtifact?.artifact_id === art.artifact_id;
     if ((matchTask || matchLinked) && !seen.has(art.artifact_id)) {
       seen.add(art.artifact_id);

@@ -2,10 +2,13 @@ import { computed, signal } from '@preact/signals';
 import type {
   ControlAction,
   MemorySearchOptions,
+  SkillCatalogPage,
+  SkillSearchOptions,
   SwarmSnapshotResponse,
   SwarmSummary,
 } from '../types/api';
 import type {
+  AgentLeaderboardEntry,
   EventEnvelope,
   EventSeq,
   MemberName,
@@ -19,6 +22,7 @@ import type {
   SwarmV2Bundle,
   SystemResources,
   TaskId,
+  TaskStatus,
 } from '../types/domain';
 import { parseSwarmIdFromPathname } from '../transport/detect';
 import type { ConnectionState, SwarmTransport, Unsubscribe } from '../transport/interface';
@@ -67,6 +71,7 @@ export const swarms = signal<SwarmSummary[]>([]);
 export const activeSwarmId = signal<SwarmId | null>(null);
 export const activeTab = signal<ActiveTab>('overview');
 export const taskViewMode = signal<TaskViewMode>('checklist');
+export const taskStatusFilter = signal<TaskStatus | 'all'>('all');
 export const selectedTaskId = signal<TaskId | null>(null);
 export const selectedNodeName = signal<MemberName | null>(null);
 export const selectedEdgeId = signal<string | null>(null);
@@ -113,7 +118,7 @@ function startBundleRefresh(transport: SwarmTransport): void {
     if (currentTransport !== transport || !activeSwarmId.value || loading.value || v2Loading.value) return;
     if (mode.value !== 'live' || !['overview', 'factory'].includes(activeTab.value)) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    void refreshV2Bundle();
+    void refreshV2Bundle(undefined, { silent: true });
   }, 15_000);
 }
 
@@ -255,6 +260,8 @@ export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<v
   activeSwarmId.value = swarmId;
   mode.value = 'live';
   replaySeq.value = 0;
+  taskViewMode.value = 'checklist';
+  taskStatusFilter.value = 'all';
   selectedTaskId.value = null;
   selectedNodeName.value = null;
   selectedEdgeId.value = null;
@@ -437,19 +444,27 @@ export async function sendControlAction(action: ControlAction): Promise<void> {
   }
 }
 
-export async function refreshV2Bundle(swarmId?: SwarmId): Promise<SwarmV2Bundle | null> {
+export async function refreshV2Bundle(
+  swarmId?: SwarmId,
+  opts?: { silent?: boolean },
+): Promise<SwarmV2Bundle | null> {
   const sid = swarmId ?? activeSwarmId.value;
   const transport = currentTransport;
   if (!sid || !transport || sid !== activeSwarmId.value) return null;
+  const silent = Boolean(opts?.silent) && v2Bundle.value !== null;
+  if (silent && v2Loading.value) return null;
   const selection = selectionGeneration;
   const generation = ++bundleGeneration;
   const isCurrent = () => currentTransport === transport && activeSwarmId.value === sid && selectionGeneration === selection && bundleGeneration === generation;
-  v2Loading.value = true;
-  v2Error.value = null;
+  if (!silent) {
+    v2Loading.value = true;
+    v2Error.value = null;
+  }
   try {
     const bundle = await transport.getV2Bundle(sid);
     if (isCurrent()) {
       v2Bundle.value = bundle;
+      v2Error.value = null;
     }
     return bundle;
   } catch (err) {
@@ -458,7 +473,7 @@ export async function refreshV2Bundle(swarmId?: SwarmId): Promise<SwarmV2Bundle 
     }
     return null;
   } finally {
-    if (isCurrent()) {
+    if (isCurrent() && !silent) {
       v2Loading.value = false;
     }
   }
@@ -498,6 +513,18 @@ export async function searchSkills(query: string): Promise<SkillCatalogEntry[]> 
   return currentTransport.searchSkills(query);
 }
 
+export async function searchSkillsPage(
+  query: string,
+  opts?: SkillSearchOptions,
+): Promise<SkillCatalogPage> {
+  if (!currentTransport) return { skills: [], next_offset: null };
+  if (currentTransport.searchSkillsPage) {
+    return currentTransport.searchSkillsPage(query, opts);
+  }
+  const skills = await currentTransport.searchSkills(query);
+  return { skills, next_offset: null };
+}
+
 export async function listQuotas(): Promise<ProviderQuota[]> {
   if (!currentTransport) return [];
   return currentTransport.listQuotas();
@@ -506,6 +533,11 @@ export async function listQuotas(): Promise<ProviderQuota[]> {
 export async function getSystemResources(): Promise<SystemResources | null> {
   if (!currentTransport) return null;
   return currentTransport.getSystemResources();
+}
+
+export async function getLeaderboard(domain?: string): Promise<AgentLeaderboardEntry[]> {
+  if (!currentTransport?.getLeaderboard) return [];
+  return currentTransport.getLeaderboard(domain);
 }
 
 export function getArtifactFileUrl(artifactId: string): string {
@@ -562,6 +594,19 @@ export function jumpToMembersFilter(group: MemberFilterGroup): void {
 }
 
 export function jumpToTaskOverview(taskId: TaskId): void {
+  if (typeof window !== 'undefined') {
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', 'overview');
+    url.searchParams.set('taskView', 'checklist');
+    url.searchParams.delete('taskStatus');
+    try {
+      window.history.replaceState(window.history.state, '', url);
+    } catch {
+      // Embedded dashboards may have an opaque origin.
+    }
+  }
+  taskViewMode.value = 'checklist';
+  taskStatusFilter.value = 'all';
   selectedTaskId.value = taskId;
   activeTab.value = 'overview';
 }

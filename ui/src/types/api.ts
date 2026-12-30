@@ -119,6 +119,19 @@ export interface MemorySearchOptions {
   limit?: number;
 }
 
+export interface SkillSearchOptions {
+  domain?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SkillCatalogPage {
+  skills: SkillCatalogEntry[];
+  next_offset: number | null;
+}
+
 export type MemorySearchResponse = MemoryEntry[] | { memories: MemoryEntry[] };
-export type SkillsSearchResponse = SkillCatalogEntry[] | { skills: SkillCatalogEntry[] };
+export type SkillsSearchResponse =
+  | SkillCatalogEntry[]
+  | { skills: SkillCatalogEntry[]; next_offset?: number | null };
 export type QuotasListResponse = ProviderQuota[] | { quotas: ProviderQuota[] };

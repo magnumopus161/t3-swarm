@@ -18,6 +18,7 @@ import {
   events,
   focusMemberOnGraph,
   getArtifactFileUrl,
+  getLeaderboard,
   getSystemResources,
   highlightedPostSeq,
   isPlaying,
@@ -41,12 +42,14 @@ import {
   replayState,
   searchMemory,
   searchSkills,
+  searchSkillsPage,
   selectedEdgeId,
   selectedNodeName,
   selectedTaskId,
   selectSwarm,
   sendControlAction,
   swarms,
+  taskStatusFilter,
   taskViewMode,
   themePreference,
   unreadBoardCount,
@@ -290,6 +293,10 @@ export function App() {
             dependencies={rs.task_dependencies}
             members={memberList}
             viewMode={taskViewMode.value}
+            statusFilter={taskStatusFilter.value}
+            onChangeStatusFilter={(status) => {
+              taskStatusFilter.value = status;
+            }}
             selectedTaskId={selectedTaskId.value}
             isReplayMode={isReplay}
             busy={controlBusy.value}
@@ -403,8 +410,10 @@ export function App() {
             onRefresh={() => void refreshV2Bundle(swarm.swarm_id)}
             onSearchMemory={searchMemory}
             onSearchSkills={searchSkills}
+            onSearchSkillsPage={searchSkillsPage}
             onListQuotas={listQuotas}
             onGetSystemResources={getSystemResources}
+            onGetLeaderboard={getLeaderboard}
           />
           </>
         )}

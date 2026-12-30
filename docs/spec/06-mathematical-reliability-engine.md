@@ -224,6 +224,8 @@ Exported via `pub mod reliability;` in `crates/t3-swarm-core/src/lib.rs`:
 
 ## 6. Calibration & Runtime Workflow
 
+This section describes how to integrate the reliability primitives. Factory gate updates do not run this sequence. The daemon enforces human approval on marked gates while the Coordinator reviews pack verification and evidence requirements.
+
 1. **Prior seeding:** Load `(alpha_sens, beta_sens, alpha_spec, beta_spec)` from `agent_calibration`; default unseen agents to `BetaBinomialCalibration::weakly_informative()`.
 2. **Blind commit round:** Collect `BlindVoteCommitment` rows into `blind_votes` before sharing any peer verdict.
 3. **Verified reveal round:** Verify each `BlindVoteReveal` with `verify_blind_reveal`; update `blind_votes` atomically only upon pass.

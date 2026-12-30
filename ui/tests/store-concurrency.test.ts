@@ -3,6 +3,7 @@ import type { SwarmSnapshotResponse } from '../src/types/api';
 import type { SwarmV2Bundle } from '../src/types/domain';
 import type { SwarmTransport, TransportHandlers } from '../src/transport/interface';
 import { McpAppTransport } from '../src/transport/mcp-app-transport';
+import { jumpToTaskOverview, selectedTaskId, taskViewMode } from '../src/state/store';
 import { activeSwarmId, activeTab, bootstrapTransport, connectionDetail, disposeStore, errorMessage, latestSnapshot, mode, refreshV2Bundle, selectSwarm, v2Bundle, v2Error, v2Loading } from '../src/state/store';
 
 function deferred<T>() {
@@ -33,6 +34,15 @@ function transport(surface: 'web' | 'mcp-app' = 'web') {
 afterEach(() => { disposeStore(); vi.useRealTimers(); vi.restoreAllMocks(); window.history.replaceState({}, '', '/'); activeTab.value = 'overview'; mode.value = 'live'; });
 
 describe('store request isolation and refresh lifecycle', () => {
+  it('opens a Factory task in the checklist without a stale status filter', () => {
+    window.history.replaceState({}, '', '/swarm/a?tab=factory&taskView=dag&taskStatus=pending');
+    taskViewMode.value = 'dag';
+    jumpToTaskOverview('tsk_done');
+    expect(selectedTaskId.value).toBe('tsk_done');
+    expect(activeTab.value).toBe('overview');
+    expect(taskViewMode.value).toBe('checklist');
+    expect(window.location.search).toBe('?tab=overview&taskView=checklist');
+  });
   it('ignores a rejected bootstrap from a replaced transport', async () => {
     const old = transport();
     const slowList = deferred<[]>();

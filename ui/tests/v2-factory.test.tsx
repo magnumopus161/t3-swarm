@@ -4,6 +4,7 @@ import { OverviewTab } from '../src/components/Overview/OverviewTab';
 import { MembersTab } from '../src/components/Members/MembersTab';
 import { FactoryTab } from '../src/components/Factory/FactoryTab';
 import { DeliveryPipeline } from '../src/components/Factory/DeliveryPipeline';
+import { partitionScreenshots } from '../src/utils/evidence';
 import { McpAppTransport } from '../src/transport/mcp-app-transport';
 import { WebTransport } from '../src/transport/web-transport';
 import {
@@ -649,7 +650,7 @@ describe('v2.0 Factory UI', () => {
     readiness = screen.getByRole('region', { name: 'Implementation readiness' });
     expect(within(readiness).getByText(/Readiness status is unavailable/)).toBeTruthy();
     expect(within(readiness).queryByText(/Implementation readiness passed/)).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Stage gates' })).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Stage gates' })).getByText('Status unknown')).toBeTruthy();
 
     rerender(
       <OverviewTab
@@ -673,7 +674,7 @@ describe('v2.0 Factory UI', () => {
     readiness = screen.getByRole('region', { name: 'Implementation readiness' });
     expect(within(readiness).getByText(/previous result is not confirmed/)).toBeTruthy();
     expect(within(readiness).queryByText(/Implementation readiness passed/)).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Stage gates' })).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Stage gates' })).getByText('Status unknown')).toBeTruthy();
 
     rerender(
       <OverviewTab
@@ -830,7 +831,12 @@ describe('v2.0 Factory UI', () => {
     expect(screen.getByText('0 open / 2 total')).toBeTruthy();
   });
 
-  it('implements WebTransport v2 endpoints with 404 fallback, approval header, and safe unwrapping', async () => {
+  it('implements WebTransport v2 endpoints with 404 fallback, approval header, human token meta, and safe unwrapping', async () => {
+    const meta = document.createElement('meta');
+    meta.name = 't3-swarm-human-token';
+    meta.content = 'human-session-tok-123';
+    document.head.appendChild(meta);
+
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/v2')) {
@@ -839,6 +845,7 @@ describe('v2.0 Factory UI', () => {
       if (url.endsWith('/gates/gat_02/approve') && init?.method === 'POST') {
         const headers = init.headers as Record<string, string>;
         expect(headers['X-T3-Swarm-Human']).toBe('1');
+        expect(headers['X-T3-Swarm-Human-Token']).toBe('human-session-tok-123');
         expect(headers['Content-Type']).toBe('application/json');
         expect(JSON.parse(String(init.body))).toEqual({ status: 'passed' });
         return new Response(JSON.stringify({ ok: true }), {
@@ -853,7 +860,7 @@ describe('v2.0 Factory UI', () => {
         });
       }
       if (url.includes('/api/v1/skills')) {
-        return new Response(JSON.stringify(SAMPLE_SKILLS), {
+        return new Response(JSON.stringify({ skills: SAMPLE_SKILLS, next_offset: 50 }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -876,12 +883,17 @@ describe('v2.0 Factory UI', () => {
       expect(await transport.approveStageGate(SWARM_ID, 'gat_02')).toEqual({ ok: true });
       expect(await transport.searchMemory('PowerShell')).toEqual(SAMPLE_MEMORIES);
       expect(await transport.searchSkills('prover')).toEqual(SAMPLE_SKILLS);
+      expect(await transport.searchSkillsPage('prover', { limit: 50 })).toEqual({
+        skills: SAMPLE_SKILLS,
+        next_offset: 50,
+      });
       expect(await transport.listQuotas()).toEqual(SAMPLE_QUOTAS);
       expect(transport.getArtifactFileUrl('art_shot_1')).toBe(
         'http://127.0.0.1:4731/api/v1/artifacts/art_shot_1/file?token=tok',
       );
       expect(await transport.getSystemResources()).toBeNull();
     } finally {
+      meta.remove();
       transport.dispose();
       globalThis.fetch = originalFetch;
     }
@@ -1229,7 +1241,26 @@ describe('v2.0 Factory UI', () => {
     expect(within(selectedPanel).getByText('Vitest output')).toBeTruthy();
   });
 
-  it('displays linked evidence title/kind, Before/After pill, and How to Test on Stage Gates and DeliveryPipeline', () => {
+  it('does not pair screenshots from different tasks that share a group name', () => {
+    const before: Artifact = {
+      ...SAMPLE_ARTIFACTS[0],
+      artifact_id: 'art_task_1',
+      task_id: 'tsk_1',
+      metadata: { slot: 'before', viewport: 'desktop', comparison_group: 'Reader' },
+    };
+    const after: Artifact = {
+      ...before,
+      artifact_id: 'art_task_2',
+      task_id: 'tsk_2',
+      metadata: { ...before.metadata, slot: 'after' },
+    };
+    const { groups } = partitionScreenshots([before, after]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].rows[0]).toMatchObject({ before, after: null });
+    expect(groups[1].rows[0]).toMatchObject({ before: null, after });
+  });
+
+  it('displays linked evidence on Stage Gates and DeliveryPipeline and retains focus through refresh', () => {
     const task = makeTask({
       task_id: 'tsk_gate',
       title: 'Gate UI task',
@@ -1273,7 +1304,8 @@ describe('v2.0 Factory UI', () => {
     ];
     const bundle = makeBundle({ artifacts, stage_gates: gates });
 
-    const { unmount } = render(
+    const approve = vi.fn().mockResolvedValue(undefined);
+    const overview = (loading: boolean) => (
       <OverviewTab
         swarm={makeSwarm()}
         stats={makeStats()}
@@ -1283,12 +1315,15 @@ describe('v2.0 Factory UI', () => {
         viewMode="checklist"
         selectedTaskId={null}
         v2Bundle={bundle}
+        v2Loading={loading}
+        onApproveStageGate={approve}
         onChangeViewMode={vi.fn()}
         onSelectTask={vi.fn()}
         onOpenBoardForTask={vi.fn()}
         onFocusMemberOnGraph={vi.fn()}
-      />,
+      />
     );
+    const { unmount, rerender } = render(overview(false));
 
     const gatesRegion = screen.getByRole('region', { name: 'Stage gates' });
     const qaCard = gatesRegion.querySelector('[data-gate-stage="qa"]') as HTMLElement;
@@ -1297,8 +1332,20 @@ describe('v2.0 Factory UI', () => {
     expect(within(qaCard).getByText('Before/After')).toBeTruthy();
     expect(within(qaCard).getByText('How to Test')).toBeTruthy();
     expect(within(qaCard).getByText('Check QA screenshot at 1280px')).toBeTruthy();
-    fireEvent.click(within(qaCard).getByRole('button', { name: /QA after desktop/ }));
+    const opener = within(qaCard).getByRole('button', { name: /QA after desktop/ });
+    opener.focus();
+    fireEvent.click(opener);
     expect(screen.getByRole('dialog', { name: 'QA after desktop' })).toBeTruthy();
+    rerender(overview(true));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(document.activeElement).toBe(opener);
+    const approveButton = within(qaCard).getByRole('button', { name: 'Approve Gate' });
+    expect(approveButton.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(approveButton);
+    expect(approve).not.toHaveBeenCalled();
+    rerender(overview(false));
+    fireEvent.click(approveButton);
+    expect(approve).toHaveBeenCalledWith('gat_qa');
     unmount();
 
     render(<DeliveryPipeline bundle={bundle} loading={false} error={null} tasks={[task]} />);
@@ -1309,5 +1356,63 @@ describe('v2.0 Factory UI', () => {
     expect(within(pipeline).getByText('Check QA screenshot at 1280px')).toBeTruthy();
     // Build gate falls back to required_cmd once (not duplicated)
     expect(within(pipeline).getAllByText('cargo check')).toHaveLength(1);
+  });
+
+  it('prompts for X-T3-Swarm-Human-Passphrase when passphrase meta is required', async () => {
+    const meta = document.createElement('meta');
+    meta.name = 't3-swarm-human-passphrase-required';
+    meta.content = '1';
+    document.head.appendChild(meta);
+    const promptSpy = vi.spyOn(window, 'prompt').mockReturnValue('my-secret-pass');
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      expect(headers['X-T3-Swarm-Human']).toBe('1');
+      expect(headers['X-T3-Swarm-Human-Passphrase']).toBe('my-secret-pass');
+      expect(headers['X-T3-Swarm-Human-Token']).toBeUndefined();
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const transport = new WebTransport({ baseUrl: 'http://127.0.0.1:4731', token: 'tok' });
+    try {
+      expect(await transport.approveStageGate(SWARM_ID, 'gat_02')).toEqual({ ok: true });
+      expect(promptSpy).toHaveBeenCalledOnce();
+    } finally {
+      meta.remove();
+      promptSpy.mockRestore();
+      transport.dispose();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('renders exactly one Skills Load more button and paginates the last submitted query', async () => {
+    const onSearchSkillsPage = vi
+      .fn()
+      .mockResolvedValueOnce({ skills: SAMPLE_SKILLS, next_offset: 50 })
+      .mockResolvedValueOnce({ skills: [], next_offset: null });
+
+    render(
+      <FactoryTab
+        swarm={makeSwarm()}
+        bundle={makeBundle()}
+        onSearchMemory={vi.fn().mockResolvedValue(SAMPLE_MEMORIES)}
+        onSearchSkills={vi.fn().mockResolvedValue([])}
+        onSearchSkillsPage={onSearchSkillsPage}
+        onListQuotas={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    const loadButtons = await screen.findAllByRole('button', { name: 'Load more' });
+    expect(loadButtons).toHaveLength(1);
+
+    // Editing the input without submitting must NOT change the query passed by Load more
+    fireEvent.input(screen.getByLabelText('Search skills'), { target: { value: 'draft-only' } });
+    fireEvent.click(loadButtons[0]);
+    await waitFor(() => {
+      expect(onSearchSkillsPage).toHaveBeenNthCalledWith(2, '', { limit: 50, offset: 50 });
+    });
   });
 });

@@ -1,9 +1,11 @@
 use axum::{
-    extract::Path,
+    extract::{Path, State},
     http::{header, StatusCode, Uri},
     response::{Html, IntoResponse, Response},
 };
 use rust_embed::RustEmbed;
+
+use crate::state::AppState;
 
 #[derive(RustEmbed)]
 #[folder = "../../ui/dist"]
@@ -14,13 +16,40 @@ pub fn get_mcp_app_html() -> Option<String> {
     std::str::from_utf8(&asset.data).ok().map(str::to_string)
 }
 
-fn serve_spa_index() -> Response {
+fn inject_human_meta(html: &str, state: &AppState) -> String {
+    let tag = if state.human_passphrase_required() {
+        r#"<meta name="t3-swarm-human-passphrase-required" content="1">"#.to_string()
+    } else {
+        let escaped = state
+            .human_approval_token
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        format!(r#"<meta name="t3-swarm-human-token" content="{escaped}">"#)
+    };
+    if let Some(pos) = html.find("</head>") {
+        let mut out = String::with_capacity(html.len() + tag.len() + 1);
+        out.push_str(&html[..pos]);
+        out.push_str(&tag);
+        out.push('\n');
+        out.push_str(&html[pos..]);
+        out
+    } else {
+        format!("{tag}\n{html}")
+    }
+}
+
+fn serve_spa_index(state: &AppState) -> Response {
     match UiAssets::get("index.html") {
         Some(asset) => match std::str::from_utf8(&asset.data) {
             Ok(html) => (
                 StatusCode::OK,
-                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-                Html(html.to_string()),
+                [
+                    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                Html(inject_human_meta(html, state)),
             )
                 .into_response(),
             Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Invalid UTF-8 in index.html").into_response(),
@@ -33,8 +62,8 @@ fn serve_spa_index() -> Response {
     }
 }
 
-pub async fn index_handler() -> Response {
-    serve_spa_index()
+pub async fn index_handler(State(state): State<AppState>) -> Response {
+    serve_spa_index(&state)
 }
 
 pub async fn favicon_handler() -> Response {
@@ -50,14 +79,17 @@ pub async fn favicon_handler() -> Response {
         .into_response()
 }
 
-pub async fn swarm_page_handler(Path(_swarm_id): Path<String>) -> Response {
-    serve_spa_index()
+pub async fn swarm_page_handler(
+    State(state): State<AppState>,
+    Path(_swarm_id): Path<String>,
+) -> Response {
+    serve_spa_index(&state)
 }
 
-pub async fn asset_handler(uri: Uri) -> Response {
+pub async fn asset_handler(State(state): State<AppState>, uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
-    if path.is_empty() {
-        return serve_spa_index();
+    if path.is_empty() || path.eq_ignore_ascii_case("index.html") {
+        return serve_spa_index(&state);
     }
     match UiAssets::get(path) {
         Some(content) => {

@@ -22,14 +22,80 @@ fn is_loopback_host(host: &str) -> bool {
     )
 }
 
-fn is_loopback_origin(origin: &str) -> bool {
+fn is_loopback_origin(origin: &str, expected_port: u16) -> bool {
     if let Ok(url) = reqwest::Url::parse(origin) {
+        if expected_port != 0 {
+            return url.scheme() == "http"
+                && url.port_or_known_default() == Some(expected_port)
+                && url.host_str().is_some_and(is_loopback_host);
+        }
         if !matches!(url.scheme(), "http" | "https") {
             return false;
         }
         return url.host_str().is_some_and(is_loopback_host);
     }
     false
+}
+
+pub const HUMAN_APPROVAL_TOKEN_HEADER: &str = "x-t3-swarm-human-token";
+pub const HUMAN_APPROVAL_PASSPHRASE_HEADER: &str = "x-t3-swarm-human-passphrase";
+
+/// Verify human gate approval credentials.
+///
+/// When `state.human_passphrase_hash` is configured (via `T3_SWARM_HUMAN_PASSPHRASE`
+/// or `t3-swarm set-human-passphrase`), `GET /` omits any approval secret and this
+/// strictly requires `X-T3-Swarm-Human-Passphrase` matching the salted SHA-256 hash.
+///
+/// Otherwise (zero-config mode), it verifies the per-daemon `X-T3-Swarm-Human-Token`
+/// injected into served dashboard HTML (blocking blind CSRF and static-header approval;
+/// note that an agent with unrestricted loopback HTTP access to `GET /` could still
+/// read the same-origin HTML meta tag unless a passphrase is configured).
+pub fn verify_human_approval_token(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    if let Some(ref stored_hash) = state.human_passphrase_hash {
+        let ok = headers
+            .get(HUMAN_APPROVAL_PASSPHRASE_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|raw| !raw.is_empty() && t3_swarm_core::config::verify_human_passphrase(stored_hash, raw));
+        return if ok {
+            Ok(())
+        } else {
+            Err((
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": {
+                        "code": "FORBIDDEN",
+                        "message": "Human gate approval requires a valid X-T3-Swarm-Human-Passphrase.",
+                        "retryable": false,
+                        "details": { "required_header": "X-T3-Swarm-Human-Passphrase" }
+                    }
+                })),
+            ))
+        };
+    }
+
+    let ok = headers
+        .get(HUMAN_APPROVAL_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .is_some_and(|tok| !tok.is_empty() && token_matches(&state.human_approval_token, tok));
+    if ok {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Human gate approval requires a valid X-T3-Swarm-Human-Token from the dashboard session.",
+                    "retryable": false,
+                    "details": { "required_header": "X-T3-Swarm-Human-Token" }
+                }
+            })),
+        ))
+    }
 }
 
 fn extract_token(headers: &HeaderMap) -> Option<&str> {
@@ -117,7 +183,7 @@ pub fn verify_control_csrf(state: &AppState, headers: &HeaderMap) -> Result<(), 
     }
 
     if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok())
-        && !is_loopback_origin(origin)
+        && !is_loopback_origin(origin, state.port())
     {
         return Err((
             StatusCode::FORBIDDEN,
@@ -133,7 +199,7 @@ pub fn verify_control_csrf(state: &AppState, headers: &HeaderMap) -> Result<(), 
     }
 
     if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
-        && !matches!(sfs, "same-origin" | "none" | "same-site")
+        && !matches!(sfs, "same-origin" | "none")
     {
         return Err((
             StatusCode::FORBIDDEN,

@@ -495,6 +495,31 @@ export interface RecommendedEnv {
   RAYON_NUM_THREADS: string;
 }
 
+export interface AgentLeaderboardEntry {
+  agent_key: string;
+  domain: string;
+  model_family: string;
+  mu: number;
+  sigma: number;
+  conservative_score: number;
+  sample_count: number;
+  tasks_passed: number;
+  tasks_first_pass: number;
+  tasks_failed: number;
+  first_pass_rate: number | null;
+  defects_caught: number;
+  false_positives: number;
+  calibration_count: number;
+  mean_brier: number | null;
+  mean_log_score: number | null;
+  expected_sensitivity: number | null;
+  expected_specificity: number | null;
+  total_tokens: number;
+  avg_tokens_per_task: number | null;
+  total_cost_usd: number;
+  updated_at: IsoTimestamp;
+}
+
 export interface SystemResources {
   logical_cpus: number;
   physical_cpus: number;

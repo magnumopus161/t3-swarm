@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use t3_swarm_core::{
     repo::{self, ControlRequest},
-    resource_governor, v2_repo, ArtifactKind, ControlAction, CoreError, MemoryTier,
+    resource_governor, scoring_repo, v2_repo, ArtifactKind, ControlAction, CoreError, MemoryTier,
     StageGateStatus, SwarmStatus,
 };
 
@@ -17,7 +17,7 @@ const MAX_SCREENSHOT_BYTES: u64 = 32 * 1024 * 1024;
 const HUMAN_APPROVAL_HEADER: &str = "x-t3-swarm-human";
 
 use crate::http::inline_html::render_inline_html;
-use crate::security::verify_control_csrf;
+use crate::security::{verify_control_csrf, verify_human_approval_token};
 use crate::state::AppState;
 
 fn err_response(err: CoreError) -> Response {
@@ -34,6 +34,7 @@ pub async fn healthz(State(state): State<AppState>) -> impl IntoResponse {
         "pid": std::process::id(),
         "port": state.port(),
         "started_at": state.started_at,
+        "human_passphrase_required": state.human_passphrase_required(),
     }))
 }
 
@@ -225,13 +226,17 @@ fn is_url_like(raw: &str) -> bool {
 
 /// Guard human-only stage gate approvals.
 ///
-/// `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` requires BOTH:
+/// `POST /api/v1/swarms/{id}/gates/{gate_id}/approve` requires ALL THREE:
 /// 1. `verify_control_csrf(&state, &headers)` (rejecting cross-origin `Origin`,
-///    cross-site `Sec-Fetch-Site`, or invalid bearer tokens), AND
+///    cross-site/same-site `Sec-Fetch-Site`, or invalid bearer tokens),
 /// 2. the explicit non-simple header `X-T3-Swarm-Human: 1` (or `true`,
-///    case-insensitive). Requiring a custom header forces a CORS preflight in
-///    browsers (blocking simple-request CSRF) and signals explicit human
-///    operator intent so agents cannot self-approve human-approval gates.
+///    case-insensitive), AND
+/// 3. the per-daemon `X-T3-Swarm-Human-Token` injected into served dashboard HTML
+///    (`<meta name="t3-swarm-human-token">`, `Cache-Control: no-store`).
+///
+/// Note: this blocks blind CSRF and casual self-approval using static headers; an
+/// agent with unrestricted loopback HTTP access to `GET /` could still read the
+/// same-origin HTML meta tag.
 fn verify_human_approval_header(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
     let accepted = headers
         .get(HUMAN_APPROVAL_HEADER)
@@ -438,6 +443,9 @@ pub async fn post_approve_stage_gate(
     if let Err(resp) = verify_human_approval_header(&headers) {
         return resp.into_response();
     }
+    if let Err(resp) = verify_human_approval_token(&state, &headers) {
+        return resp.into_response();
+    }
     let body: ApproveStageGateBody = if body_bytes.is_empty() {
         ApproveStageGateBody::default()
     } else {
@@ -457,6 +465,12 @@ pub async fn post_approve_stage_gate(
     }
 
     let next_status = body.status.unwrap_or(StageGateStatus::Passed);
+    if !matches!(next_status, StageGateStatus::Passed | StageGateStatus::Waived) {
+        return err_response(CoreError::InvalidArgument(format!(
+            "approval endpoint only accepts status 'passed' or 'waived', got '{}'",
+            next_status.as_str()
+        )));
+    }
     match v2_repo::update_stage_gate(
         &state.db,
         &swarm_id,
@@ -534,6 +548,7 @@ pub struct SkillsQuery {
     pub q: Option<String>,
     pub domain: Option<String>,
     pub limit: Option<usize>,
+    pub offset: Option<usize>,
 }
 
 pub async fn list_skills(
@@ -541,16 +556,14 @@ pub async fn list_skills(
     Query(q): Query<SkillsQuery>,
 ) -> Response {
     state.touch_activity();
-    match v2_repo::skill_search(&state.db, q.q.as_deref(), q.domain.as_deref()) {
-        Ok(mut skills) => {
-            if let Some(lim) = q.limit {
-                skills.truncate(lim.clamp(1, 1000));
-            }
+    match v2_repo::skill_search_page(&state.db, q.q.as_deref(), q.domain.as_deref(), q.limit, q.offset) {
+        Ok((skills, next_offset)) => {
             (
                 StatusCode::OK,
                 Json(json!({
                     "count": skills.len(),
                     "skills": skills,
+                    "next_offset": next_offset,
                 })),
             )
                 .into_response()
@@ -584,6 +597,56 @@ pub async fn get_system_resources(State(state): State<AppState>) -> Response {
             format!("Failed to probe host resources: {e}"),
         ),
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LeaderboardQuery {
+    pub domain: Option<String>,
+    pub limit: Option<usize>,
+}
+
+pub async fn get_scoring_leaderboard(
+    State(state): State<AppState>,
+    Query(q): Query<LeaderboardQuery>,
+) -> Response {
+    state.touch_activity();
+    let lim = q.limit.unwrap_or(50);
+    match scoring_repo::agent_leaderboard(&state.db, q.domain.as_deref(), lim) {
+        Ok(entries) => (
+            StatusCode::OK,
+            Json(json!({
+                "count": entries.len(),
+                "ranking_rule": "conservative_mu_minus_2_sigma",
+                "entries": entries,
+            })),
+        )
+            .into_response(),
+        Err(e) => err_response(e),
+    }
+}
+
+pub async fn get_swarm_reliability(
+    State(state): State<AppState>,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    state.touch_activity();
+    let evals = match scoring_repo::list_reliability_evals(&state.db, &swarm_id, 50) {
+        Ok(e) => e,
+        Err(e) => return err_response(e),
+    };
+    let votes = match scoring_repo::list_blind_votes(&state.db, &swarm_id, None, None) {
+        Ok(v) => v,
+        Err(e) => return err_response(e),
+    };
+    (
+        StatusCode::OK,
+        Json(json!({
+            "swarm_id": swarm_id,
+            "evals": evals,
+            "blind_votes": votes,
+        })),
+    )
+        .into_response()
 }
 
 #[cfg(test)]

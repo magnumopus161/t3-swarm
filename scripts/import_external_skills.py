@@ -605,7 +605,7 @@ class McpClient:
 
 
 def load_daemon_config() -> tuple[int, str]:
-    custom_home = os.environ.get("T3_SWARM_HOME")
+    custom_home = (os.environ.get("T3_SWARM_HOME") or "").strip()
     if custom_home:
         cfg_path = Path(custom_home) / "daemon.json"
     elif (local_app_data := os.environ.get("LOCALAPPDATA")):

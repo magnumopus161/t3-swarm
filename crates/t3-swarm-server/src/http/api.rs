@@ -525,14 +525,7 @@ pub async fn post_approve_stage_gate(
         return resp.into_response();
     }
     if let Err(resp) = verify_human_approval_token(&state, &headers) {
-        let mut response = resp.into_response();
-        if response.status() == StatusCode::TOO_MANY_REQUESTS
-            && let Some(secs) = state.passphrase_retry_after_secs()
-            && let Ok(val) = HeaderValue::from_str(&secs.to_string())
-        {
-            response.headers_mut().insert(header::RETRY_AFTER, val);
-        }
-        return response;
+        return resp;
     }
     let body: ApproveStageGateBody = if body_bytes.is_empty() {
         ApproveStageGateBody::default()

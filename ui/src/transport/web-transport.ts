@@ -103,7 +103,22 @@ export class WebTransport implements SwarmTransport {
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new HttpStatusError(res.status, res.statusText, text || path);
+      let detail = text || path;
+      if (text) {
+        try {
+          const parsed = JSON.parse(text) as { error?: { message?: unknown } };
+          if (typeof parsed?.error?.message === 'string' && parsed.error.message.trim()) {
+            detail = parsed.error.message.trim();
+          }
+        } catch {
+          // Keep raw text when response is not JSON.
+        }
+      }
+      const retryAfter = res.status === 429 ? res.headers.get('Retry-After')?.trim() : null;
+      if (retryAfter && !detail.toLowerCase().includes('retry')) {
+        detail = `${detail} (retry in ${retryAfter}s)`;
+      }
+      throw new HttpStatusError(res.status, res.statusText, detail);
     }
     return (await res.json()) as T;
   }

@@ -1223,7 +1223,7 @@ pub fn blind_vote_evaluate(
             let mut cs = tx.prepare(
                 "SELECT brier_score FROM agent_score_events
                  WHERE domain = ?1 AND brier_score IS NOT NULL
-                 ORDER BY created_at DESC LIMIT 200",
+                 ORDER BY created_at DESC, rowid DESC LIMIT 200",
             )?;
             cs.query_map(params![domain], |r| r.get::<_, f64>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?

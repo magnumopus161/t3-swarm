@@ -120,7 +120,7 @@ try {
 
     if (Test-Path -LiteralPath $TargetExe) {
         $OldPid = $null
-        $SwarmHome = if ($env:T3_SWARM_HOME) { $env:T3_SWARM_HOME } else { Join-Path $env:LOCALAPPDATA "t3-swarm" }
+        $SwarmHome = if ($env:T3_SWARM_HOME -and $env:T3_SWARM_HOME.Trim()) { $env:T3_SWARM_HOME.Trim() } else { Join-Path $env:LOCALAPPDATA "t3-swarm" }
         $DaemonJson = Join-Path $SwarmHome "daemon.json"
         if (Test-Path -LiteralPath $DaemonJson) {
             try {

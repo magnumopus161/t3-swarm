@@ -53,10 +53,10 @@ pub const HUMAN_APPROVAL_PASSPHRASE_HEADER: &str = "x-t3-swarm-human-passphrase"
 pub fn verify_human_approval_token(
     state: &AppState,
     headers: &HeaderMap,
-) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+) -> Result<(), Response> {
     if let Some(ref stored_hash) = state.human_passphrase_hash {
         if let Some(retry_after) = state.passphrase_retry_after_secs() {
-            return Err((
+            let mut resp = (
                 StatusCode::TOO_MANY_REQUESTS,
                 Json(json!({
                     "error": {
@@ -66,7 +66,12 @@ pub fn verify_human_approval_token(
                         "details": { "retry_after_secs": retry_after }
                     }
                 })),
-            ));
+            )
+                .into_response();
+            if let Ok(val) = axum::http::HeaderValue::from_str(&retry_after.to_string()) {
+                resp.headers_mut().insert(header::RETRY_AFTER, val);
+            }
+            return Err(resp);
         }
         let ok = headers
             .get(HUMAN_APPROVAL_PASSPHRASE_HEADER)
@@ -88,7 +93,8 @@ pub fn verify_human_approval_token(
                         "details": { "required_header": "X-T3-Swarm-Human-Passphrase" }
                     }
                 })),
-            ))
+            )
+                .into_response())
         };
     }
 
@@ -110,7 +116,8 @@ pub fn verify_human_approval_token(
                     "details": { "required_header": "X-T3-Swarm-Human-Token" }
                 }
             })),
-        ))
+        )
+            .into_response())
     }
 }
 

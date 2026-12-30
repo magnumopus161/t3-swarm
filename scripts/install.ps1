@@ -202,21 +202,39 @@ Get-ChildItem -LiteralPath $InstallDir -Filter "t3-swarm.exe.old-*" -File -Error
 }
 Write-Host "Installed: $TargetExe" -ForegroundColor Green
 
-# Ensure InstallDir is on the user's persistent PATH so `t3-swarm` works in new terminals.
-$NormInstallDir = $InstallDir.TrimEnd('\')
-$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-$PathEntries = @()
-if ($UserPath) {
-    $PathEntries = $UserPath -split ';' | Where-Object { $_ -and $_.Trim() -ne '' }
+# Ensure InstallDir is on the user's persistent PATH without flattening REG_EXPAND_SZ entries.
+$NormInstallDir = $InstallDir.Trim().TrimEnd('\')
+$EnvKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+if (-not $EnvKey) {
+    throw "Could not open HKCU\Environment registry key."
 }
-$AlreadyOnPath = $PathEntries | Where-Object { $_.Trim().TrimEnd('\') -ieq $NormInstallDir }
-if (-not $AlreadyOnPath) {
-    $NewUserPath = (@($PathEntries) + $InstallDir) -join ';'
-    [Environment]::SetEnvironmentVariable("Path", $NewUserPath, "User")
-    $env:Path = "$env:Path;$InstallDir"
-    Write-Host "Added to User PATH: $InstallDir (open a new terminal to pick it up)" -ForegroundColor Green
-} else {
-    Write-Host "Already in User PATH: $InstallDir" -ForegroundColor DarkGray
+try {
+    $RawUserPath = $EnvKey.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $ValueKind = if ($EnvKey.GetValueNames() -contains "Path") {
+        $EnvKey.GetValueKind("Path")
+    } else {
+        [Microsoft.Win32.RegistryValueKind]::ExpandString
+    }
+    $PathEntries = @()
+    if ($RawUserPath) {
+        $PathEntries = $RawUserPath -split ';' | Where-Object { $_ -and $_.Trim() -ne '' }
+    }
+    $AlreadyOnPath = $PathEntries | Where-Object {
+        [Environment]::ExpandEnvironmentVariables($_.Trim()).TrimEnd('\') -ieq $NormInstallDir
+    }
+    if (-not $AlreadyOnPath) {
+        $NewUserPath = (@($PathEntries) + $NormInstallDir) -join ';'
+        $EnvKey.SetValue("Path", $NewUserPath, $ValueKind)
+        Write-Host "Added to User PATH: $NormInstallDir (open a new terminal to pick it up)" -ForegroundColor Green
+    } else {
+        Write-Host "Already in User PATH: $NormInstallDir" -ForegroundColor DarkGray
+    }
+} finally {
+    $EnvKey.Close()
+}
+$SessionEntries = if ($env:Path) { $env:Path -split ';' | Where-Object { $_ -and $_.Trim() -ne '' } } else { @() }
+if (-not ($SessionEntries | Where-Object { $_.Trim().TrimEnd('\') -ieq $NormInstallDir })) {
+    $env:Path = (@($SessionEntries) + $NormInstallDir) -join ';'
 }
 
 # Sync SKILL.md using the embedded command (fallback to copying file from repo)

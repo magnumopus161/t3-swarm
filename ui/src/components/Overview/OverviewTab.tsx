@@ -850,9 +850,11 @@ export function OverviewTab({
           {(['checklist', 'kanban', 'dag'] as TaskViewMode[]).map((m) => (
             <button
               key={m}
+              id={`task-tab-${m}`}
               type="button"
               role="tab"
               aria-selected={viewMode === m}
+              aria-controls="task-view-panel"
               class={`${styles.segBtn} ${viewMode === m ? styles.segBtnActive : ''}`}
               onClick={() => {
                 updateQuery('taskView', m);
@@ -890,6 +892,7 @@ export function OverviewTab({
         )}
       </div>
 
+      <div id="task-view-panel" role="tabpanel" aria-labelledby={`task-tab-${viewMode}`}>
       {tasks.length === 0 ? (
         <div class={shared.emptyState}>
           <div class={shared.emptyTitle}>No tasks yet</div>
@@ -1320,6 +1323,7 @@ export function OverviewTab({
           </div>
         </section>
       )}
+      </div>
 
       {/* Screenshot Zoom Modal */}
       {zoomedArtifact && (

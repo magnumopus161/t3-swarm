@@ -634,6 +634,7 @@ def main() -> int:
 
     selected = [r for r in REPOS if not args.repo or r.key in args.repo]
     all_entries: list[dict[str, Any]] = []
+    repo_errors = 0
 
     for repo in selected:
         print(f"Downloading {repo.owner}/{repo.repo}@{repo.sha[:10]} ({repo.license})...")
@@ -644,6 +645,7 @@ def main() -> int:
             print(f"  Accepted: {len(accepted)} | Rejected: {sum(rejected.values())} {rejected}")
             all_entries.extend(accepted)
         except Exception as exc:
+            repo_errors += 1
             print(f"  ERROR processing {repo.owner}/{repo.repo}: {exc}", file=sys.stderr)
 
     if args.limit > 0:
@@ -656,7 +658,7 @@ def main() -> int:
     print(f"By domain: {dict(sorted(by_domain.items()))}")
 
     if args.dry_run:
-        return 0
+        return 0 if repo_errors == 0 else 1
 
     port, token = load_daemon_config()
     client = McpClient(port, token)
@@ -672,7 +674,7 @@ def main() -> int:
             print(f"  Upserted {upserted}/{len(all_entries)}...")
 
     print(f"\nDone. Upserted {upserted}/{len(all_entries)} external skills into http://127.0.0.1:{port}.")
-    return 0 if upserted == len(all_entries) else 1
+    return 0 if (upserted == len(all_entries) and repo_errors == 0) else 1
 
 
 if __name__ == "__main__":

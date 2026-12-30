@@ -326,11 +326,12 @@ When selecting the cloud pack from a task brief, an unambiguous AWS, Azure, GCP 
 All statistical and optimization engines live in pure Rust inside `crates/t3-swarm-core` with zero heavy BLAS/ML dependencies (see [docs/spec/06-mathematical-reliability-engine.md](./spec/06-mathematical-reliability-engine.md) and [docs/spec/07-v2.1-autonomous-optimizer-and-universal-domains.md](./spec/07-v2.1-autonomous-optimizer-and-universal-domains.md)):
 
 - **`reliability.rs` (Schema v3/v5: `agent_calibration`, `blind_votes`, `reliability_evals`, `agent_ratings`, `agent_score_events`):**
-  - **Blind Commit-Reveal:** SHA-256 hash commitments prevent peer conformity shift before votes are revealed.
+  - **Blind Commit-Reveal:** SHA-256 hash commitments prevent peer conformity shift before votes are revealed; duplicate commitment hashes within a swarm are rejected; incomplete rounds stay redacted in a single SQL snapshot query and `evaluate` rejects partial reveals unless `allow_partial: true`.
+  - **Agent Scoring API & Anti-Gaming:** `GET /api/v1/scoring/leaderboard` ranks agents by conservative `mu - 2*sigma`, `GET /api/v1/swarms/{id}/reliability` exposes reliability evals & redacted blind votes, `/healthz` reports `human_passphrase_required`, and `PredictionOutcome` updates `mu` from `1 - Brier` vs the `0.75` coin-flip baseline (shrinking `sigma` strictly when `Brier < 0.25` so constant `0.5` coin-flipping cannot farm score).
   - **Beta-Binomial Dawid-Skene + MAP-EM:** learns each agent's sensitivity and specificity rather than trusting raw majority votes.
   - **Kish `n_eff` & Same-Family Discount (`1/sqrt(m)`):** corrects for correlated LLM judges from the same model family.
   - **Cost-Aware Wald-SPRT Governor:** stops debate/review as soon as discounted log-likelihood ratio crosses asymmetric false-positive/false-negative boundaries (`Accept` / `Reject` / `Continue`).
-  - **Split-Conformal Abstention & Error Attribution:** guarantees finite-sample coverage and flags uncertain decisions for escalation/human review.
+  - **Split-Conformal Abstention & Error Attribution:** guarantees finite-sample coverage, fails closed (`conformal_abstain = true`) when historical calibration scores are empty, and blocks Tier 2 `passed` transitions (`409 Conflict`) until resolved or explicitly `waived` by a human.
   - **Absorbing DTMC Solver `(I - Q)^(-1)`:** exact fundamental matrix calculation for retry-loop completion vs budget-exhaustion probability.
 - **`optimizer.rs` (Token & Coordination Efficiency):**
   - **BwK Dual Shadow-Price Router (`lambda`) + Thompson Sampling + VoI Escalation:** dynamically balances quality minus `lambda * cost` as remaining budget tightens.

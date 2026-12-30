@@ -230,10 +230,10 @@ impl DomainPack {
                 )));
             }
             if stage.risk_tier == RiskTier::Tier2
-                && (!stage.requires_human_approval || !stage.requires_conformal)
+                && (!stage.requires_human_approval || !stage.requires_conformal || !stage.requires_sprt)
             {
                 return Err(DomainPackError::ValidationFailed(format!(
-                    "stage '{}' is risk tier2 and must set both requires_human_approval = true and requires_conformal = true",
+                    "stage '{}' is risk tier2 and must set requires_human_approval = true, requires_conformal = true, and requires_sprt = true",
                     stage.stage
                 )));
             }

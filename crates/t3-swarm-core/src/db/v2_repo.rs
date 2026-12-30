@@ -1841,7 +1841,7 @@ pub fn update_stage_gate(
                      WHERE swarm_id = ?1
                        AND (LOWER(target_id) = LOWER(?2) OR LOWER(target_id) = LOWER(?3))
                        AND COALESCE(json_extract(metadata_json, '$.partial'), 0) = 0
-                     ORDER BY created_at DESC, eval_id DESC
+                     ORDER BY created_at DESC, rowid DESC
                      LIMIT 1",
                     params![swarm_id, existing.stage, existing.gate_id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -1874,7 +1874,7 @@ pub fn update_stage_gate(
                          WHERE swarm_id = ?1
                            AND (LOWER(target_id) = LOWER(?2) OR LOWER(target_id) = LOWER(?3))
                            AND COALESCE(json_extract(metadata_json, '$.partial'), 0) != 0
-                         ORDER BY created_at DESC, eval_id DESC
+                         ORDER BY created_at DESC, rowid DESC
                          LIMIT 1",
                         params![swarm_id, existing.stage, existing.gate_id],
                         |r| r.get(0),

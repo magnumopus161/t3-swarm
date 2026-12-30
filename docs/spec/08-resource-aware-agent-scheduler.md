@@ -54,7 +54,7 @@ All outputs are sanitized so `physical_cpus` stays in `[1, logical_cpus]`, `avai
 
 | Tier (`snake_case`) | Nominal CPU | Nominal RAM | Default Duration | Exclusive | Typical Workloads |
 | --- | --- | --- | --- | --- | --- |
-| `light_io` | `0.25` | `256` MiB | `30s` | No | Research, docs, specs, UI design review, critique, audits |
+| `light_io` | `0.10` | `256` MiB | `30s` | No | Research, docs, specs, UI design review, critique, audits (LLM/network I/O-bound) |
 | `medium_dev` | `1.0` | `1024` MiB | `120s` | No | Code edits, unit lint, TypeScript checks and unit tests |
 | `heavy_build` | `1.5` | `3072` MiB | `180s` | No | `cargo test`, `cargo clippy`, `vite build`, `pnpm run build`, E2E suites |
 | `heavy_lto_release` | exclusive (`usable_cpus`) | `4096` MiB | `300s` | **Yes** | `cargo build --release`, full LTO release builds |
@@ -73,7 +73,7 @@ When `swarm_resource_plan` auto-loads open tasks from a swarm without explicit `
 | `min_free_ram_mb` | `1024` | Absolute free RAM reserve floor (MiB) |
 | `cpu_target_pct` | `0.80` | Maximum fraction of physical CPU cores allocated to agents |
 | `max_heavy_build_cap` | `4` | Upper cap on concurrent `heavy_build` slots |
-| `max_total_agents_cap` | `(physical_cpus * 2).clamp(2, 16)` | Upper cap on total concurrent agents (matches swarm default `8` on 4c/8t) |
+| `max_total_agents_cap` | `(logical_cpus * 2).clamp(2, 32)` | Upper cap on total concurrent agents (matches swarm default `16` on 4c/8t) |
 
 ### 4.2 Pressure Levels
 
@@ -94,8 +94,8 @@ usable_cpus     = max(physical_cpus * cpu_target_pct - 0.5 * max(load_avg_1m, 0)
 
 Slot ceilings are derived per pressure band:
 - **`critical`:** `light_io = 1`, `medium_dev = 0`, `heavy_build = 0`, `heavy_lto_release = 0` (always preserves 1 slot for diagnostics/coordination so swarms cannot deadlock).
-- **`high`:** `heavy_build = 0`, `heavy_lto_release = 0`, `medium_dev <= 1`, `light_io >= 1`.
-- **`normal` / `low`:** constrained by `min(floor(usable_cpus / cpu_cost), floor(usable_ram_mb / ram_cost))` and policy caps; `normal` caps `heavy_build <= 2`; `heavy_lto_release = 1` iff `usable_ram_mb >= 4096` and `usable_cpus >= 1.5`.
+- **`high`:** `heavy_build = 0`, `heavy_lto_release = 0`, `medium_dev <= 1`, `light_io = clamp(floor(usable_ram_mb / 256), 1, total_cap)` (I/O-bound LLM agents scale with usable RAM instead of transient CPU spikes).
+- **`normal` / `low`:** `light_io` is RAM- and cap-bounded (`clamp(floor(usable_ram_mb / 256), 1, total_cap)`); `medium_dev`, `heavy_build`, and `heavy_lto_release` stay strictly constrained by `min(floor(usable_cpus / cpu_cost), floor(usable_ram_mb / ram_cost))` and policy caps; `normal` caps `heavy_build <= 2`; `heavy_lto_release = 1` iff `usable_ram_mb >= 4096` and `usable_cpus >= 1.5`.
 
 ### 4.4 Environment Caps (`recommended_env`)
 
@@ -109,7 +109,7 @@ All values are serialized as strings so callers can pass them straight into proc
 
 - `pressure`: `"low"` (`25.0%` used)
 - `reserved_ram_mb`: `3277` MiB | `usable_ram_mb`: `9011` MiB | `usable_cpus`: `3.20`
-- `recommended_slots`: `{ light_io: 8, medium_dev: 3, heavy_build: 2, heavy_lto_release: 1, max_total_agents: 8 }`
+- `recommended_slots`: `{ light_io: 16, medium_dev: 3, heavy_build: 2, heavy_lto_release: 1, max_total_agents: 16 }`
 - `recommended_env`: `{ CARGO_BUILD_JOBS: "1", NODE_OPTIONS: "--max-old-space-size=1536", RAYON_NUM_THREADS: "1" }`
 
 Two independent heavy builds fit in one wave, using 3.0 CPU equivalents and 6144 MiB of planned RAM. The coordinator applies the recommended environment to each build and gives workers separate build output directories if they would otherwise share a lock. Lower available RAM or higher CPU load can reduce concurrency to one build. LTO release builds remain exclusive.

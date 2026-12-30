@@ -195,7 +195,7 @@ fn map_swarm(row: &Row<'_>) -> rusqlite::Result<Swarm> {
         updated_at: row.get("updated_at")?,
         closed_at: row.get("closed_at")?,
         max_spawn_depth: row.get::<_, i64>("max_spawn_depth").unwrap_or(2) as u32,
-        max_active_members: row.get::<_, i64>("max_active_members").unwrap_or(8) as u32,
+        max_active_members: row.get::<_, i64>("max_active_members").unwrap_or(16) as u32,
         cost_budget_usd: row.get("cost_budget_usd").unwrap_or(None),
         token_budget: row.get("token_budget").unwrap_or(None),
         quota_policy: serde_json::from_str(&qp_s).unwrap_or_else(|_| json!({})),
@@ -943,7 +943,7 @@ pub fn init_swarm(db: &SwarmDb, req: &InitSwarmRequest) -> Result<MutationOutcom
         let metadata = req.metadata.clone().unwrap_or_else(|| json!({}));
 
         let max_spawn_depth = req.max_spawn_depth.unwrap_or(2).clamp(0, 6);
-        let max_active_members = req.max_active_members.unwrap_or(8).clamp(1, 64);
+        let max_active_members = req.max_active_members.unwrap_or(16).clamp(1, 64);
         let quota_policy = req.quota_policy.clone().unwrap_or_else(|| json!({}));
 
         tx.execute(

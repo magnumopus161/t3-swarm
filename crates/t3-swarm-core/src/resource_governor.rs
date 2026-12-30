@@ -163,7 +163,8 @@ impl WorkloadTier {
     /// Nominal CPU cores reserved by this workload tier.
     pub fn cpu_cost(&self) -> f64 {
         match self {
-            Self::LightIo => 0.25,
+            // LLM/network I/O agents mostly wait on remote APIs rather than burning local CPU cores.
+            Self::LightIo => 0.10,
             Self::MediumDev => 1.0,
             // Parallel plans assume the coordinator applies the recommended worker limits.
             Self::HeavyBuild => 1.5,
@@ -217,7 +218,7 @@ pub struct GovernorPolicy {
     pub cpu_target_pct: f64,
     /// Optional upper cap on concurrent `HeavyBuild` slots (default `4`).
     pub max_heavy_build_cap: usize,
-    /// Optional upper cap on total concurrent agents (defaults to `(physical_cpus * 2).clamp(2, 16)`).
+    /// Optional upper cap on total concurrent agents (defaults to `(logical_cpus * 2).clamp(2, 32)`).
     pub max_total_agents_cap: Option<usize>,
 }
 
@@ -439,7 +440,7 @@ pub fn compute_concurrency_slots(
     let load_penalty = host.load_avg_1m.unwrap_or(0.0).max(sampled_busy_cores) * 0.5;
     let usable_cpus = (base_cpu_budget - load_penalty).max(0.25);
 
-    let default_cap = (host.physical_cpus.max(1) * 2).clamp(2, 16);
+    let default_cap = (host.logical_cpus.max(1) * 2).clamp(2, 32);
     let total_cap = effective_policy
         .max_total_agents_cap
         .unwrap_or(default_cap)
@@ -455,9 +456,8 @@ pub fn compute_concurrency_slots(
             (1usize.min(total_cap), 0, 0, 0)
         }
         PressureLevel::High => {
-            let light = cpu_slots(WorkloadTier::LightIo.cpu_cost())
-                .min(ram_slots(WorkloadTier::LightIo.ram_cost_mb()))
-                .clamp(1, total_cap);
+            // I/O-bound LLM agents scale with usable RAM instead of transient CPU spikes.
+            let light = ram_slots(WorkloadTier::LightIo.ram_cost_mb()).clamp(1, total_cap);
             let medium = cpu_slots(WorkloadTier::MediumDev.cpu_cost())
                 .min(ram_slots(WorkloadTier::MediumDev.ram_cost_mb()))
                 .min(1)
@@ -465,9 +465,8 @@ pub fn compute_concurrency_slots(
             (light, medium, 0, 0)
         }
         PressureLevel::Normal | PressureLevel::Low => {
-            let light = cpu_slots(WorkloadTier::LightIo.cpu_cost())
-                .min(ram_slots(WorkloadTier::LightIo.ram_cost_mb()))
-                .clamp(1, total_cap);
+            // Decouple I/O-bound LLM workers from local CPU budgets; keep heavy work CPU+RAM gated.
+            let light = ram_slots(WorkloadTier::LightIo.ram_cost_mb()).clamp(1, total_cap);
             let medium = cpu_slots(WorkloadTier::MediumDev.cpu_cost())
                 .min(ram_slots(WorkloadTier::MediumDev.ram_cost_mb()))
                 .min(light);
@@ -1233,7 +1232,7 @@ mod tests {
         assert_eq!(d_low.recommended_slots.heavy_build, 2);
         assert_eq!(d_low.recommended_slots.heavy_lto_release, 1);
         assert_eq!(d_low.recommended_slots.medium_dev, 3);
-        assert_eq!(d_low.recommended_slots.light_io, 8);
+        assert_eq!(d_low.recommended_slots.light_io, 16);
         assert_eq!(d_low.recommended_env.cargo_build_jobs, "1");
         assert_eq!(d_low.recommended_env.rayon_num_threads, "1");
         assert_eq!(d_low.recommended_env.node_options, "--max-old-space-size=1536");
@@ -1505,6 +1504,51 @@ mod tests {
         assert_eq!(decision.pressure, PressureLevel::High);
         assert_eq!(decision.recommended_slots.heavy_build, 0);
         assert_eq!(decision.recommended_env.cargo_build_jobs, "1");
+    }
+
+    #[test]
+    fn light_io_scales_beyond_physical_cpus_while_heavy_builds_stay_capped() {
+        let policy = GovernorPolicy::default();
+        // Workstation profile: 4p/8t, 32 GiB RAM (17.5 GiB free), ~47% busy CPU (usable_cpus ~2.26).
+        let host = HostResources::from_raw(8, 4, 32_563, 17_537, None).with_cpu_usage_pct(47.0);
+        let decision = compute_concurrency_slots(&host, &policy);
+
+        assert_eq!(decision.pressure, PressureLevel::Low);
+        assert_eq!(decision.recommended_slots.light_io, 16);
+        assert_eq!(decision.recommended_slots.max_total_agents, 16);
+        assert_eq!(decision.recommended_slots.medium_dev, 2);
+        assert_eq!(decision.recommended_slots.heavy_build, 1);
+
+        let light_tasks: Vec<ScheduledTaskSpec> = (0..16)
+            .map(|i| ScheduledTaskSpec {
+                task_id: format!("review-{i:02}"),
+                tier: WorkloadTier::LightIo,
+                est_duration_secs: 30.0,
+                depends_on: vec![],
+            })
+            .collect();
+        let light_plan = plan_dispatch_waves(&host, &policy, &light_tasks).unwrap();
+        assert_eq!(light_plan.waves.len(), 1);
+        assert_eq!(light_plan.waves[0].tasks.len(), 16);
+
+        let mut mixed_tasks = vec![ScheduledTaskSpec {
+            task_id: "build-main".into(),
+            tier: WorkloadTier::HeavyBuild,
+            est_duration_secs: 180.0,
+            depends_on: vec![],
+        }];
+        for i in 0..8 {
+            mixed_tasks.push(ScheduledTaskSpec {
+                task_id: format!("audit-{i:02}"),
+                tier: WorkloadTier::LightIo,
+                est_duration_secs: 30.0,
+                depends_on: vec![],
+            });
+        }
+        let mixed_plan = plan_dispatch_waves(&host, &policy, &mixed_tasks).unwrap();
+        assert_eq!(mixed_plan.waves.len(), 2);
+        assert_eq!(mixed_plan.waves[0].tasks.len(), 8);
+        assert_eq!(mixed_plan.waves[1].tasks.len(), 1);
     }
 
     #[test]

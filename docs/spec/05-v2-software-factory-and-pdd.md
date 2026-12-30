@@ -81,7 +81,7 @@ v2.0 adds **12 MCP tools** on top of the 17 v1 core tools (**29 total**): `swarm
 All guardrails execute atomically inside SQLite write transactions (`crates/t3-swarm-core/src/db/repo.rs`):
 
 ### 3.1 Spawn Checks (`add_members`)
-1. **Active worker cap:** rejects with `CoreError::Conflict` if `active_count + specs.len() > swarm.max_active_members` (default `8`, range `1..=64`).
+1. **Active worker cap:** rejects with `CoreError::Conflict` if `active_count + specs.len() > swarm.max_active_members` (runtime default `16`, SQLite migration column `DEFAULT 8`, range `1..=64`).
 2. **Pre-spawn budget cap:** if `cost_budget_usd` or `token_budget` is set and `> 0`, reads `swarm_usage_totals_conn` and rejects with `CoreError::Conflict` when cumulative usage already meets or exceeds the limit.
 3. **Parent validity:** if `parent_member` is supplied, resolves it (stripping any leading `@`) and rejects with `CoreError::InvalidStateTransition` if the parent is `killed`.
 4. **Spawn authorization:** rejects with `CoreError::Forbidden` if `parent.role != Coordinator && !parent.can_spawn_helpers`.

@@ -173,7 +173,7 @@ Dynamic helper spawning is allowed only within explicit database-enforced limits
 - **`spawn_depth`:** equals `parent.spawn_depth + 1` (root/coordinator is `0`).
 - **`can_spawn_helpers`:** defaults to `true` only for `coordinator` and `false` for all other roles unless explicitly granted.
 - **`max_spawn_depth`:** swarm guardrail default `2` (configurable range `0..=6`). Spawning deeper fails with `Conflict`.
-- **`max_active_members` (max active workers cap):** swarm guardrail default `8` non-killed members (configurable range `1..=64`). Exceeding it fails with `Conflict`.
+- **`max_active_members` (max active workers cap):** swarm guardrail default `16` non-killed members (configurable range `1..=64`). Exceeding it fails with `Conflict`. `light_io` LLM workers (research, review, docs) scale with usable RAM up to `(logical_cpus * 2).clamp(2, 32)` rather than `physical_cpus`, while `medium_dev` and `heavy_build` stay CPU+RAM bounded.
 - **Pre-spawn budget cap:** if `cost_budget_usd` or `token_budget` is configured on the swarm, `swarm_add_member` rejects new spawns with `Conflict` once `usage_ledger` totals reach the cap. Watchdog also raises a `>= 90%` warning alert.
 - **Parent-scoped kill ownership:** when a non-coordinator passes `actor_member` to `swarm_kill_member`, it may only kill direct children whose `parent_member_id` matches its own `member_id`. Non-parent kills fail with `Forbidden`. Killing a parent never silently kills unrelated members.
 

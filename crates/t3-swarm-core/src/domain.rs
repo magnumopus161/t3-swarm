@@ -289,7 +289,7 @@ fn default_max_spawn_depth() -> u32 {
 }
 
 fn default_max_active_members() -> u32 {
-    8
+    16
 }
 
 fn default_merge_status() -> String {

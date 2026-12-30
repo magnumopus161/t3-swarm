@@ -1362,7 +1362,7 @@ pub fn list_reliability_evals(
                     metadata_json, created_at
              FROM reliability_evals
              WHERE swarm_id = ?1
-             ORDER BY created_at DESC, eval_id DESC
+             ORDER BY created_at DESC, rowid DESC
              LIMIT ?2",
         )?;
         let rows = stmt

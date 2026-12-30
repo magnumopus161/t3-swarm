@@ -364,6 +364,7 @@ export async function selectSwarm(swarmId: SwarmId, updateUrl = true): Promise<v
 export async function bootstrapTransport(transport: SwarmTransport): Promise<void> {
   ++selectionGeneration;
   ++bundleGeneration;
+  v2InFlight = false;
   unsubscribeStream?.();
   unsubscribeStream = null;
   currentTransport = transport;

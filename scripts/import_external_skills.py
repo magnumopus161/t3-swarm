@@ -568,7 +568,7 @@ class McpClient:
             return json.loads(raw), resp.headers
 
     def initialize(self) -> None:
-        _, headers = self._post(
+        res, headers = self._post(
             {
                 "jsonrpc": "2.0",
                 "id": self.next_id,
@@ -581,6 +581,8 @@ class McpClient:
             }
         )
         self.next_id += 1
+        if not res or "error" in res:
+            raise RuntimeError(f"MCP initialize failed: {res}")
         sid = headers.get("mcp-session-id")
         if sid:
             self.session_id = sid
@@ -611,7 +613,7 @@ def load_daemon_config() -> tuple[int, str]:
     elif sys.platform == "darwin":
         cfg_path = Path.home() / "Library" / "Application Support" / "t3-swarm" / "daemon.json"
     else:
-        xdg = os.environ.get("XDG_STATE_HOME") or os.environ.get("XDG_DATA_HOME")
+        xdg = os.environ.get("XDG_DATA_HOME") or os.environ.get("XDG_STATE_HOME")
         if xdg:
             cfg_path = Path(xdg) / "t3-swarm" / "daemon.json"
         else:

@@ -18,7 +18,10 @@ pub struct RuntimePaths {
 
 impl RuntimePaths {
     pub fn resolve() -> Self {
-        let home = if let Ok(raw) = std::env::var("T3_SWARM_HOME") {
+        let home = if let Some(raw) = std::env::var("T3_SWARM_HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+        {
             PathBuf::from(raw)
         } else if let Some(dir) = dirs::data_local_dir() {
             dir.join("t3-swarm")

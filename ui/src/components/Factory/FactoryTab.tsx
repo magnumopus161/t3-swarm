@@ -404,9 +404,12 @@ export function FactoryTab({
         ? Math.min(100, Math.round((telemetry.total_tokens / telemetry.token_budget) * 100))
         : null;
 
+  const mountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
     };
   }, []);
@@ -420,10 +423,11 @@ export function FactoryTab({
       `RAYON_NUM_THREADS=${String(env.RAYON_NUM_THREADS)}`,
     ].join('\n');
     void navigator.clipboard?.writeText(text).then(() => {
+      if (!mountedRef.current) return;
       setEnvCopied(true);
       if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => {
-        setEnvCopied(false);
+        if (mountedRef.current) setEnvCopied(false);
         copyTimerRef.current = null;
       }, 1200);
     });

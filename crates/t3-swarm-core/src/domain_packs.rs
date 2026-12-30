@@ -2784,6 +2784,18 @@ verifier_cmd_template = "lake build \"Main\""
             no_sprt.validate(),
             Err(DomainPackError::ValidationFailed(_))
         ));
+
+        let mut no_tier2_sprt = builtin_domain_packs().remove(0);
+        let t2 = no_tier2_sprt
+            .stages
+            .iter_mut()
+            .find(|s| s.risk_tier == RiskTier::Tier2)
+            .expect("tier2 stage");
+        t2.requires_sprt = false;
+        assert!(matches!(
+            no_tier2_sprt.validate(),
+            Err(DomainPackError::ValidationFailed(_))
+        ));
     }
 
     #[test]

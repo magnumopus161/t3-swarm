@@ -225,7 +225,10 @@ fn is_url_like(raw: &str) -> bool {
 }
 
 fn is_unc_or_device_path(raw: &str) -> bool {
-    raw.starts_with(r"\\") || raw.starts_with("//")
+    raw.starts_with(r"\\")
+        || raw.starts_with("//")
+        || raw.starts_with(r"\/")
+        || raw.starts_with(r"/\")
 }
 
 fn collect_allowed_artifact_roots(state: &AppState, swarm_id: &str) -> Vec<std::path::PathBuf> {
@@ -388,7 +391,26 @@ pub async fn get_artifact_file(
             ));
         };
 
-        let meta = std::fs::metadata(&canonical).map_err(|e| match e.kind() {
+        use std::io::Read;
+        let file = std::fs::File::open(&canonical).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => (
+                StatusCode::NOT_FOUND,
+                "FILE_NOT_FOUND",
+                "Screenshot file does not exist".to_string(),
+            ),
+            std::io::ErrorKind::PermissionDenied => (
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "Permission denied reading screenshot file".to_string(),
+            ),
+            _ => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                format!("Failed to open screenshot file: {e}"),
+            ),
+        })?;
+
+        let meta = file.metadata().map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => (
                 StatusCode::NOT_FOUND,
                 "FILE_NOT_FOUND",
@@ -422,18 +444,28 @@ pub async fn get_artifact_file(
             ));
         }
 
-        let bytes = std::fs::read(&canonical).map_err(|e| match e.kind() {
-            std::io::ErrorKind::PermissionDenied => (
-                StatusCode::FORBIDDEN,
-                "FORBIDDEN",
-                "Permission denied reading screenshot file".to_string(),
-            ),
-            _ => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL_ERROR",
-                format!("Failed to read screenshot file: {e}"),
-            ),
-        })?;
+        let mut bytes = Vec::with_capacity(meta.len().min(MAX_SCREENSHOT_BYTES) as usize);
+        file.take(MAX_SCREENSHOT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::PermissionDenied => (
+                    StatusCode::FORBIDDEN,
+                    "FORBIDDEN",
+                    "Permission denied reading screenshot file".to_string(),
+                ),
+                _ => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "INTERNAL_ERROR",
+                    format!("Failed to read screenshot file: {e}"),
+                ),
+            })?;
+        if bytes.len() as u64 > MAX_SCREENSHOT_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "PAYLOAD_TOO_LARGE",
+                "Screenshot file exceeds 32 MiB size limit".to_string(),
+            ));
+        }
 
         Ok((bytes, mime))
     })
@@ -493,7 +525,14 @@ pub async fn post_approve_stage_gate(
         return resp.into_response();
     }
     if let Err(resp) = verify_human_approval_token(&state, &headers) {
-        return resp.into_response();
+        let mut response = resp.into_response();
+        if response.status() == StatusCode::TOO_MANY_REQUESTS
+            && let Some(secs) = state.passphrase_retry_after_secs()
+            && let Ok(val) = HeaderValue::from_str(&secs.to_string())
+        {
+            response.headers_mut().insert(header::RETRY_AFTER, val);
+        }
+        return response;
     }
     let body: ApproveStageGateBody = if body_bytes.is_empty() {
         ApproveStageGateBody::default()

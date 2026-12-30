@@ -465,8 +465,14 @@ export class McpAppTransport implements SwarmTransport {
   }
 
   async openExternalLink(url: string): Promise<void> {
-    await this.ensureInitialized();
-    await this.sendRequest('ui/open-link', { url }).catch(() => {});
+    try {
+      const parsed = new URL(url, typeof window !== 'undefined' ? window.location.href : 'http://localhost');
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+      await this.ensureInitialized();
+      await this.sendRequest('ui/open-link', { url: parsed.toString() }).catch(() => {});
+    } catch {
+      // Ignore malformed or disallowed URL schemes
+    }
   }
 
   notifySizeChanged(heightPx: number): void {

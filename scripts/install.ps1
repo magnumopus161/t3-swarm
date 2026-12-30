@@ -75,7 +75,8 @@ if ((Test-Path -LiteralPath $CargoToml) -and (-not $SkipBuild)) {
                 $_.name -eq "$($Asset.name).sha256" -or $_.name -eq "SHA256SUMS" -or $_.name -eq "checksums.txt"
             } | Select-Object -First 1
             if ($ChecksumAsset -and $ChecksumAsset.browser_download_url.StartsWith("https://")) {
-                $SumText = (Invoke-WebRequest -Uri $ChecksumAsset.browser_download_url -UseBasicParsing).Content
+                $RawSum = (Invoke-WebRequest -Uri $ChecksumAsset.browser_download_url -UseBasicParsing).Content
+                $SumText = if ($RawSum -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($RawSum) } else { [string]$RawSum }
                 foreach ($Line in ($SumText -split "`r?`n")) {
                     if ($Line -match '([0-9a-fA-F]{64})\s+\*?(.+)$') {
                         $CandHash = $Matches[1].ToLowerInvariant()
